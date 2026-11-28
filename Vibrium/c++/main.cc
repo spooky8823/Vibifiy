@@ -2021,6 +2021,13 @@ public:
             return;
         }
 
+        // A minimized window has a parked rectangle far off-screen. Laying
+        // out against it would corrupt the address-bar offset and re-show the
+        // tab strip over the desktop. WM_SIZE runs again on restore.
+        if (IsIconic(hwnd_)) {
+            return;
+        }
+
         RECT client{};
         GetClientRect(hwnd_, &client);
 
@@ -2048,7 +2055,14 @@ public:
                 const int top = static_cast<int>(stripRect.bottom) +
                     kTabToAddressGap - kAddressPillInset -
                     static_cast<int>(clientOrigin.y);
-                searchBarTop_ = top > 0 ? top : 0;
+                // The strip is a separate top-level window, so its screen
+                // rectangle can be momentarily stale while the window moves
+                // between monitors. Reject impossible offsets instead of
+                // pushing the address bar and page below the window (that
+                // is what turned the content area grey).
+                searchBarTop_ = (top > 0 && top < 160)
+                    ? top
+                    : kSearchBarTop;
             }
 
             ShowWindow(
@@ -2399,6 +2413,17 @@ private:
         case WM_MOVE:
             self->ResizeUI();
             return 0;
+
+        case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED:
+            // Monitor layout / DPI changed: the work area and the caption
+            // height may differ, so recompute where the tab strip belongs.
+            self->ResizeUI();
+            break;
+
+        case WM_SETTINGCHANGE:
+            if (wParam == SPI_SETWORKAREA) self->ResizeUI();
+            break;
 
         case WM_TIMER:
             if (wParam == kMemoryTimer) {

@@ -176,10 +176,28 @@ void TabBar::Resize(
     POINT clientOrigin{0, 0};
     ClientToScreen(parent_, &clientOrigin);
 
+    // A minimized window reports a parked rectangle (about -32000,-32000).
+    // Never move the overlay there; it is laid out again on restore.
+    if (IsIconic(parent_)) {
+        return;
+    }
+
     // A maximized window's invisible resize frame can extend above and
-    // beyond the monitor. The visible caption itself begins at screen y=0.
-    const int captionTop = IsZoomed(parent_)
-        ? 0
+    // beyond the monitor, so the visible caption starts at the top of the
+    // monitor's work area. That is NOT screen y=0: on a secondary monitor
+    // (placed above, below or offset from the primary one) y=0 belongs to
+    // another display, which left the tab strip stranded on the main screen
+    // while the address bar and page were laid out below the real window.
+    const bool zoomed = IsZoomed(parent_) != FALSE;
+    MONITORINFO monitorInfo{};
+    monitorInfo.cbSize = sizeof(monitorInfo);
+    const bool haveMonitor = zoomed &&
+        GetMonitorInfoW(
+            MonitorFromWindow(parent_, MONITOR_DEFAULTTONEAREST),
+            &monitorInfo);
+
+    const int captionTop = haveMonitor
+        ? monitorInfo.rcWork.top
         : windowRect.top;
     const int measuredCaptionHeight = clientOrigin.y - captionTop;
     const int nativeCaptionHeight =
@@ -196,13 +214,10 @@ void TabBar::Resize(
             &frame, sizeof(frame)))) {
         frame = windowRect;
     }
-    if (IsZoomed(parent_)) {
-        MONITORINFO mi{};
-        mi.cbSize = sizeof(mi);
-        if (GetMonitorInfoW(MonitorFromWindow(parent_, MONITOR_DEFAULTTONEAREST), &mi)) {
-            frame.left = std::max(frame.left, mi.rcMonitor.left);
-            frame.right = std::min(frame.right, mi.rcMonitor.right);
-        }
+    if (haveMonitor) {
+        // Clamp to the work area of the monitor the window is actually on.
+        frame.left = std::max(frame.left, monitorInfo.rcWork.left);
+        frame.right = std::min(frame.right, monitorInfo.rcWork.right);
     }
     const int overlayLeft = frame.left;
     const int overlayWidth = frame.right - frame.left;
