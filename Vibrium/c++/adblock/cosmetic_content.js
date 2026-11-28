@@ -305,14 +305,33 @@ function (cfgText) {
 
   // ------------------------------------------------------------- scheduling
   var timer = null;
-  var dirtyRoots = [];
+  var observer = null;
+  var dirtyRoots = [];   // nodes added to the page: scan the whole subtree
+  var dirtyAttrs = [];   // elements whose class/id changed: only that element
   function tick() {
     timer = null;
     if (filters.length) { runProcedural(); }
     if (canQuery) {
-      for (var i = 0; i < dirtyRoots.length; i++) { scanSubtree(dirtyRoots[i]); }
+      var i;
+      for (i = 0; i < dirtyRoots.length; i++) { scanSubtree(dirtyRoots[i]); }
+      for (i = 0; i < dirtyAttrs.length; i++) {
+        if (dirtyAttrs[i].nodeType === 1) { noteElement(dirtyAttrs[i]); }
+      }
       dirtyRoots = [];
+      dirtyAttrs = [];
       flushGeneric();
+      // Query budget spent: nothing more can be asked, so stop collecting
+      // names. Busy apps (web IDEs, CI logs) toggle classes constantly and
+      // would otherwise keep paying for scans whose answers are discarded.
+      if (queries >= MAX_QUERIES) {
+        canQuery = false;
+        pendingClasses = [];
+        pendingIds = [];
+      }
+    }
+    if (!canQuery && !filters.length && observer) {
+      observer.disconnect();
+      observer = null;
     }
   }
   function schedule() {
@@ -326,20 +345,24 @@ function (cfgText) {
     runProcedural();
     if (!filters.length && !canQuery) { return; }
     try {
-      new MutationObserver(function (records) {
+      observer = new MutationObserver(function (records) {
         if (canQuery) {
           for (var i = 0; i < records.length; i++) {
             var r = records[i];
-            if (r.type === 'attributes') { dirtyRoots.push(r.target); }
+            if (r.type === 'attributes') { dirtyAttrs.push(r.target); }
             else {
               for (var j = 0; j < r.addedNodes.length; j++) { dirtyRoots.push(r.addedNodes[j]); }
             }
           }
-          if (dirtyRoots.length > 5000) { dirtyRoots = [doc.documentElement]; }
+          if (dirtyRoots.length + dirtyAttrs.length > 5000) {
+            dirtyRoots = [doc.documentElement];
+            dirtyAttrs = [];
+          }
         }
-        schedule();
-      }).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'id'] });
-    } catch (e) { /* no observer: initial pass only */ }
+        if (canQuery || filters.length) { schedule(); }
+      });
+      observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'id'] });
+    } catch (e) { observer = null; /* no observer: initial pass only */ }
   }
 
   if (doc.documentElement) { start(); }

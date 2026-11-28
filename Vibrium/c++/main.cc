@@ -54,6 +54,7 @@
 #include "accent_icon.h"
 #include "resource.h"
 #include "theme.h"
+#include "memory_profile.h"
 #include "adblock/adblock_service.h"
 #include "adblock/request_policy.h"
 #include "adblock/scriptlet_engine.h"
@@ -123,7 +124,8 @@ struct OpenTabRequest {
     bool activate = true;
 };
 constexpr UINT kMemoryCheckInterval = 15000;
-constexpr ULONGLONG kUnloadTimeoutMs = 20ULL * 60ULL * 1000ULL;
+// How long a background tab may idle before its page is released is chosen
+// from the machine's RAM: see UnloadTimeoutMs() in memory_profile.h.
 
 constexpr int kTabBarHeight = 46;
 constexpr int kTabBarClientOverlap = 9;
@@ -174,14 +176,69 @@ public:
         const CefString& process_type,
         CefRefPtr<CefCommandLine> command_line) override {
         if (!process_type.empty() || !command_line) return;
+
+        const bool lowMemory =
+            CurrentMemoryProfile() == MemoryProfile::kLowMemory;
+
+        // ---- Features to switch off --------------------------------------
         std::string features =
             command_line->GetSwitchValue("disable-features").ToString();
-        for (const char* feature : {"DownloadBubble", "DownloadBubbleV2"}) {
-            if (features.find(feature) != std::string::npos) continue;
+        auto disableFeature = [&features](const char* feature) {
+            const std::string padded = "," + features + ",";
+            if (padded.find(std::string(",") + feature + ",") !=
+                std::string::npos) {
+                return;
+            }
             if (!features.empty()) features += ",";
             features += feature;
+        };
+
+        // Vibrium draws its own download panel.
+        disableFeature("DownloadBubble");
+        disableFeature("DownloadBubbleV2");
+
+        // Background services Vibrium has no UI for. Each of these keeps a
+        // model, a cache or a network client alive in every process.
+        for (const char* feature :
+             {"Translate", "MediaRouter", "OptimizationHints",
+              "OptimizationHintsFetching", "OptimizationGuideModelDownloading",
+              "OptimizationTargetPrediction", "AutofillServerCommunication",
+              "CertificateTransparencyComponentUpdater",
+              "PrivacySandboxSettings4"}) {
+            disableFeature(feature);
+        }
+
+        if (lowMemory) {
+            // One renderer per site instead of one per origin/iframe, and no
+            // cache of whole pages kept alive for the Back button. This is a
+            // deliberate memory-for-isolation trade on low-RAM machines;
+            // --vibrium-memory-profile=standard turns it off.
+            disableFeature("IsolateOrigins");
+            disableFeature("site-per-process");
+            disableFeature("BackForwardCache");
         }
         command_line->AppendSwitchWithValue("disable-features", features);
+
+        // ---- Switches -----------------------------------------------------
+        auto addSwitch = [&command_line](const char* name) {
+            if (!command_line->HasSwitch(name)) command_line->AppendSwitch(name);
+        };
+        addSwitch("disable-background-networking");
+        addSwitch("disable-component-update");
+        addSwitch("disable-sync");
+        addSwitch("no-pings");
+        addSwitch("disable-domain-reliability");
+        addSwitch("disable-client-side-phishing-detection");
+        // Tabs of the same site share one renderer process.
+        addSwitch("process-per-site");
+
+        if (lowMemory) {
+            addSwitch("disable-site-isolation-trials");
+            if (!command_line->HasSwitch("renderer-process-limit")) {
+                command_line->AppendSwitchWithValue(
+                    "renderer-process-limit", "4");
+            }
+        }
     }
 
     // Browser process: runs for every child process just before it launches.
@@ -902,6 +959,14 @@ struct TabRecord {
 
     ULONGLONG lastActiveTime = 0;
 
+    // Where the CEF page window was last placed, so a layout pass that did
+    // not change the page area does not move, re-clip or repaint it.
+    HWND placedWindow = nullptr;
+    int placedX = 0;
+    int placedY = 0;
+    int placedW = -1;
+    int placedH = -1;
+
     int activeDownloads = 0;
     bool openedForPopup = false;  // created from a link / window.open
 
@@ -1543,23 +1608,44 @@ public:
         HWND window =
             tab.browser->GetHost()->GetWindowHandle();
 
+        // True when the page needs a repaint nudge from CEF: it changed size
+        // or it was hidden and is being shown again.
+        bool needsResizeNotice = false;
+
         if (window) {
             const int rawPageWidth = rect.right - rect.left;
             const int pageWidth = rawPageWidth > 0 ? rawPageWidth : 0;
             const int rawPageHeight = rect.bottom - rect.top;
             const int pageHeight = rawPageHeight > 0 ? rawPageHeight : 0;
 
-            MoveWindow(
-                window,
-                rect.left,
-                rect.top,
-                pageWidth,
-                pageHeight,
-                TRUE);
+            // ResizeUI() runs on every window move as well as every resize,
+            // but the page area is relative to the window, so most passes
+            // leave it exactly where it was. Re-moving, re-clipping and
+            // repainting a GPU-composited page on every pass is what made
+            // heavy pages stutter while dragging, so only touch the page
+            // window when its placement really changed. A different HWND
+            // (the tab's page was unloaded and recreated) always counts as
+            // changed.
+            const bool newWindow = window != tab.placedWindow;
+            const bool moved = newWindow ||
+                rect.left != tab.placedX || rect.top != tab.placedY;
+            const bool resized = newWindow ||
+                pageWidth != tab.placedW || pageHeight != tab.placedH;
+
+            if (moved || resized) {
+                MoveWindow(
+                    window,
+                    rect.left,
+                    rect.top,
+                    pageWidth,
+                    pageHeight,
+                    TRUE);
+            }
 
             // Clip the CEF child window to a subtle rounded rectangle. The
-            // region is recreated on resize so it always matches the viewport.
-            if (pageWidth > 0 && pageHeight > 0) {
+            // region only depends on the page size, so it is rebuilt only
+            // when that changes.
+            if (resized && pageWidth > 0 && pageHeight > 0) {
                 constexpr int pageCornerRadius = 12;
                 HRGN pageRegion = CreateRoundRectRgn(
                     0,
@@ -1573,13 +1659,32 @@ public:
                 }
             }
 
+            tab.placedWindow = window;
+            tab.placedX = rect.left;
+            tab.placedY = rect.top;
+            tab.placedW = pageWidth;
+            tab.placedH = pageHeight;
+
+            const bool wasVisible = IsWindowVisible(window) != FALSE;
             ShowWindow(window, SW_SHOW);
+            needsResizeNotice = resized || !wasVisible;
         }
 
         tab.browser->GetHost()->WasHidden(false);
-        tab.browser->GetHost()->WasResized();
+        if (needsResizeNotice) {
+            tab.browser->GetHost()->WasResized();
+        }
 
         tab.lastActiveTime = GetTickCount64();
+    }
+
+    // Stops the active page rendering while the window is minimized. Audio
+    // keeps playing; ShowBrowser() resumes rendering when the window returns.
+    void HideActiveBrowser() {
+        TabRecord* active = GetActiveTab();
+        if (active && !active->internalPage && active->browser) {
+            active->browser->GetHost()->WasHidden(true);
+        }
     }
 
     int GetActiveTabId() const {
@@ -1890,6 +1995,7 @@ public:
 
     void CheckInactiveTabs() {
         const ULONGLONG now = GetTickCount64();
+        const ULONGLONG unloadAfterMs = UnloadTimeoutMs();
 
         for (auto& tab : tabs_) {
             if (tab.id == GetActiveTabId()) {
@@ -1909,7 +2015,7 @@ public:
             const ULONGLONG inactiveFor =
                 now - tab.lastActiveTime;
 
-            if (inactiveFor >= kUnloadTimeoutMs) {
+            if (inactiveFor >= unloadAfterMs) {
                 UnloadTab(tab);
             }
         }
@@ -2412,6 +2518,15 @@ private:
             return 0;
 
         case WM_SIZE:
+            if (wParam == SIZE_MINIMIZED) {
+                // Nothing is visible: stop painting the page. ResizeUI() is
+                // skipped while minimized and runs again on restore.
+                self->HideActiveBrowser();
+                return 0;
+            }
+            self->ResizeUI();
+            return 0;
+
         case WM_MOVE:
             self->ResizeUI();
             return 0;
