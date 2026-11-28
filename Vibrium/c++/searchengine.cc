@@ -311,7 +311,7 @@ void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
     SetBkMode(hdc, TRANSPARENT);
     HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
 
-    // secure.png / warning.png from the icons folder (tinted). The hand-drawn
+    // secure.png / warning.png / info.png from the icons folder (tinted). The hand-drawn
     // versions below are only a fallback if the files are missing.
     if (security_ == Security::kSecure &&
         DrawPngIcon(hdc, L"secure.png", kSecureColor, cx, cy, 16)) {
@@ -320,6 +320,11 @@ void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
     }
     if (security_ == Security::kNotSecure &&
         DrawPngIcon(hdc, L"warning.png", kNotSecureColor, cx, cy, 17)) {
+        SelectObject(hdc, oldBrush);
+        return;
+    }
+    if (security_ != Security::kSecure && security_ != Security::kNotSecure &&
+        DrawPngIcon(hdc, L"info.png", kNeutralIconColor, cx, cy, 16)) {
         SelectObject(hdc, oldBrush);
         return;
     }

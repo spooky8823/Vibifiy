@@ -2155,11 +2155,13 @@ public:
         // It prevents the rounded browser surface from being clipped against
         // the host window while remaining visually unobtrusive.
         constexpr int pageInset = 2;
+        // Extra breathing room between the address bar and the page.
+        constexpr int kPageTopGap = 3;
         const int top = videoFullscreen_
             ? 0
             : searchBarTop_ + kSearchBarHeight;
         rect.left = videoFullscreen_ ? 0 : pageInset;
-        rect.top = videoFullscreen_ ? 0 : top + pageInset;
+        rect.top = videoFullscreen_ ? 0 : top + pageInset + kPageTopGap;
         const int availableRight =
             static_cast<int>(client.right) -
             (videoFullscreen_ ? 0 : pageInset);
