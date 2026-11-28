@@ -4,8 +4,7 @@
 //
 // Profiles
 //   kStandard  machines with more than ~8 GB of RAM. Keeps Chromium's full
-//              process isolation; only trims background services and idles
-//              hidden tabs sooner.
+//              process isolation; only trims background services.
 //   kLowMemory machines with ~8 GB of RAM or less. Additionally shares
 //              renderer processes and relaxes site isolation (a deliberate
 //              security/memory trade-off for low-end devices).
@@ -92,13 +91,14 @@ inline MemoryProfile CurrentMemoryProfile() {
 // (The tab keeps its title and URL and reloads when selected again.)
 // Tabs that play audio or have a download running are never unloaded; that
 // check lives in the caller.
+//
+// 10 minutes is the ceiling on every machine, so switching away from a tab
+// for a while never costs a reload. Only when the whole system is nearly out
+// of memory (90% or more in use) is it shortened, and never below 5 minutes.
 inline ULONGLONG UnloadTimeoutMs() {
   constexpr ULONGLONG kMinute = 60ULL * 1000ULL;
-  ULONGLONG timeout = CurrentMemoryProfile() == MemoryProfile::kLowMemory
-                          ? 3 * kMinute
-                          : 5 * kMinute;
-  // Under real memory pressure free background pages quickly.
-  if (SystemMemoryLoadPercent() >= 85) timeout = 1 * kMinute;
+  ULONGLONG timeout = 10 * kMinute;
+  if (SystemMemoryLoadPercent() >= 90) timeout = 5 * kMinute;
   return timeout;
 }
 
