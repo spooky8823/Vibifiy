@@ -86,6 +86,8 @@ constexpr UINT kCloseTabMessage = WM_APP + 4;
 // lParam = std::wstring* (owned by the receiver): the new tab page asked for the
 // Parallel-session menu for this address.
 constexpr UINT kParallelMenuMessage = WM_APP + 5;
+// lParam = std::wstring* containing a vibrium://isolated/<action> request.
+constexpr UINT kIsolatedActionMessage = WM_APP + 6;
 class MainWindow;
 constexpr ULONG_PTR kNewWindowCopyData = 0x56494252; // 'VIBR'
 extern int gMainWindowCount;
@@ -1336,6 +1338,129 @@ public:
         tabBar_->SetTabBadge(index, RGB(r, g, b));
     }
 
+    // Queue isolated-session actions from CEF callbacks; mutate state later on
+    // the browser UI thread, never inside the popup callback.
+    void QueueIsolatedAction(const std::wstring& requestUrl) {
+        if (!hwnd_ || closeRequested_) return;
+        auto* request = new std::wstring(requestUrl);
+        if (!PostMessageW(hwnd_, kIsolatedActionMessage, 0,
+                          reinterpret_cast<LPARAM>(request))) delete request;
+    }
+
+    static std::wstring JsonQuote(const std::wstring& value) {
+        std::wstring out = L"\\\"";
+        const wchar_t* hex = L"0123456789abcdef";
+        for (wchar_t ch : value) {
+            switch (ch) {
+                case L'\\\\': out += L"\\\\\\\\"; break;
+                case L'"': out += L"\\\\\\\""; break;
+                case L'\\b': out += L"\\\\b"; break;
+                case L'\\f': out += L"\\\\f"; break;
+                case L'\\n': out += L"\\\\n"; break;
+                case L'\\r': out += L"\\\\r"; break;
+                case L'\\t': out += L"\\\\t"; break;
+                default:
+                    if (ch < 0x20) {
+                        out += L"\\\\u00";
+                        out += hex[(ch >> 4) & 0x0f];
+                        out += hex[ch & 0x0f];
+                    } else out += ch;
+            }
+        }
+        out += L'"';
+        return out;
+    }
+
+    std::wstring IsolatedSessionsJson() const {
+        std::wstring json = L"{\\\"sessions\\\":[";
+        bool first = true;
+        for (const IsolatedSession& session : IsolatedSessions::Get().All()) {
+            if (!first) json += L',';
+            first = false;
+            int red = 0, green = 0, blue = 0;
+            IsolatedSessions::ColorRgb(session.colorIndex, &red, &green, &blue);
+            const wchar_t* digits = L"0123456789abcdef";
+            std::wstring color = L"#";
+            for (int value : {red, green, blue}) {
+                color += digits[(value >> 4) & 0x0f];
+                color += digits[value & 0x0f];
+            }
+            const std::wstring id(session.id.begin(), session.id.end());
+            json += L"{\\\"id\\\":" + JsonQuote(id) +
+                    L",\\\"name\\\":" + JsonQuote(session.name) +
+                    L",\\\"host\\\":" + JsonQuote(session.host) +
+                    L",\\\"site\\\":" + JsonQuote(session.siteUrl) +
+                    L",\\\"color\\\":" + JsonQuote(color) + L"}";
+        }
+        json += L"]}";
+        return json;
+    }
+
+    void PushIsolatedSessionsToTab(int tabId) {
+        TabRecord* tab = FindTab(tabId);
+        if (!tab || !tab->browser || tab->internalPage || !IsNewTabPageUrl(tab->url)) return;
+        CefRefPtr<CefFrame> frame = tab->browser->GetMainFrame();
+        if (!frame) return;
+        const std::wstring script =
+            L"if(window.vibriumIsolated){window.vibriumIsolated.update(" +
+            IsolatedSessionsJson() + L");}";
+        frame->ExecuteJavaScript(script, frame->GetURL(), 0);
+    }
+
+    void RefreshIsolatedSessionsPages() {
+        for (const TabRecord& tab : tabs_) {
+            if (tab.browser && !tab.internalPage && IsNewTabPageUrl(tab.url))
+                PushIsolatedSessionsToTab(tab.id);
+        }
+    }
+
+    void HandleIsolatedAction(const std::wstring& requestUrl) {
+        const std::wstring prefix = L"vibrium://isolated/";
+        if (requestUrl.compare(0, prefix.size(), prefix) != 0) return;
+        const size_t queryAt = requestUrl.find(L'?', prefix.size());
+        const std::wstring action = requestUrl.substr(prefix.size(),
+            queryAt == std::wstring::npos ? std::wstring::npos : queryAt - prefix.size());
+        auto parameter = [&](const std::wstring& key) {
+            if (queryAt == std::wstring::npos) return std::wstring();
+            const std::wstring needle = key + L"=";
+            size_t at = requestUrl.find(needle, queryAt + 1);
+            if (at == std::wstring::npos) return std::wstring();
+            at += needle.size();
+            const size_t end = requestUrl.find(L'&', at);
+            return IsolatedSessions::PercentDecode(requestUrl.substr(at,
+                end == std::wstring::npos ? std::wstring::npos : end - at));
+        };
+        const std::wstring idWide = parameter(L"id");
+        std::string id;
+        for (wchar_t ch : idWide) {
+            if (ch > 0x7f) return;
+            id.push_back(static_cast<char>(ch));
+        }
+        IsolatedSessions& store = IsolatedSessions::Get();
+        if (action == L"new") {
+            const std::wstring site = parameter(L"u");
+            const std::wstring normalized = IsolatedSessions::NormalizeSiteUrl(site);
+            if (!IsolatedSessions::HostOf(normalized).empty()) {
+                const IsolatedSession created = store.Create(site, parameter(L"name"));
+                if (!created.id.empty()) RefreshIsolatedSessionsPages();
+            }
+        } else if (action == L"rename") {
+            if (store.Rename(id, parameter(L"name"))) RefreshIsolatedSessionsPages();
+        } else if (action == L"delete") {
+            if (store.Find(id)) {
+                ConfirmAndDeleteIsolatedSession(id);
+                RefreshIsolatedSessionsPages();
+            }
+        } else if (action == L"open") {
+            const IsolatedSession* session = store.Find(id);
+            if (!session) return;
+            const std::wstring requested = IsolatedSessions::NormalizeSiteUrl(parameter(L"u"));
+            const std::wstring target = IsolatedSessions::HostOf(requested) == session->host
+                ? requested : session->siteUrl;
+            CreateTab(target, L"New Tab", kPageNone, true, session->id);
+        }
+    }
+
     // The new tab page asked (via vibrium://parallel/menu?u=<encoded address>)
     // for the Parallel menu for one of its tiles. Safe to call from CEF
     // callbacks: the menu is shown later from the window's own message loop.
@@ -2086,6 +2211,11 @@ public:
                     loaded->url,
                     loaded->title == L"New Tab" ? std::wstring() : loaded->title);
             }
+        }
+
+        if (TabRecord* loaded = FindTab(tabId)) {
+            if (!loaded->internalPage && IsNewTabPageUrl(loaded->url))
+                PushIsolatedSessionsToTab(tabId);
         }
 
         if (tabId != GetActiveTabId() || !searchBar_) return;
@@ -2846,6 +2976,13 @@ private:
             return 0;
         }
 
+        case kIsolatedActionMessage: {
+            std::unique_ptr<std::wstring> request(
+                reinterpret_cast<std::wstring*>(lParam));
+            if (request && !self->closeRequested_) self->HandleIsolatedAction(*request);
+            return 0;
+        }
+
         case WM_DESTROY:
             KillTimer(hwnd, kMemoryTimer);
             HistoryStore::Get().Flush();
@@ -3103,6 +3240,13 @@ bool BrowserClient::OnBeforePopup(
     bool* no_javascript_access) {
 
     const std::wstring popupUrl = target_url.ToWString();
+
+    // Only the built-in new-tab page may issue isolated-session actions.
+    if (popupUrl.compare(0, 19, L"vibrium://isolated/") == 0) {
+        if (frame && owner_->IsNewTabPageUrl(frame->GetURL().ToWString()))
+            owner_->QueueIsolatedAction(popupUrl);
+        return true;
+    }
 
     // The built-in new tab page asks for the Parallel menu by opening a
     // vibrium://parallel/... address. Nothing else may: other pages are ignored.
