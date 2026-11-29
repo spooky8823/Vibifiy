@@ -217,7 +217,7 @@
       url: app.url,
       tile: tile,
       anchor: anchor,
-      mode: mode === 'create' ? 'create' : 'view',
+      mode: mode === 'create' || !sessionsFor(app.url).length ? 'create' : 'view',
       renameId: null,
       menuId: null
     };
