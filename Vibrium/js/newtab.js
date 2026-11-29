@@ -652,6 +652,13 @@ function ntGo(){
 let apps=JSON.parse(localStorage.getItem('appsV2')||'[]');
 function save(){localStorage.setItem('appsV2',JSON.stringify(apps));}
 
+// Ask Vibrium's native session manager to open this shortcut. It opens the
+// normal profile immediately unless this site already has a parallel session.
+function openShortcut(url){
+  if(!url)return;
+  window.open('vibrium://parallel/shortcut?u='+encodeURIComponent(url),'_blank');
+}
+
 // ── DRAG STATE ──
 let dragIdx=null, dragOverIdx=null;
 
@@ -732,9 +739,7 @@ function render(){
       el.appendChild(ic);
       el.appendChild(nm);
 
-      el.addEventListener('click', () => {
-        window.location.href = app.url;
-      });
+      el.addEventListener('click', () => openShortcut(app.url));
     }
 
     // Right click
@@ -801,7 +806,7 @@ function openFolder(i){
   document.getElementById('folderTitle').value=f.name;
   const grid=document.getElementById('folderGrid');
   grid.innerHTML=f.items.map((a,j)=>`
-    <div class="fapp" draggable="true" ondragstart="event.dataTransfer.setData('folderItemIdx','${j}')" ondblclick="removeFromFolder(${j})" onclick="window.location.href='${a.url}'">
+    <div class="fapp" draggable="true" ondragstart="event.dataTransfer.setData('folderItemIdx','${j}')" ondblclick="removeFromFolder(${j})" onclick="openShortcut(decodeURIComponent('${encodeURIComponent(a.url)}'))">
       <div class="fapp-icon">${a.icon&&a.icon.length<=2?a.icon:`<img src="https://www.google.com/s2/favicons?domain=${(()=>{try{return new URL(a.url).hostname}catch{return ''}})()}&sz=64" style="width:28px;height:28px;border-radius:6px" onerror="this.parentNode.textContent='🌐'">`}</div>
       <div class="fapp-name">${a.name}</div>
       <button class="three-dot-btn" onclick="event.stopPropagation();showFolderCtx(event,${j})" style="display:none;">⋮</button>
@@ -1134,9 +1139,9 @@ function showCtx(e,i){
 document.addEventListener('click',()=>ctxMenu.classList.remove('open'));
 function ctxOpen(){
   if(ctxMenu.dataset.mode==='folder'){
-    if(folderCtxIdx!==null)window.location.href=apps[openFolderIdx].items[folderCtxIdx].url;
+    if(folderCtxIdx!==null)openShortcut(apps[openFolderIdx].items[folderCtxIdx].url);
   } else {
-    if(ctxIdx!==null&&!apps[ctxIdx].folder)window.location.href=apps[ctxIdx].url;
+    if(ctxIdx!==null&&!apps[ctxIdx].folder)openShortcut(apps[ctxIdx].url);
   }
   ctxMenu.dataset.mode='';
 }
