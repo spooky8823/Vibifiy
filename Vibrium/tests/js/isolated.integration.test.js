@@ -24,19 +24,20 @@ test('shortcut tiles expose their website URL and label to the picker', () => {
   assert.match(picker, /querySelectorAll\('\.app-item'\)/);
 });
 
-test('hover picker is available for original-only sites without changing tile navigation', () => {
-  assert.match(picker, /tile\.classList\.toggle\('has-iso', canShowPicker\)/);
-  assert.match(picker, /mode: mode === 'create' \? 'create' : 'view'/);
+test('only sites with isolated profiles get a hover picker; original-only shortcut still navigates', () => {
+  assert.match(picker, /tile\.classList\.toggle\('has-iso', list\.length > 0\)/);
+  assert.match(picker, /hasSessions: function \(url\) \{ return sessionsFor\(url\)\.length > 0; \}/);
+  assert.match(page, /if\(window\.vibriumIsolated && window\.vibriumIsolated\.hasSessions\(url\)\)return;/);
   assert.match(page, /window\.location\.href=url/);
 });
 
-test('every site renders Original plus isolated sessions in a three-column flowchart', () => {
-  assert.match(picker, /card\.appendChild\(renderFlow\(list\)\)/);
+test('once isolated profiles exist, Original and isolated nodes are clickable branches', () => {
   assert.match(picker, /\[\{ original: true \}\]\.concat\(list\.map/);
   assert.match(picker, /el\('span', 'iso-name', 'Original'\)/);
+  assert.match(picker, /branch\.original \? '#22c55e'/);
+  assert.match(picker, /node\.addEventListener\('click', function \(\) \{ api\.navigate\(view\.url\); \}\)/);
+  assert.doesNotMatch(picker, /main\.addEventListener\('click'/);
   assert.match(picker, /layoutFlow\(branches\.length, 3\)/);
-  assert.match(picker, /var cols = Math\.max\(1, Math\.min\(count, limit\)\)/);
-  assert.doesNotMatch(picker, /count === 4 \? 2/);
 });
 
 test('the legacy parallel context menu is no longer the picker action', () => {
