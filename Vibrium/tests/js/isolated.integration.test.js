@@ -24,6 +24,21 @@ test('shortcut tiles expose their website URL and label to the picker', () => {
   assert.match(picker, /querySelectorAll\('\.app-item'\)/);
 });
 
+test('hover picker is available for original-only sites without changing tile navigation', () => {
+  assert.match(picker, /tile\.classList\.toggle\('has-iso', canShowPicker\)/);
+  assert.match(picker, /mode: mode === 'create' \? 'create' : 'view'/);
+  assert.match(page, /window\.location\.href=url/);
+});
+
+test('every site renders Original plus isolated sessions in a three-column flowchart', () => {
+  assert.match(picker, /card\.appendChild\(renderFlow\(list\)\)/);
+  assert.match(picker, /\[\{ original: true \}\]\.concat\(list\.map/);
+  assert.match(picker, /el\('span', 'iso-name', 'Original'\)/);
+  assert.match(picker, /layoutFlow\(branches\.length, 3\)/);
+  assert.match(picker, /var cols = Math\.max\(1, Math\.min\(count, limit\)\)/);
+  assert.doesNotMatch(picker, /count === 4 \? 2/);
+});
+
 test('the legacy parallel context menu is no longer the picker action', () => {
   assert.doesNotMatch(page, /vibrium:\/\/parallel\/menu/);
   assert.match(page, /window\.vibriumIsolated\.openFor/);
