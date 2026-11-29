@@ -148,14 +148,14 @@ inline std::map<std::string, CefRefPtr<CefRequestContext>>& ParallelContexts() {
 inline CefRefPtr<CefRequestContext> RequestContextForSession(
     const std::string& id) {
     if (id.empty()) return CefRequestContext::GetGlobalContext();
-    if (!ParallelSessions::ValidId(id)) return nullptr;
+    if (!IsolatedSessions::ValidId(id)) return nullptr;
 
     auto& contexts = ParallelContexts();
     auto found = contexts.find(id);
     if (found != contexts.end()) return found->second;
 
     CefRequestContextSettings settings;
-    CefString(&settings.cache_path) = ParallelSessions::Get().DataDir(id);
+    CefString(&settings.cache_path) = IsolatedSessions::Get().DataDir(id);
     CefRefPtr<CefRequestContext> context =
         CefRequestContext::CreateContext(settings, nullptr);
     if (context) contexts[id] = context;
@@ -1327,12 +1327,12 @@ public:
     // Shows the little coloured dot on a Parallel tab.
     void ApplyParallelBadge(int index, const std::string& parallelId) {
         int colorIndex = 0;
-        if (const ParallelSession* session =
-                ParallelSessions::Get().Find(parallelId)) {
+        if (const IsolatedSession* session =
+                IsolatedSessions::Get().Find(parallelId)) {
             colorIndex = session->colorIndex;
         }
         int r = 0, g = 0, b = 0;
-        ParallelSessions::ColorRgb(colorIndex, &r, &g, &b);
+        IsolatedSessions::ColorRgb(colorIndex, &r, &g, &b);
         tabBar_->SetTabBadge(index, RGB(r, g, b));
     }
 
@@ -1350,7 +1350,7 @@ public:
                 end == std::wstring::npos ? std::wstring::npos : end - key - 3);
         }
         auto* pageUrl = new std::wstring(
-            ParallelSessions::PercentDecode(encoded));
+            IsolatedSessions::PercentDecode(encoded));
         const bool shortcutLaunch =
             requestUrl.compare(0, 27, L"vibrium://parallel/shortcut") == 0;
         if (!PostMessageW(hwnd_, kParallelMenuMessage, shortcutLaunch ? 1 : 0,
@@ -1363,10 +1363,10 @@ public:
     // When it does, let the user choose between the normal and parallel profiles.
     void OpenShortcutWithSessions(const std::wstring& pageUrl) {
         if (closeRequested_) return;
-        const std::wstring site = ParallelSessions::NormalizeSiteUrl(pageUrl);
-        const std::wstring host = ParallelSessions::HostOf(site);
+        const std::wstring site = IsolatedSessions::NormalizeSiteUrl(pageUrl);
+        const std::wstring host = IsolatedSessions::HostOf(site);
         if (site.empty() || host.empty()) return;
-        if (ParallelSessions::Get().ForHost(host).empty()) {
+        if (IsolatedSessions::Get().ForHost(host).empty()) {
             CreateTab(site, L"New Tab", kPageNone);
             return;
         }
@@ -1387,20 +1387,20 @@ public:
     // there is none; then every session is listed). Acts on the choice.
     void ShowParallelMenu(const std::wstring& pageUrl, bool atCursor) {
         if (!searchBar_ || closeRequested_) return;
-        ParallelSessions& store = ParallelSessions::Get();
+        IsolatedSessions& store = IsolatedSessions::Get();
 
-        const std::wstring site = ParallelSessions::NormalizeSiteUrl(pageUrl);
-        const std::wstring host = ParallelSessions::HostOf(site);
-        const std::vector<ParallelSession> sessions =
+        const std::wstring site = IsolatedSessions::NormalizeSiteUrl(pageUrl);
+        const std::wstring host = IsolatedSessions::HostOf(site);
+        const std::vector<IsolatedSession> sessions =
             host.empty() ? store.All() : store.ForHost(host);
 
         using Entry = SearchEngine::ParallelMenuEntry;
         std::vector<Entry> entries;
         std::vector<std::string> ids;  // session id behind each entry
 
-        auto colorOf = [](const ParallelSession& session) {
+        auto colorOf = [](const IsolatedSession& session) {
             int r = 0, g = 0, b = 0;
-            ParallelSessions::ColorRgb(session.colorIndex, &r, &g, &b);
+            IsolatedSessions::ColorRgb(session.colorIndex, &r, &g, &b);
             return RGB(r, g, b);
         };
 
@@ -1416,12 +1416,12 @@ public:
                                L"New session for " + host, RGB(245, 245, 247)});
             ids.emplace_back();
         }
-        for (const ParallelSession& session : sessions) {
+        for (const IsolatedSession& session : sessions) {
             entries.push_back({Entry::Kind::kOpen, L"Open " + session.name,
                                colorOf(session)});
             ids.push_back(session.id);
         }
-        for (const ParallelSession& session : sessions) {
+        for (const IsolatedSession& session : sessions) {
             entries.push_back({Entry::Kind::kDelete,
                                L"Delete " + session.name, RGB(240, 96, 96)});
             ids.push_back(session.id);
@@ -1441,7 +1441,7 @@ public:
 
         switch (entries[chosen].kind) {
             case Entry::Kind::kNew: {
-                const ParallelSession created = store.Create(site);
+                const IsolatedSession created = store.Create(site);
                 if (created.id.empty()) return;
                 CreateTab(site, L"New Tab", kPageNone, true, created.id);
                 break;
@@ -1451,7 +1451,7 @@ public:
                     CreateTab(site, L"New Tab", kPageNone);
                     break;
                 }
-                const ParallelSession* session = store.Find(ids[chosen]);
+                const IsolatedSession* session = store.Find(ids[chosen]);
                 if (!session) return;
                 const std::wstring target =
                     host.empty() ? session->siteUrl : site;
@@ -1459,15 +1459,15 @@ public:
                 break;
             }
             case Entry::Kind::kDelete:
-                ConfirmAndDeleteParallelSession(ids[chosen]);
+                ConfirmAndDeleteIsolatedSession(ids[chosen]);
                 break;
             case Entry::Kind::kInfo:
                 break;
         }
     }
 
-    void ConfirmAndDeleteParallelSession(const std::string& id) {
-        const ParallelSession* session = ParallelSessions::Get().Find(id);
+    void ConfirmAndDeleteIsolatedSession(const std::string& id) {
+        const IsolatedSession* session = IsolatedSessions::Get().Find(id);
         if (!session) return;
         const std::wstring message =
             L"Delete \"" + session->name + L"\"?\n\n"
@@ -1485,7 +1485,7 @@ public:
                              static_cast<WPARAM>(tab.id), 0);
             }
         }
-        ParallelSessions::Get().Remove(id);
+        IsolatedSessions::Get().Remove(id);
         ReleaseParallelContext(id);
     }
 
@@ -3440,7 +3440,7 @@ int WINAPI wWinMain(
 
     // Parallel sessions live in folders under the profile (CEF's root cache
     // path). Finish any pending deletions before CEF can lock their files.
-    vibrium::ParallelSessions::Get().Initialize(profilePath);
+    vibrium::IsolatedSessions::Get().Initialize(profilePath);
 
     CefSettings settings;
     CefString(&settings.cache_path) = profilePath.wstring();
