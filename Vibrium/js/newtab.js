@@ -656,7 +656,9 @@ function save(){localStorage.setItem('appsV2',JSON.stringify(apps));}
 // normal profile immediately unless this site already has a parallel session.
 function openShortcut(url){
   if(!url)return;
-  window.open('vibrium://parallel/shortcut?u='+encodeURIComponent(url),'_blank');
+  // The normal profile is the tile's default. Isolated profiles are opened
+  // explicitly from the Isolated Sessions card.
+  window.location.href=url;
 }
 
 // ── DRAG STATE ──
@@ -675,6 +677,11 @@ function render(){
     el.className='app-item';
     el.draggable=true;
     el.dataset.i=i;
+
+    if(!app.folder && app.url){
+      el.dataset.url=app.url;
+      el.dataset.name=app.name||'';
+    }
 
     if(app.folder){
       // Folder
@@ -1145,19 +1152,23 @@ function ctxOpen(){
   }
   ctxMenu.dataset.mode='';
 }
-// Parallel sessions: another, empty storage room for the same site, so a second
-// account can be signed in side by side. The browser shows the menu; the page
-// only says which tile was chosen (the address is validated by the browser).
+// Open the Isolated Sessions card instead of the legacy native context menu.
 function ctxParallel(){
-  let app=null;
+  let app=null, anchor=null;
   if(ctxMenu.dataset.mode==='folder'){
-    if(folderCtxIdx!==null&&openFolderIdx!==null)app=apps[openFolderIdx].items[folderCtxIdx];
+    if(folderCtxIdx!==null&&openFolderIdx!==null){
+      app=apps[openFolderIdx].items[folderCtxIdx];
+      anchor=document.querySelector('.app-item[data-i="'+openFolderIdx+'"]');
+    }
   } else if(ctxIdx!==null&&!apps[ctxIdx].folder){
     app=apps[ctxIdx];
+    anchor=document.querySelector('.app-item[data-i="'+ctxIdx+'"]');
   }
   ctxMenu.dataset.mode='';
   if(!app||!app.url)return;
-  window.open('vibrium://parallel/menu?u='+encodeURIComponent(app.url),'_blank');
+  if(window.vibriumIsolated){
+    window.vibriumIsolated.openFor({url:app.url,name:app.name||'',icon:''},anchor||{x:window.innerWidth/2,y:window.innerHeight/2},'view');
+  }
 }
 function ctxEdit(){
   if(ctxMenu.dataset.mode==='folder'){
