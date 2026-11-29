@@ -656,8 +656,10 @@ function save(){localStorage.setItem('appsV2',JSON.stringify(apps));}
 // normal profile immediately unless this site already has a parallel session.
 function openShortcut(url){
   if(!url)return;
-  // The normal profile is the tile's default. Isolated profiles are opened
-  // explicitly from the Isolated Sessions card.
+  // With only the original profile, the shortcut behaves normally.
+  // Once isolated profiles exist, require an explicit choice in the hover
+  // flowchart (Original or one of the isolated sessions).
+  if(window.vibriumIsolated && window.vibriumIsolated.hasSessions(url))return;
   window.location.href=url;
 }
 
