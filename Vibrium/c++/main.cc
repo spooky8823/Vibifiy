@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <cwchar>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -55,6 +56,7 @@
 #include "resource.h"
 #include "theme.h"
 #include "memory_profile.h"
+#include "parallel_sessions.h"
 #include "adblock/adblock_service.h"
 #include "adblock/request_policy.h"
 #include "adblock/scriptlet_engine.h"
@@ -81,6 +83,9 @@ constexpr UINT kOpenTabMessage = WM_APP + 2;
 constexpr UINT kReapRetiredMessage = WM_APP + 3;
 // wParam = tab id: close a blank tab that only existed to start a download.
 constexpr UINT kCloseTabMessage = WM_APP + 4;
+// lParam = std::wstring* (owned by the receiver): the new tab page asked for the
+// Parallel-session menu for this address.
+constexpr UINT kParallelMenuMessage = WM_APP + 5;
 class MainWindow;
 constexpr ULONG_PTR kNewWindowCopyData = 0x56494252; // 'VIBR'
 extern int gMainWindowCount;
@@ -122,7 +127,48 @@ void SuppressChromeDownloadBubble(CefRefPtr<CefBrowser> browser) {
 struct OpenTabRequest {
     std::wstring url;
     bool activate = true;
+    std::string parallelId;  // empty = the profile's own storage
 };
+
+// ---- Parallel sessions ------------------------------------------------
+// Every session gets its own CefRequestContext with its own folder on disk, so
+// its cookies, localStorage, IndexedDB and cache are completely separate from
+// the profile's (and from every other session's).
+inline std::map<std::string, CefRefPtr<CefRequestContext>>& ParallelContexts() {
+    // Intentionally never destroyed: the contexts are released explicitly
+    // before CefShutdown (releasing CEF objects after it is unsafe).
+    static auto* contexts =
+        new std::map<std::string, CefRefPtr<CefRequestContext>>();
+    return *contexts;
+}
+
+// The context for a tab. An empty id is the profile's own storage. Returns
+// null when a session's storage cannot be opened; callers must not fall back
+// to the profile's storage, which would silently mix the accounts.
+inline CefRefPtr<CefRequestContext> RequestContextForSession(
+    const std::string& id) {
+    if (id.empty()) return CefRequestContext::GetGlobalContext();
+    if (!ParallelSessions::ValidId(id)) return nullptr;
+
+    auto& contexts = ParallelContexts();
+    auto found = contexts.find(id);
+    if (found != contexts.end()) return found->second;
+
+    CefRequestContextSettings settings;
+    CefString(&settings.cache_path) = ParallelSessions::Get().DataDir(id);
+    CefRefPtr<CefRequestContext> context =
+        CefRequestContext::CreateContext(settings, nullptr);
+    if (context) contexts[id] = context;
+    return context;
+}
+
+inline void ReleaseParallelContext(const std::string& id) {
+    ParallelContexts().erase(id);
+}
+
+inline void ReleaseParallelContexts() {
+    ParallelContexts().clear();
+}
 constexpr UINT kMemoryCheckInterval = 15000;
 // How long a background tab may idle before its page is released is chosen
 // from the machine's RAM: see UnloadTimeoutMs() in memory_profile.h.
@@ -707,8 +753,9 @@ class BrowserClient final
       public CefAudioHandler,
       public CefLoadHandler {
 public:
-    BrowserClient(MainWindow* owner, int tabId)
-        : owner_(owner), tabId_(tabId) {}
+    BrowserClient(MainWindow* owner, int tabId,
+                  std::string parallelId = std::string())
+        : owner_(owner), tabId_(tabId), parallelId_(std::move(parallelId)) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override {
         return this;
@@ -842,6 +889,7 @@ public:
 private:
     MainWindow* owner_;
     int tabId_;
+    std::string parallelId_;  // Parallel session of this tab (empty = none)
     // The one browser this client was created for. Any other browser that
     // reaches this client (e.g. a popup) must never replace the tab's browser.
     int primaryBrowserId_ = 0;
@@ -969,6 +1017,10 @@ struct TabRecord {
 
     int activeDownloads = 0;
     bool openedForPopup = false;  // created from a link / window.open
+
+    // Which Parallel session's storage this tab uses (empty = the profile's
+    // own). Everything a tab opens (links, popups) stays in the same session.
+    std::string parallelId;
 
     bool playingAudio = false;
     bool closingBrowser = false;
@@ -1129,6 +1181,11 @@ public:
                 OpenDownloads();
             });
 
+        searchBar_->SetOnParallel(
+            [this]() {
+                ShowParallelMenuForActiveTab();
+            });
+
         searchBar_->SetOnNavigation([this](int action) {
             TabRecord* tab = GetActiveTab();
             if (!tab || !tab->browser) return;
@@ -1264,6 +1321,148 @@ public:
     }
 
     // --------------------------------------------------------
+    // Parallel sessions
+    // --------------------------------------------------------
+
+    // Shows the little coloured dot on a Parallel tab.
+    void ApplyParallelBadge(int index, const std::string& parallelId) {
+        int colorIndex = 0;
+        if (const ParallelSession* session =
+                ParallelSessions::Get().Find(parallelId)) {
+            colorIndex = session->colorIndex;
+        }
+        int r = 0, g = 0, b = 0;
+        ParallelSessions::ColorRgb(colorIndex, &r, &g, &b);
+        tabBar_->SetTabBadge(index, RGB(r, g, b));
+    }
+
+    // The new tab page asked (via vibrium://parallel/menu?u=<encoded address>)
+    // for the Parallel menu for one of its tiles. Safe to call from CEF
+    // callbacks: the menu is shown later from the window's own message loop.
+    void QueueParallelMenu(const std::wstring& requestUrl) {
+        if (!hwnd_ || closeRequested_) return;
+        std::wstring encoded;
+        const size_t key = requestUrl.find(L"?u=");
+        if (key != std::wstring::npos) {
+            const size_t end = requestUrl.find(L'&', key);
+            encoded = requestUrl.substr(
+                key + 3,
+                end == std::wstring::npos ? std::wstring::npos : end - key - 3);
+        }
+        auto* pageUrl = new std::wstring(
+            ParallelSessions::PercentDecode(encoded));
+        if (!PostMessageW(hwnd_, kParallelMenuMessage, 0,
+                          reinterpret_cast<LPARAM>(pageUrl))) {
+            delete pageUrl;
+        }
+    }
+
+    // From the three-dots menu: the Parallel menu for the page being shown.
+    void ShowParallelMenuForActiveTab() {
+        std::wstring pageUrl;
+        const TabRecord* tab = GetActiveTab();
+        if (tab && !tab->internalPage && !IsNewTabPageUrl(tab->url)) {
+            pageUrl = tab->url;
+        }
+        ShowParallelMenu(pageUrl, false);
+    }
+
+    // `pageUrl` is the page the menu is about (empty or not a web address when
+    // there is none; then every session is listed). Acts on the choice.
+    void ShowParallelMenu(const std::wstring& pageUrl, bool atCursor) {
+        if (!searchBar_ || closeRequested_) return;
+        ParallelSessions& store = ParallelSessions::Get();
+
+        const std::wstring site = ParallelSessions::NormalizeSiteUrl(pageUrl);
+        const std::wstring host = ParallelSessions::HostOf(site);
+        const std::vector<ParallelSession> sessions =
+            host.empty() ? store.All() : store.ForHost(host);
+
+        using Entry = SearchEngine::ParallelMenuEntry;
+        std::vector<Entry> entries;
+        std::vector<std::string> ids;  // session id behind each entry
+
+        auto colorOf = [](const ParallelSession& session) {
+            int r = 0, g = 0, b = 0;
+            ParallelSessions::ColorRgb(session.colorIndex, &r, &g, &b);
+            return RGB(r, g, b);
+        };
+
+        if (!host.empty()) {
+            entries.push_back({Entry::Kind::kNew,
+                               L"New session for " + host, RGB(245, 245, 247)});
+            ids.emplace_back();
+        }
+        for (const ParallelSession& session : sessions) {
+            entries.push_back({Entry::Kind::kOpen, L"Open " + session.name,
+                               colorOf(session)});
+            ids.push_back(session.id);
+        }
+        for (const ParallelSession& session : sessions) {
+            entries.push_back({Entry::Kind::kDelete,
+                               L"Delete " + session.name, RGB(240, 96, 96)});
+            ids.push_back(session.id);
+        }
+        if (entries.empty()) {
+            entries.push_back({Entry::Kind::kInfo,
+                               L"Open a website to start a session",
+                               RGB(150, 150, 158)});
+            ids.emplace_back();
+        }
+
+        POINT anchor{};
+        if (atCursor) GetCursorPos(&anchor);
+        const int chosen =
+            searchBar_->ShowParallelMenu(entries, atCursor ? &anchor : nullptr);
+        if (chosen < 0 || chosen >= static_cast<int>(entries.size())) return;
+
+        switch (entries[chosen].kind) {
+            case Entry::Kind::kNew: {
+                const ParallelSession created = store.Create(site);
+                if (created.id.empty()) return;
+                CreateTab(site, L"New Tab", kPageNone, true, created.id);
+                break;
+            }
+            case Entry::Kind::kOpen: {
+                const ParallelSession* session = store.Find(ids[chosen]);
+                if (!session) return;
+                const std::wstring target =
+                    host.empty() ? session->siteUrl : site;
+                CreateTab(target, L"New Tab", kPageNone, true, session->id);
+                break;
+            }
+            case Entry::Kind::kDelete:
+                ConfirmAndDeleteParallelSession(ids[chosen]);
+                break;
+            case Entry::Kind::kInfo:
+                break;
+        }
+    }
+
+    void ConfirmAndDeleteParallelSession(const std::string& id) {
+        const ParallelSession* session = ParallelSessions::Get().Find(id);
+        if (!session) return;
+        const std::wstring message =
+            L"Delete \"" + session->name + L"\"?\n\n"
+            L"Everything stored for it (sign-ins, cookies and site data) is "
+            L"removed and its tabs in this window are closed. Your normal "
+            L"tabs are not affected.";
+        if (MessageBoxW(hwnd_, message.c_str(), L"Delete Parallel session",
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+            return;
+        }
+        // Close this session's tabs first so nothing keeps its files open.
+        for (const TabRecord& tab : tabs_) {
+            if (tab.parallelId == id) {
+                PostMessageW(hwnd_, kCloseTabMessage,
+                             static_cast<WPARAM>(tab.id), 0);
+            }
+        }
+        ParallelSessions::Get().Remove(id);
+        ReleaseParallelContext(id);
+    }
+
+    // --------------------------------------------------------
     // Tab creation
     // --------------------------------------------------------
 
@@ -1273,7 +1472,8 @@ public:
 
     // Opens `url` in a new tab of this window (links, target=_blank,
     // window.open, "Open link in new tab").
-    void OpenUrlInNewTab(const std::wstring& requestedUrl, bool activate) {
+    void OpenUrlInNewTab(const std::wstring& requestedUrl, bool activate,
+                         const std::string& parallelId = std::string()) {
         const std::wstring url =
             requestedUrl.empty() ? std::wstring(L"about:blank") : requestedUrl;
 
@@ -1283,7 +1483,7 @@ public:
             return;
         }
         CreateTab(IsNewTabAlias(url) ? GetNewTabUrl() : url,
-                  L"New Tab", kPageNone, activate);
+                  L"New Tab", kPageNone, activate, parallelId);
         if (!tabs_.empty()) {
             tabs_.back().openedForPopup = true;
         }
@@ -1306,7 +1506,8 @@ public:
         const std::wstring& url,
         const std::wstring& title,
         int internalPage,
-        bool activate = true) {
+        bool activate = true,
+        const std::string& parallelId = std::string()) {
 
         TabRecord tab;
 
@@ -1314,6 +1515,7 @@ public:
         tab.title = title;
         tab.url = url;
         tab.internalPage = internalPage;
+        tab.parallelId = parallelId;
         tab.lastActiveTime = GetTickCount64();
 
         const int id = tab.id;
@@ -1323,6 +1525,9 @@ public:
         const int index = static_cast<int>(tabs_.size()) - 1;
 
         tabBar_->AddTab(title);
+        if (!parallelId.empty()) {
+            ApplyParallelBadge(index, parallelId);
+        }
         if (activate) {
             SelectTab(index);
         }
@@ -1518,6 +1723,20 @@ public:
             return;
         }
 
+        // A Parallel tab runs in its own storage room. If that cannot be
+        // opened, do not fall back to the profile's storage (that would mix
+        // the accounts): leave the tab blank and say so.
+        CefRefPtr<CefRequestContext> requestContext =
+            RequestContextForSession(tab.parallelId);
+        if (!requestContext) {
+            MessageBoxW(
+                hwnd_,
+                L"Could not open this Parallel session's storage.",
+                L"Vibrium",
+                MB_OK | MB_ICONERROR);
+            return;
+        }
+
         tab.browserCreating = true;
 
         RECT rect{};
@@ -1536,7 +1755,7 @@ public:
 
         CefBrowserSettings browserSettings{};
 
-        tab.client = new BrowserClient(this, tab.id);
+        tab.client = new BrowserClient(this, tab.id, tab.parallelId);
 
         const bool created = CefBrowserHost::CreateBrowser(
             windowInfo,
@@ -1544,7 +1763,7 @@ public:
             tab.url,
             browserSettings,
             nullptr,
-            CefRequestContext::GetGlobalContext());
+            requestContext);
 
         if (!created) {
             tab.browserCreating = false;
@@ -2347,9 +2566,10 @@ public:
 
     // Safe to call from CEF callbacks: the tab is created from the window's
     // own message loop, not from inside the callback.
-    void QueueOpenInNewTab(const std::wstring& url, bool activate) {
+    void QueueOpenInNewTab(const std::wstring& url, bool activate,
+                           const std::string& parallelId = std::string()) {
         if (!hwnd_ || closeRequested_) return;
-        auto* request = new OpenTabRequest{url, activate};
+        auto* request = new OpenTabRequest{url, activate, parallelId};
         if (!PostMessageW(hwnd_, kOpenTabMessage, 0,
                           reinterpret_cast<LPARAM>(request))) {
             delete request;
@@ -2583,7 +2803,17 @@ private:
             std::unique_ptr<OpenTabRequest> request(
                 reinterpret_cast<OpenTabRequest*>(lParam));
             if (request && !self->closeRequested_) {
-                self->OpenUrlInNewTab(request->url, request->activate);
+                self->OpenUrlInNewTab(request->url, request->activate,
+                                      request->parallelId);
+            }
+            return 0;
+        }
+
+        case kParallelMenuMessage: {
+            std::unique_ptr<std::wstring> pageUrl(
+                reinterpret_cast<std::wstring*>(lParam));
+            if (pageUrl && !self->closeRequested_) {
+                self->ShowParallelMenu(*pageUrl, true);
             }
             return 0;
         }
@@ -2846,6 +3076,17 @@ bool BrowserClient::OnBeforePopup(
 
     const std::wstring popupUrl = target_url.ToWString();
 
+    // The built-in new tab page asks for the Parallel menu by opening a
+    // vibrium://parallel/... address. Nothing else may: other pages are ignored.
+    // Either way no window is ever created for it.
+    if (popupUrl.compare(0, 19, L"vibrium://parallel/") == 0) {
+        if (frame &&
+            owner_->IsNewTabPageUrl(frame->GetURL().ToWString())) {
+            owner_->QueueParallelMenu(popupUrl);
+        }
+        return true;
+    }
+
     // Google / Apple sign-in needs a real popup (window.opener). Give it a
     // Vibrium-branded window instead of CEF's default one.
     if (target_disposition != CEF_WOD_NEW_BACKGROUND_TAB &&
@@ -2863,7 +3104,8 @@ bool BrowserClient::OnBeforePopup(
     // Everything else: never let CEF create its own window, use a tab.
     const bool background =
         target_disposition == CEF_WOD_NEW_BACKGROUND_TAB;
-    owner_->QueueOpenInNewTab(target_url.ToWString(), !background);
+    owner_->QueueOpenInNewTab(target_url.ToWString(), !background,
+                              parallelId_);
     return true;  // cancel CEF's popup
 }
 
@@ -2910,11 +3152,13 @@ bool BrowserClient::OnContextMenuCommand(
     EventFlags event_flags) {
 
     if (command_id == kMenuOpenLinkInNewTab && params) {
-        owner_->QueueOpenInNewTab(params->GetLinkUrl().ToWString(), true);
+        owner_->QueueOpenInNewTab(params->GetLinkUrl().ToWString(), true,
+                                  parallelId_);
         return true;
     }
     if (command_id == kMenuOpenImageInNewTab && params) {
-        owner_->QueueOpenInNewTab(params->GetSourceUrl().ToWString(), true);
+        owner_->QueueOpenInNewTab(params->GetSourceUrl().ToWString(), true,
+                                  parallelId_);
         return true;
     }
     return false;
@@ -3166,6 +3410,10 @@ int WINAPI wWinMain(
     // Appearance preferences belong to the selected browser profile.
     vibrium::Theme::SetProfileDirectory(profilePath);
 
+    // Parallel sessions live in folders under the profile (CEF's root cache
+    // path). Finish any pending deletions before CEF can lock their files.
+    vibrium::ParallelSessions::Get().Initialize(profilePath);
+
     CefSettings settings;
     CefString(&settings.cache_path) = profilePath.wstring();
     // DEVELOPMENT ONLY: a release build must run sandboxed (see
@@ -3192,6 +3440,7 @@ int WINAPI wWinMain(
         vibrium::MainWindow mainWindow;
 
         if (!mainWindow.Create(instance)) {
+            vibrium::ReleaseParallelContexts();
             vibrium::AdblockService::Get().Shutdown();
             CefShutdown();
             app = nullptr;
@@ -3210,6 +3459,7 @@ int WINAPI wWinMain(
     // All browsers have delivered OnBeforeClose before the message loop exits.
     // Release router/request-handler refs before CefShutdown; releasing CEF
     // objects from static destructors after CefShutdown is unsafe.
+    vibrium::ReleaseParallelContexts();
     vibrium::AdblockService::Get().Shutdown();
     CefShutdown();
     app = nullptr;

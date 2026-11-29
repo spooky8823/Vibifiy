@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <functional>
+#include <vector>
 #include <string>
 
 class SearchEngine {
@@ -40,6 +41,21 @@ public:
     // Entries of the three-dots menu.
     void SetOnHistory(SettingsCallback callback);
     void SetOnDownloads(SettingsCallback callback);
+    void SetOnParallel(SettingsCallback callback);
+
+    // One row of the Parallel-session menu.
+    struct ParallelMenuEntry {
+        enum class Kind { kNew, kOpen, kDelete, kInfo };
+        Kind kind = Kind::kInfo;
+        std::wstring label;
+        COLORREF color = RGB(245, 245, 247);  // dot colour / glyph colour
+    };
+
+    // Shows the Parallel-session menu (same look as the three-dots menu) at
+    // `screenAnchor`, or under the three-dots button when null. Returns the
+    // index of the chosen entry, or -1 if the menu was dismissed.
+    int ShowParallelMenu(const std::vector<ParallelMenuEntry>& entries,
+                         const POINT* screenAnchor);
     void SetOnNavigation(NavigationCallback callback);
 
     // Download icon with a mini progress bar between the address pill and the
@@ -90,6 +106,7 @@ private:
     SettingsCallback onSettings_;
     SettingsCallback onHistory_;
     SettingsCallback onDownloads_;
+    SettingsCallback onParallel_;
     NavigationCallback onNavigation_;
 
     std::wstring searchProvider_ =

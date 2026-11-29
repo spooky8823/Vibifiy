@@ -1128,7 +1128,7 @@ const ctxMenu=document.getElementById('ctxMenu');
 function showCtx(e,i){
   ctxIdx=i;
   ctxMenu.style.left=Math.min(e.clientX,window.innerWidth-180)+'px';
-  ctxMenu.style.top=Math.min(e.clientY,window.innerHeight-150)+'px';
+  ctxMenu.style.top=Math.min(e.clientY,window.innerHeight-190)+'px';
   ctxMenu.classList.add('open');
 }
 document.addEventListener('click',()=>ctxMenu.classList.remove('open'));
@@ -1139,6 +1139,20 @@ function ctxOpen(){
     if(ctxIdx!==null&&!apps[ctxIdx].folder)window.location.href=apps[ctxIdx].url;
   }
   ctxMenu.dataset.mode='';
+}
+// Parallel sessions: another, empty storage room for the same site, so a second
+// account can be signed in side by side. The browser shows the menu; the page
+// only says which tile was chosen (the address is validated by the browser).
+function ctxParallel(){
+  let app=null;
+  if(ctxMenu.dataset.mode==='folder'){
+    if(folderCtxIdx!==null&&openFolderIdx!==null)app=apps[openFolderIdx].items[folderCtxIdx];
+  } else if(ctxIdx!==null&&!apps[ctxIdx].folder){
+    app=apps[ctxIdx];
+  }
+  ctxMenu.dataset.mode='';
+  if(!app||!app.url)return;
+  window.open('vibrium://parallel/menu?u='+encodeURIComponent(app.url),'_blank');
 }
 function ctxEdit(){
   if(ctxMenu.dataset.mode==='folder'){
@@ -1195,7 +1209,7 @@ function showFolderCtx(e,j){
   e.preventDefault();
   folderCtxIdx=j;
   ctxMenu.style.left=Math.min(e.clientX,window.innerWidth-180)+'px';
-  ctxMenu.style.top=Math.min(e.clientY,window.innerHeight-150)+'px';
+  ctxMenu.style.top=Math.min(e.clientY,window.innerHeight-190)+'px';
   ctxMenu.dataset.mode='folder';
   ctxMenu.classList.add('open');
 }

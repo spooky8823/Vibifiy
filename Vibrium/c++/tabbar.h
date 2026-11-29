@@ -45,6 +45,8 @@ public:
     void SetTabTitle(int index, const std::wstring& title);
     void SetTabIconText(int index, const std::wstring& text);
     void SetTabIconBitmap(int index, HBITMAP bitmap);
+    // Small coloured dot on the tab's icon: marks a Parallel-session tab.
+    void SetTabBadge(int index, COLORREF color);
 
     HWND GetHandle() const;
     static void SetAccentColor(COLORREF color);
@@ -54,6 +56,8 @@ private:
         std::wstring title;
         std::wstring iconText = L"•";
         HBITMAP iconBitmap = nullptr;
+        bool hasBadge = false;
+        COLORREF badgeColor = 0;
         ULONGLONG animationStart = 0;
         bool opening = false;
         bool closing = false;

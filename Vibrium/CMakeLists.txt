@@ -67,6 +67,7 @@ add_executable(vibrium WIN32
     c++/accent_icon.h
     c++/ico_format.h
     c++/memory_profile.h
+    c++/parallel_sessions.h
     c++/searchengine.cc
     c++/searchengine.h
     c++/settings_page.cc

@@ -357,6 +357,17 @@ void TabBar::SetTabIconText(
     }
 }
 
+void TabBar::SetTabBadge(int index, COLORREF color) {
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) {
+        return;
+    }
+    tabs_[index].hasBadge = true;
+    tabs_[index].badgeColor = color;
+    if (hwnd_) {
+        InvalidateRect(hwnd_, nullptr, TRUE);
+    }
+}
+
 void TabBar::SetTabIconBitmap(int index, HBITMAP bitmap) {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) {
         if (bitmap) DeleteObject(bitmap);
@@ -737,6 +748,21 @@ void TabBar::Paint(HDC hdc) {
                 DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
             SelectObject(hdc, oldFallbackFont);
             DeleteObject(fallbackFont);
+        }
+
+        // Parallel-session tabs get a small colour dot on the icon so two
+        // accounts of the same site are easy to tell apart.
+        if (tabs_[i].hasBadge) {
+            Gdiplus::Graphics badgeGraphics(hdc);
+            badgeGraphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            constexpr int dot = 9;
+            const int dotX = iconX + iconSize - dot + 3;
+            const int dotY = iconY + iconSize - dot + 3;
+            Gdiplus::SolidBrush ring(Gdiplus::Color(255, 18, 18, 20));
+            badgeGraphics.FillEllipse(&ring, dotX - 2, dotY - 2,
+                                      dot + 4, dot + 4);
+            Gdiplus::SolidBrush dotBrush(ToColor(tabs_[i].badgeColor));
+            badgeGraphics.FillEllipse(&dotBrush, dotX, dotY, dot, dot);
         }
 
         SetTextColor(hdc, foreground);

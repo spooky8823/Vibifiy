@@ -58,6 +58,9 @@ constexpr int kMenuItemHeight = 36;
 constexpr UINT kMenuSettingsId = 2001;
 constexpr UINT kMenuHistoryId = 2002;
 constexpr UINT kMenuDownloadsId = 2003;
+constexpr UINT kMenuParallelId = 2004;
+// Rows of the Parallel-session menu are numbered from here.
+constexpr UINT kParallelItemBase = 3000;
 
 // Hover circle behind each toolbar button (like Chrome's round highlight).
 constexpr UINT_PTR kHoverTimer = 1;
@@ -529,6 +532,10 @@ void SearchEngine::SetOnNavigate(
     onNavigate_ = std::move(callback);
 }
 
+void SearchEngine::SetOnParallel(SettingsCallback callback) {
+    onParallel_ = std::move(callback);
+}
+
 void SearchEngine::SetOnSettings(
     SettingsCallback callback) {
     onSettings_ = std::move(callback);
@@ -813,6 +820,7 @@ void SearchEngine::ShowMoreMenu() {
 
     AppendMenuW(menu, MF_OWNERDRAW, kMenuHistoryId, nullptr);
     AppendMenuW(menu, MF_OWNERDRAW, kMenuDownloadsId, nullptr);
+    AppendMenuW(menu, MF_OWNERDRAW, kMenuParallelId, nullptr);
     AppendMenuW(menu, MF_OWNERDRAW, kMenuSettingsId, nullptr);
 
     RECT client{};
@@ -842,9 +850,76 @@ void SearchEngine::ShowMoreMenu() {
         onHistory_();
     } else if (chosen == kMenuDownloadsId && onDownloads_) {
         onDownloads_();
+    } else if (chosen == kMenuParallelId && onParallel_) {
+        onParallel_();
     } else if (chosen == kMenuSettingsId && onSettings_) {
         onSettings_();
     }
+}
+
+int SearchEngine::ShowParallelMenu(
+    const std::vector<ParallelMenuEntry>& entries,
+    const POINT* screenAnchor) {
+
+    if (!hwnd_ || entries.empty()) return -1;
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return -1;
+
+    HBRUSH background = CreateSolidBrush(kPillColor);
+    MENUINFO info{};
+    info.cbSize = sizeof(info);
+    info.fMask = MIM_BACKGROUND;
+    info.hbrBack = background;
+    SetMenuInfo(menu, &info);
+
+    // Owner-drawn rows: the entry itself travels as the item data, and stays
+    // alive for the whole (modal) TrackPopupMenu call.
+    for (size_t i = 0; i < entries.size(); ++i) {
+        UINT flags = MF_OWNERDRAW;
+        if (entries[i].kind == ParallelMenuEntry::Kind::kInfo) {
+            flags |= MF_GRAYED;
+        }
+        AppendMenuW(menu, flags,
+                    kParallelItemBase + static_cast<UINT>(i),
+                    reinterpret_cast<LPCWSTR>(&entries[i]));
+    }
+
+    POINT anchor{};
+    UINT alignment = TPM_LEFTALIGN;
+    if (screenAnchor) {
+        anchor = *screenAnchor;
+    } else {
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        const RECT gear = GearRect(client);
+        anchor = POINT{gear.right, gear.bottom + 4};
+        ClientToScreen(hwnd_, &anchor);
+        alignment = TPM_RIGHTALIGN;
+    }
+
+    menuOpen_ = true;
+    SetTimer(hwnd_, kHoverTimer, kHoverTimerMs, nullptr);
+
+    SetForegroundWindow(GetAncestor(hwnd_, GA_ROOT));
+    const UINT chosen = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_TOPALIGN | alignment,
+        anchor.x, anchor.y, 0, hwnd_, nullptr);
+
+    DestroyMenu(menu);
+    DeleteObject(background);
+
+    menuOpen_ = false;
+    pressed_ = -1;
+    hot_ = -1;
+    SetTimer(hwnd_, kHoverTimer, kHoverTimerMs, nullptr);
+
+    if (chosen >= kParallelItemBase &&
+        chosen < kParallelItemBase + entries.size()) {
+        return static_cast<int>(chosen - kParallelItemBase);
+    }
+    return -1;
 }
 
 LRESULT CALLBACK SearchEngine::EditProc(
@@ -951,6 +1026,25 @@ LRESULT CALLBACK SearchEngine::WindowProc(
         if (item && item->CtlType == ODT_MENU) {
             item->itemWidth = kMenuWidth;
             item->itemHeight = kMenuItemHeight;
+            if (item->itemID >= kParallelItemBase && item->itemData) {
+                // Rows carry session names: size the menu to the text.
+                const auto* entry = reinterpret_cast<const ParallelMenuEntry*>(
+                    item->itemData);
+                HDC measureDC = GetDC(hwnd);
+                if (measureDC) {
+                    HGDIOBJ oldFont = SelectObject(measureDC, self->font_);
+                    SIZE extent{};
+                    GetTextExtentPoint32W(
+                        measureDC, entry->label.c_str(),
+                        static_cast<int>(entry->label.size()), &extent);
+                    SelectObject(measureDC, oldFont);
+                    ReleaseDC(hwnd, measureDC);
+                    const int wanted = 44 + extent.cx + 24;
+                    item->itemWidth = static_cast<UINT>(
+                        std::min(360, std::max(static_cast<int>(kMenuWidth),
+                                               wanted)));
+                }
+            }
             return TRUE;
         }
         break;
@@ -958,6 +1052,65 @@ LRESULT CALLBACK SearchEngine::WindowProc(
 
     case WM_DRAWITEM: {
         auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+        if (item && item->CtlType == ODT_MENU &&
+            item->itemID >= kParallelItemBase) {
+            // A row of the Parallel-session menu.
+            const auto* entry =
+                reinterpret_cast<const ParallelMenuEntry*>(item->itemData);
+            const bool selected =
+                (item->itemState & ODS_SELECTED) != 0 &&
+                (item->itemState & ODS_GRAYED) == 0;
+            HBRUSH fill = CreateSolidBrush(selected ? kGearHoverFill : kPillColor);
+            FillRect(item->hDC, &item->rcItem, fill);
+            DeleteObject(fill);
+            if (!entry) return TRUE;
+
+            const int glyphX = item->rcItem.left + 22;
+            const int midY = (item->rcItem.top + item->rcItem.bottom) / 2;
+            using Kind = ParallelMenuEntry::Kind;
+            if (entry->kind == Kind::kOpen) {
+                HBRUSH dot = CreateSolidBrush(entry->color);
+                HPEN noPen = static_cast<HPEN>(GetStockObject(NULL_PEN));
+                HGDIOBJ oldBrush = SelectObject(item->hDC, dot);
+                HGDIOBJ oldPen = SelectObject(item->hDC, noPen);
+                Ellipse(item->hDC, glyphX - 5, midY - 5, glyphX + 6, midY + 6);
+                SelectObject(item->hDC, oldBrush);
+                SelectObject(item->hDC, oldPen);
+                DeleteObject(dot);
+            } else if (entry->kind == Kind::kNew ||
+                       entry->kind == Kind::kDelete) {
+                HPEN pen = CreatePen(PS_SOLID, 2, entry->color);
+                HGDIOBJ oldPen = SelectObject(item->hDC, pen);
+                if (entry->kind == Kind::kNew) {  // plus
+                    MoveToEx(item->hDC, glyphX - 5, midY, nullptr);
+                    LineTo(item->hDC, glyphX + 6, midY);
+                    MoveToEx(item->hDC, glyphX, midY - 5, nullptr);
+                    LineTo(item->hDC, glyphX, midY + 6);
+                } else {  // cross
+                    MoveToEx(item->hDC, glyphX - 4, midY - 4, nullptr);
+                    LineTo(item->hDC, glyphX + 5, midY + 5);
+                    MoveToEx(item->hDC, glyphX + 4, midY - 4, nullptr);
+                    LineTo(item->hDC, glyphX - 5, midY + 5);
+                }
+                SelectObject(item->hDC, oldPen);
+                DeleteObject(pen);
+            }
+
+            SetBkMode(item->hDC, TRANSPARENT);
+            SetTextColor(item->hDC, entry->kind == Kind::kInfo
+                                        ? RGB(150, 150, 158)
+                                        : kTextColor);
+            HGDIOBJ oldFont = SelectObject(item->hDC, self->font_);
+            RECT textRect = item->rcItem;
+            textRect.left += 44;
+            textRect.right -= 12;
+            DrawTextW(item->hDC, entry->label.c_str(), -1, &textRect,
+                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+            SelectObject(item->hDC, oldFont);
+            return TRUE;
+        }
+
         if (item && item->CtlType == ODT_MENU) {
             const bool selected = (item->itemState & ODS_SELECTED) != 0;
             HBRUSH fill = CreateSolidBrush(selected ? kGearHoverFill : kPillColor);
@@ -972,6 +1125,9 @@ LRESULT CALLBACK SearchEngine::WindowProc(
             } else if (item->itemID == kMenuDownloadsId) {
                 iconName = L"download.png";
                 label = L"Downloads";
+            } else if (item->itemID == kMenuParallelId) {
+                iconName = L"parallel.png";
+                label = L"Parallel session";
             }
 
             const int midY = (item->rcItem.top + item->rcItem.bottom) / 2;
