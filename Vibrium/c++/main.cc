@@ -1351,10 +1351,26 @@ public:
         }
         auto* pageUrl = new std::wstring(
             ParallelSessions::PercentDecode(encoded));
-        if (!PostMessageW(hwnd_, kParallelMenuMessage, 0,
+        const bool shortcutLaunch =
+            requestUrl.compare(0, 27, L"vibrium://parallel/shortcut") == 0;
+        if (!PostMessageW(hwnd_, kParallelMenuMessage, shortcutLaunch ? 1 : 0,
                           reinterpret_cast<LPARAM>(pageUrl))) {
             delete pageUrl;
         }
+    }
+
+    // A shortcut opens normally unless an isolated profile already exists.
+    // When it does, let the user choose between the normal and parallel profiles.
+    void OpenShortcutWithSessions(const std::wstring& pageUrl) {
+        if (closeRequested_) return;
+        const std::wstring site = ParallelSessions::NormalizeSiteUrl(pageUrl);
+        const std::wstring host = ParallelSessions::HostOf(site);
+        if (site.empty() || host.empty()) return;
+        if (ParallelSessions::Get().ForHost(host).empty()) {
+            CreateTab(site, L"New Tab", kPageNone);
+            return;
+        }
+        ShowParallelMenu(site, true);
     }
 
     // From the three-dots menu: the Parallel menu for the page being shown.
@@ -1387,6 +1403,13 @@ public:
             ParallelSessions::ColorRgb(session.colorIndex, &r, &g, &b);
             return RGB(r, g, b);
         };
+
+        // The regular browser profile is also a session.
+        if (!sessions.empty()) {
+            entries.push_back({Entry::Kind::kOpen, L"Open normal session",
+                               RGB(150, 150, 158)});
+            ids.emplace_back();
+        }
 
         if (!host.empty()) {
             entries.push_back({Entry::Kind::kNew,
@@ -1424,6 +1447,10 @@ public:
                 break;
             }
             case Entry::Kind::kOpen: {
+                if (ids[chosen].empty()) {
+                    CreateTab(site, L"New Tab", kPageNone);
+                    break;
+                }
                 const ParallelSession* session = store.Find(ids[chosen]);
                 if (!session) return;
                 const std::wstring target =
@@ -2813,7 +2840,8 @@ private:
             std::unique_ptr<std::wstring> pageUrl(
                 reinterpret_cast<std::wstring*>(lParam));
             if (pageUrl && !self->closeRequested_) {
-                self->ShowParallelMenu(*pageUrl, true);
+                if (wParam) self->OpenShortcutWithSessions(*pageUrl);
+                else self->ShowParallelMenu(*pageUrl, true);
             }
             return 0;
         }
