@@ -86,37 +86,40 @@ test('bad data from the browser is ignored, not trusted', () => {
   assert.equal(p.api._state().sessions.length, 0);
 });
 
-test('one session: a plain row plus New Isolated Session, no flowchart', () => {
+test('one isolated session: Original plus the isolated account appear in the flowchart', () => {
   const p = page();
   p.api.update({ sessions: ONE });
   p.tile(1).querySelector('.iso-chip').click();
   assert.ok(p.card());
-  assert.equal(p.doc.querySelectorAll('.iso-row').length, 1);
-  assert.equal(p.doc.querySelector('.iso-flow'), null);
+  assert.equal(p.doc.querySelectorAll('.iso-session').length, 2);
+  assert.ok(p.doc.querySelector('.iso-flow'));
+  assert.deepEqual([...p.doc.querySelectorAll('.iso-session .iso-name')].map(n => n.textContent), ['Original', 'Side project']);
+  assert.equal(p.doc.querySelector('.iso-edge').getAttribute('stroke'), '#22c55e');
   assert.equal(p.doc.querySelector('.iso-new').textContent.includes('New Isolated Session'), true);
   // the card shows only this site's sessions
   assert.equal(p.doc.querySelector('.iso-sub').textContent, 'github.com');
 });
 
-test('two or more sessions: a flowchart with one node and one curve per session', () => {
+test('multiple isolated sessions: flowchart includes Original and every isolated account', () => {
   const p = page();
   p.api.update({ sessions: [...THREE, ...ONE] });
   p.tile(0).querySelector('.iso-chip').click();
   assert.ok(p.doc.querySelector('.iso-flow'));
-  assert.equal(p.doc.querySelectorAll('.iso-session').length, 3, 'Instagram sessions only');
-  assert.equal(p.doc.querySelectorAll('.iso-edge').length, 3);
+  assert.equal(p.doc.querySelectorAll('.iso-session').length, 4, 'Original plus three Instagram sessions');
+  assert.equal(p.doc.querySelectorAll('.iso-edge').length, 4);
   assert.equal(p.doc.querySelector('.iso-main .iso-name').textContent, 'Instagram');
+  assert.equal(p.doc.querySelector('.iso-edge').getAttribute('stroke'), '#22c55e');
   assert.deepEqual(
     [...p.doc.querySelectorAll('.iso-session .iso-name')].map((n) => n.textContent),
-    ['Work', 'Personal', 'Shop']);
+    ['Original', 'Work', 'Personal', 'Shop']);
 });
 
-test('clicking the website at the top opens it in the normal profile', () => {
+test('clicking the website parent does nothing once the flowchart is open', () => {
   const p = page();
   p.api.update({ sessions: THREE });
   p.tile(0).querySelector('.iso-chip').click();
   p.doc.querySelector('.iso-main').click();
-  assert.deepEqual(p.navigated, ['https://www.instagram.com/']);
+  assert.deepEqual(p.navigated, []);
   assert.deepEqual(p.requests, []);
 });
 
@@ -124,7 +127,7 @@ test('clicking a session asks the browser to open it at the tile\'s page', () =>
   const p = page();
   p.api.update({ sessions: THREE });
   p.tile(0).querySelector('.iso-chip').click();
-  p.doc.querySelectorAll('.iso-session')[1].click();
+  p.doc.querySelectorAll('.iso-session')[2].click();
   assert.deepEqual(p.requests, [
     'vibrium://isolated/open?id=p000000002&u=' + encodeURIComponent('https://www.instagram.com/')]);
   assert.equal(p.card(), null, 'the card closes');
@@ -215,7 +218,8 @@ test('session names are shown as text, never as HTML', () => {
   p.api.update({ sessions: [session('p000000001', '<img src=x onerror=alert(1)>', 'instagram.com')] });
   p.tile(0).querySelector('.iso-chip').click();
   assert.equal(p.doc.querySelector('.iso-card img[src="x"]'), null);
-  assert.equal(p.doc.querySelector('.iso-name').textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(p.doc.querySelector('.iso-session .iso-name:not(:first-child)')?.textContent || p.doc.querySelector('.iso-original .iso-name').textContent, 'Original');
+  assert.equal(p.doc.querySelectorAll('.iso-session .iso-name')[1].textContent, '<img src=x onerror=alert(1)>');
 });
 
 test('Escape and clicking elsewhere close the card; clicking inside does not', () => {
@@ -261,11 +265,11 @@ test('the open card follows updates from the browser', () => {
   const p = page();
   p.api.update({ sessions: THREE });
   p.tile(0).querySelector('.iso-chip').click();
-  assert.equal(p.doc.querySelectorAll('.iso-session').length, 3);
+  assert.equal(p.doc.querySelectorAll('.iso-session').length, 4);
   p.api.update({ sessions: THREE.slice(0, 2) });
-  assert.equal(p.doc.querySelectorAll('.iso-session').length, 2);
+  assert.equal(p.doc.querySelectorAll('.iso-session').length, 3);
   p.api.update({ sessions: THREE.slice(0, 1) });
-  assert.equal(p.doc.querySelector('.iso-flow'), null, 'one left: back to a plain row');
+  assert.equal(p.doc.querySelectorAll('.iso-session').length, 2, 'Original remains with one isolated account');
   p.api.update({ sessions: [] });
   assert.equal(p.card(), null, 'none left: the card goes away');
 });
