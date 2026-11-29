@@ -16,7 +16,7 @@
 
 /* ---- the card ---- */
 .iso-card{
-  position:fixed;z-index:1000;min-width:300px;max-width:calc(100vw - 24px);
+  position:absolute;z-index:1000;min-width:300px;max-width:calc(100vw - 24px);
   padding:14px;border-radius:20px;color:var(--tx);
   background:var(--glass-bg);border:1px solid var(--glass-border);
   box-shadow:var(--glass-shadow),0 18px 44px rgba(0,0,0,.32);
@@ -31,7 +31,6 @@
   position:absolute;top:-7px;width:12px;height:12px;transform:rotate(45deg);
   background:var(--glass-bg);border-left:1px solid var(--glass-border);border-top:1px solid var(--glass-border);
 }
-.iso-card.iso-scroll{overflow-y:auto;overscroll-behavior:contain;}
 .iso-card.above .iso-arrow{
   top:auto;bottom:-7px;transform:rotate(225deg);
 }
