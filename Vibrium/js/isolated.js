@@ -544,21 +544,15 @@
     var a = anchorRect();
     var cx = (a.left + a.right) / 2;
     var left = Math.round(Math.min(Math.max(12, cx - w / 2), Math.max(12, vw - w - 12)));
-    // Below the tile if it fits (or if there is more room there), else above.
-    // If neither side has enough room the card scrolls inside itself.
+    // Keep the card at its natural height. If it extends below the viewport,
+    // absolute positioning makes that overflow scroll with the whole page.
     var spaceBelow = vh - a.bottom - 20;
     var spaceAbove = a.top - 20;
     var below = h <= spaceBelow || spaceBelow >= spaceAbove;
-    var avail = below ? spaceBelow : spaceAbove;
-    if (h > avail && avail > 120) {
-      h = Math.floor(avail);
-      card.style.maxHeight = h + 'px';
-      card.classList.add('iso-scroll');
-    }
     var top = below ? a.bottom + 12 : a.top - 12 - h;
-    top = Math.round(Math.max(8, Math.min(top, Math.max(8, vh - h - 8))));
-    card.style.left = left + 'px';
-    card.style.top = top + 'px';
+    top = Math.max(8, top);
+    card.style.left = (left + window.scrollX) + 'px';
+    card.style.top = (top + window.scrollY) + 'px';
     card.classList.toggle('above', !below);
     var arrow = card.querySelector('.iso-arrow');
     if (arrow) arrow.style.left = Math.round(Math.min(Math.max(cx - left - 6, 22), Math.max(22, w - 34))) + 'px';
