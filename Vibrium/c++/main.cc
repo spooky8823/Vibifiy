@@ -1348,20 +1348,20 @@ public:
     }
 
     static std::wstring JsonQuote(const std::wstring& value) {
-        std::wstring out = L"\\\"";
+        std::wstring out = L"\"";
         const wchar_t* hex = L"0123456789abcdef";
         for (wchar_t ch : value) {
             switch (ch) {
-                case L'\\\\': out += L"\\\\\\\\"; break;
-                case L'"': out += L"\\\\\\\""; break;
-                case L'\\b': out += L"\\\\b"; break;
-                case L'\\f': out += L"\\\\f"; break;
-                case L'\\n': out += L"\\\\n"; break;
-                case L'\\r': out += L"\\\\r"; break;
-                case L'\\t': out += L"\\\\t"; break;
+                case L'\\': out += L"\\\\"; break;
+                case L'"': out += L"\\\""; break;
+                case L'\b': out += L"\\b"; break;
+                case L'\f': out += L"\\f"; break;
+                case L'\n': out += L"\\n"; break;
+                case L'\r': out += L"\\r"; break;
+                case L'\t': out += L"\\t"; break;
                 default:
                     if (ch < 0x20) {
-                        out += L"\\\\u00";
+                        out += L"\\u00";
                         out += hex[(ch >> 4) & 0x0f];
                         out += hex[ch & 0x0f];
                     } else out += ch;
@@ -1372,7 +1372,7 @@ public:
     }
 
     std::wstring IsolatedSessionsJson() const {
-        std::wstring json = L"{\\\"sessions\\\":[";
+        std::wstring json = L"{\"sessions\":[";
         bool first = true;
         for (const IsolatedSession& session : IsolatedSessions::Get().All()) {
             if (!first) json += L',';
@@ -1386,11 +1386,11 @@ public:
                 color += digits[value & 0x0f];
             }
             const std::wstring id(session.id.begin(), session.id.end());
-            json += L"{\\\"id\\\":" + JsonQuote(id) +
-                    L",\\\"name\\\":" + JsonQuote(session.name) +
-                    L",\\\"host\\\":" + JsonQuote(session.host) +
-                    L",\\\"site\\\":" + JsonQuote(session.siteUrl) +
-                    L",\\\"color\\\":" + JsonQuote(color) + L"}";
+            json += L"{\"id\":" + JsonQuote(id) +
+                    L",\"name\":" + JsonQuote(session.name) +
+                    L",\"host\":" + JsonQuote(session.host) +
+                    L",\"site\":" + JsonQuote(session.siteUrl) +
+                    L",\"color\":" + JsonQuote(color) + L"}";
         }
         json += L"]}";
         return json;
