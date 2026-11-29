@@ -1,19 +1,22 @@
-// Parallel sessions: extra, fully isolated "storage rooms" for a website.
+// Isolated Sessions: extra, fully isolated "storage rooms" for a website.
 //
-// A normal tab uses the profile's own cookies and site data. A Parallel
+// A normal tab uses the profile's own cookies and site data. A Isolated
 // session is a second (third, fourth, ...) empty room for the same site, so
 // several accounts of one service can be signed in side by side in the same
 // browser. Each session has its own folder on disk:
 //
-//     <profile>/parallel/<id>/      cookies, localStorage, IndexedDB, cache...
+//     <profile>/isolated/<id>/      cookies, localStorage, IndexedDB, cache...
 //
-// This header owns the list of sessions (kept in <profile>/parallel_sessions.tsv)
+// Sessions have names chosen by the user ("Work", "Personal") so two accounts of
+// one site are easy to tell apart.
+//
+// This header owns the list of sessions (kept in <profile>/isolated_sessions.tsv)
 // and nothing else: it has no CEF dependency, so it can be unit-tested. The
 // code that turns a session into a CefRequestContext lives in main.cc.
 //
 // Everything runs on the browser's UI thread.
-#ifndef VIBRIUM_PARALLEL_SESSIONS_H_
-#define VIBRIUM_PARALLEL_SESSIONS_H_
+#ifndef VIBRIUM_ISOLATED_SESSIONS_H_
+#define VIBRIUM_ISOLATED_SESSIONS_H_
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -29,13 +32,14 @@
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
 
 namespace vibrium {
 
-struct ParallelSession {
+struct IsolatedSession {
   std::string id;        // folder-safe, e.g. "p3a9f01c2d4"; empty = invalid
   std::wstring name;     // shown in menus, e.g. "instagram.com 2"
   std::wstring siteUrl;  // origin the session was made for
@@ -43,10 +47,10 @@ struct ParallelSession {
   int colorIndex = 0;    // picks the tab badge colour
 };
 
-class ParallelSessions {
+class IsolatedSessions {
  public:
-  static ParallelSessions& Get() {
-    static ParallelSessions instance;
+  static IsolatedSessions& Get() {
+    static IsolatedSessions instance;
     return instance;
   }
 
@@ -56,42 +60,53 @@ class ParallelSessions {
   void Initialize(const std::filesystem::path& profileDir) {
     profileDir_ = profileDir;
     sessions_.clear();
+    MigrateLegacyNames();
     PurgeDeleted();
     Load();
   }
 
-  const std::vector<ParallelSession>& All() const { return sessions_; }
+  const std::vector<IsolatedSession>& All() const { return sessions_; }
 
-  const ParallelSession* Find(const std::string& id) const {
-    for (const ParallelSession& session : sessions_) {
+  const IsolatedSession* Find(const std::string& id) const {
+    for (const IsolatedSession& session : sessions_) {
       if (session.id == id) return &session;
     }
     return nullptr;
   }
 
-  std::vector<ParallelSession> ForHost(const std::wstring& host) const {
-    std::vector<ParallelSession> matches;
+  std::vector<IsolatedSession> ForHost(const std::wstring& host) const {
+    std::vector<IsolatedSession> matches;
     if (host.empty()) return matches;
-    for (const ParallelSession& session : sessions_) {
+    for (const IsolatedSession& session : sessions_) {
       if (session.host == host) matches.push_back(session);
     }
     return matches;
   }
 
-  // Makes a new, empty session for the site of `siteUrl`. Returns a session
-  // with an empty id if `siteUrl` is not an http(s) address.
-  ParallelSession Create(const std::wstring& siteUrl) {
-    ParallelSession session;
+  // Makes a new, empty session for the site of `siteUrl`, called `name` (a
+  // default such as "instagram.com 2" when `name` is empty). Names are unique
+  // per site: a taken name gets " 2", " 3"... added. Returns a session with an
+  // empty id if `siteUrl` is not an http(s) address.
+  IsolatedSession Create(const std::wstring& siteUrl,
+                         const std::wstring& requestedName = L"") {
+    IsolatedSession session;
     const std::wstring origin = OriginOf(NormalizeSiteUrl(siteUrl));
     if (origin.empty() || profileDir_.empty()) return session;
 
     session.siteUrl = origin;
     session.host = HostOf(origin);
 
-    // The profile's own storage is "#1"; sessions count up from 2.
-    int number = static_cast<int>(ForHost(session.host).size()) + 2;
-    while (NameInUse(session.host + L" " + std::to_wstring(number))) ++number;
-    session.name = session.host + L" " + std::to_wstring(number);
+    std::wstring name = SanitizeName(requestedName);
+    if (name.empty()) {
+      // The profile's own storage is "#1"; default names count up from 2.
+      size_t number = ForHost(session.host).size() + 2;
+      while (NameTaken(session.host,
+                       session.host + L" " + std::to_wstring(number))) {
+        ++number;
+      }
+      name = session.host + L" " + std::to_wstring(number);
+    }
+    session.name = UniqueName(session.host, name, std::string());
 
     session.colorIndex = static_cast<int>(sessions_.size() % kColorCount);
     session.id = NewId();
@@ -101,13 +116,39 @@ class ParallelSessions {
     return session;
   }
 
+  // Gives a session a new name (made unique among the site's sessions).
+  // Returns false if the session does not exist or `name` is empty.
+  bool Rename(const std::string& id, const std::wstring& name) {
+    const std::wstring clean = SanitizeName(name);
+    if (clean.empty()) return false;
+    for (IsolatedSession& session : sessions_) {
+      if (session.id != id) continue;
+      session.name = UniqueName(session.host, clean, id);
+      Save();
+      return true;
+    }
+    return false;
+  }
+
+  // True if `name` is already used by another session of `host`.
+  bool NameTaken(const std::wstring& host, const std::wstring& name,
+                 const std::string& exceptId = std::string()) const {
+    const std::wstring wanted = Lower(SanitizeName(name));
+    return std::any_of(
+        sessions_.begin(), sessions_.end(),
+        [&](const IsolatedSession& s) {
+          return s.host == host && s.id != exceptId &&
+                 Lower(s.name) == wanted;
+        });
+  }
+
   // Forgets the session and queues its folder for deletion. The folder may
   // still be locked by running tabs, so it is removed now if possible and
   // otherwise at the next start-up.
   bool Remove(const std::string& id) {
     auto it = std::find_if(
         sessions_.begin(), sessions_.end(),
-        [&id](const ParallelSession& s) { return s.id == id; });
+        [&id](const IsolatedSession& s) { return s.id == id; });
     if (it == sessions_.end()) return false;
     sessions_.erase(it);
     Save();
@@ -134,6 +175,72 @@ class ParallelSessions {
     return std::all_of(id.begin(), id.end(), [](char c) {
       return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
     });
+  }
+
+  static constexpr size_t kMaxNameLength = 40;
+
+  // Cleans a user-typed session name: control characters and runs of spaces
+  // collapse to one space, the ends are trimmed, and it is cut to 40 characters.
+  static std::wstring SanitizeName(const std::wstring& raw) {
+    std::wstring out;
+    bool pendingSpace = false;
+    for (wchar_t ch : raw) {
+      if (ch < 0x20 || ch == 0x7F || std::iswspace(ch)) {
+        pendingSpace = !out.empty();
+        continue;
+      }
+      if (pendingSpace) {
+        out += L' ';
+        pendingSpace = false;
+      }
+      out += ch;
+    }
+    if (out.size() > kMaxNameLength) out.resize(kMaxNameLength);
+    // Do not leave half of a surrogate pair at the cut.
+    if (!out.empty() && out.back() >= 0xD800 && out.back() <= 0xDBFF) {
+      out.pop_back();
+    }
+    while (!out.empty() && out.back() == L' ') out.pop_back();
+    return out;
+  }
+
+  // "vibrium://isolated/rename?id=p1&name=Work%20Account" -> "rename".
+  static std::wstring ActionOf(const std::wstring& url) {
+    const std::wstring prefix = L"vibrium://isolated/";
+    if (url.compare(0, prefix.size(), prefix) != 0) return L"";
+    const size_t end = url.find_first_of(L"?#", prefix.size());
+    return Lower(url.substr(
+        prefix.size(),
+        end == std::wstring::npos ? std::wstring::npos
+                                  : end - prefix.size()));
+  }
+
+  // The ?key=value&... part of an address, with every value percent-decoded.
+  static std::map<std::wstring, std::wstring> ParseQuery(
+      const std::wstring& url) {
+    std::map<std::wstring, std::wstring> values;
+    const size_t question = url.find(L'?');
+    if (question == std::wstring::npos) return values;
+    const size_t hash = url.find(L'#', question);
+    const std::wstring query = url.substr(
+        question + 1,
+        hash == std::wstring::npos ? std::wstring::npos : hash - question - 1);
+    size_t position = 0;
+    while (position <= query.size()) {
+      size_t amp = query.find(L'&', position);
+      if (amp == std::wstring::npos) amp = query.size();
+      const std::wstring piece = query.substr(position, amp - position);
+      if (!piece.empty()) {
+        const size_t equals = piece.find(L'=');
+        const std::wstring key =
+            equals == std::wstring::npos ? piece : piece.substr(0, equals);
+        const std::wstring value =
+            equals == std::wstring::npos ? L"" : piece.substr(equals + 1);
+        values[PercentDecode(key)] = PercentDecode(value);
+      }
+      position = amp + 1;
+    }
+    return values;
   }
 
   // Tab badge colours (R, G, B). Chosen to stay clear of the red accent.
@@ -278,7 +385,7 @@ class ParallelSessions {
   }
 
  private:
-  ParallelSessions() = default;
+  IsolatedSessions() = default;
 
   static std::wstring Lower(std::wstring text) {
     for (wchar_t& ch : text) ch = static_cast<wchar_t>(std::towlower(ch));
@@ -313,11 +420,18 @@ class ParallelSessions {
     return true;
   }
 
-  bool NameInUse(const std::wstring& name) const {
-    return std::any_of(sessions_.begin(), sessions_.end(),
-                       [&name](const ParallelSession& s) {
-                         return s.name == name;
-                       });
+  // `base`, or `base 2`, `base 3`... until no other session of the site has it.
+  std::wstring UniqueName(const std::wstring& host, const std::wstring& base,
+                          const std::string& exceptId) const {
+    if (!NameTaken(host, base, exceptId)) return base;
+    for (int n = 2;; ++n) {
+      const std::wstring suffix = L" " + std::to_wstring(n);
+      std::wstring head = base;
+      if (head.size() + suffix.size() > kMaxNameLength) {
+        head.resize(kMaxNameLength - suffix.size());
+      }
+      if (!NameTaken(host, head + suffix, exceptId)) return head + suffix;
+    }
   }
 
   std::string NewId() const {
@@ -336,13 +450,13 @@ class ParallelSessions {
   }
 
   std::filesystem::path DataPath(const std::string& id) const {
-    return profileDir_ / L"parallel" / std::wstring(id.begin(), id.end());
+    return profileDir_ / L"isolated" / std::wstring(id.begin(), id.end());
   }
   std::filesystem::path ListPath() const {
-    return profileDir_ / L"parallel_sessions.tsv";
+    return profileDir_ / L"isolated_sessions.tsv";
   }
   std::filesystem::path DeletedListPath() const {
-    return profileDir_ / L"parallel_deleted.txt";
+    return profileDir_ / L"isolated_deleted.txt";
   }
 
   // One line per session: id <TAB> colour <TAB> site <TAB> name  (UTF-8).
@@ -363,7 +477,7 @@ class ParallelSessions {
       if (parts.size() != 3) continue;
       parts.push_back(line.substr(begin));
 
-      ParallelSession session;
+      IsolatedSession session;
       session.id = parts[0];
       if (!ValidId(session.id) || Find(session.id)) continue;
       session.colorIndex = std::atoi(parts[1].c_str());
@@ -382,7 +496,7 @@ class ParallelSessions {
     {
       std::ofstream out(temp, std::ios::binary | std::ios::trunc);
       if (!out) return;
-      for (const ParallelSession& session : sessions_) {
+      for (const IsolatedSession& session : sessions_) {
         out << session.id << '\t' << session.colorIndex << '\t'
             << ToUtf8(session.siteUrl) << '\t' << ToUtf8(Clean(session.name))
             << '\n';
@@ -392,7 +506,7 @@ class ParallelSessions {
     std::filesystem::rename(temp, ListPath(), ec);
     if (ec) {  // could not replace atomically: write in place instead
       std::ofstream out(ListPath(), std::ios::binary | std::ios::trunc);
-      for (const ParallelSession& session : sessions_) {
+      for (const IsolatedSession& session : sessions_) {
         out << session.id << '\t' << session.colorIndex << '\t'
             << ToUtf8(session.siteUrl) << '\t' << ToUtf8(Clean(session.name))
             << '\n';
@@ -406,6 +520,22 @@ class ParallelSessions {
       if (ch == L'\t' || ch == L'\r' || ch == L'\n') ch = L' ';
     }
     return text;
+  }
+
+  // This feature was first called "Parallel": move its files to the new names.
+  void MigrateLegacyNames() {
+    std::error_code ec;
+    const std::pair<const wchar_t*, std::filesystem::path> moves[] = {
+        {L"parallel_sessions.tsv", ListPath()},
+        {L"parallel_deleted.txt", DeletedListPath()},
+        {L"parallel", profileDir_ / L"isolated"}};
+    for (const auto& move : moves) {
+      const std::filesystem::path legacy = profileDir_ / move.first;
+      if (std::filesystem::exists(legacy, ec) &&
+          !std::filesystem::exists(move.second, ec)) {
+        std::filesystem::rename(legacy, move.second, ec);
+      }
+    }
   }
 
   // Finishes deletions queued by Remove() that could not complete earlier.
@@ -434,9 +564,9 @@ class ParallelSessions {
   }
 
   std::filesystem::path profileDir_;
-  std::vector<ParallelSession> sessions_;
+  std::vector<IsolatedSession> sessions_;
 };
 
 }  // namespace vibrium
 
-#endif  // VIBRIUM_PARALLEL_SESSIONS_H_
+#endif  // VIBRIUM_ISOLATED_SESSIONS_H_
