@@ -112,7 +112,11 @@ class IsolatedSessions {
     session.id = NewId();
 
     sessions_.push_back(session);
-    Save();
+    if (!Save()) {
+      sessions_.pop_back();
+      session.id.clear();
+      return session;
+    }
     return session;
   }
 
@@ -123,8 +127,12 @@ class IsolatedSessions {
     if (clean.empty()) return false;
     for (IsolatedSession& session : sessions_) {
       if (session.id != id) continue;
+      const std::wstring previousName = session.name;
       session.name = UniqueName(session.host, clean, id);
-      Save();
+      if (!Save()) {
+        session.name = previousName;
+        return false;
+      }
       return true;
     }
     return false;
@@ -150,8 +158,12 @@ class IsolatedSessions {
         sessions_.begin(), sessions_.end(),
         [&id](const IsolatedSession& s) { return s.id == id; });
     if (it == sessions_.end()) return false;
+    const IsolatedSession removed = *it;
     sessions_.erase(it);
-    Save();
+    if (!Save()) {
+      sessions_.push_back(removed);
+      return false;
+    }
 
     std::error_code ec;
     std::filesystem::remove_all(DataPath(id), ec);
@@ -489,30 +501,53 @@ class IsolatedSessions {
     }
   }
 
-  void Save() const {
+  bool Save() const {
+    if (profileDir_.empty()) return false;
+
     std::error_code ec;
     std::filesystem::create_directories(profileDir_, ec);
-    const std::filesystem::path temp = ListPath().wstring() + L".tmp";
+    if (ec) return false;
+
+    const std::filesystem::path target = ListPath();
+    const std::filesystem::path temp = target.wstring() + L".tmp";
     {
       std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-      if (!out) return;
+      if (!out) return false;
       for (const IsolatedSession& session : sessions_) {
         out << session.id << '\t' << session.colorIndex << '\t'
             << ToUtf8(session.siteUrl) << '\t' << ToUtf8(Clean(session.name))
             << '\n';
       }
-      if (!out) return;
+      out.flush();
+      if (!out.good()) {
+        out.close();
+        std::filesystem::remove(temp, ec);
+        return false;
+      }
+      out.close();
+      if (!out.good()) {
+        std::filesystem::remove(temp, ec);
+        return false;
+      }
     }
-    std::filesystem::rename(temp, ListPath(), ec);
-    if (ec) {  // could not replace atomically: write in place instead
-      std::ofstream out(ListPath(), std::ios::binary | std::ios::trunc);
-      for (const IsolatedSession& session : sessions_) {
-        out << session.id << '\t' << session.colorIndex << '\t'
-            << ToUtf8(session.siteUrl) << '\t' << ToUtf8(Clean(session.name))
-            << '\n';
-      }
+
+#ifdef _WIN32
+    // std::filesystem::rename does not replace an existing destination on
+    // Windows. Replace the manifest atomically so repeated saves survive
+    // normal restarts without ever truncating the last known-good copy.
+    if (!MoveFileExW(temp.c_str(), target.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
       std::filesystem::remove(temp, ec);
+      return false;
     }
+#else
+    std::filesystem::rename(temp, target, ec);
+    if (ec) {
+      std::filesystem::remove(temp, ec);
+      return false;
+    }
+#endif
+    return true;
   }
 
   static std::wstring Clean(std::wstring text) {
