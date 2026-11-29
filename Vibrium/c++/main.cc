@@ -56,7 +56,7 @@
 #include "resource.h"
 #include "theme.h"
 #include "memory_profile.h"
-#include "parallel_sessions.h"
+#include "isolated_sessions.h"
 #include "adblock/adblock_service.h"
 #include "adblock/request_policy.h"
 #include "adblock/scriptlet_engine.h"
