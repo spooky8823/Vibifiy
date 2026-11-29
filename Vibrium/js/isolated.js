@@ -75,8 +75,7 @@
   // short last row is centred), and one curve from the website to each session.
   function layoutFlow(count, maxCols) {
     var limit = maxCols || L.maxCols;
-    var cols = count === 4 ? 2 : Math.min(count, limit);
-    cols = Math.max(1, Math.min(cols, limit));
+    var cols = Math.max(1, Math.min(count, limit));
     var rows = Math.max(1, Math.ceil(count / cols));
     var width = Math.max(cols * L.nodeW + (cols - 1) * L.gapX, L.topW) + 2 * L.pad;
     var top = { x: Math.round((width - L.topW) / 2), y: L.pad, w: L.topW, h: L.topH };
@@ -161,12 +160,12 @@
       var url = tile.dataset ? tile.dataset.url : '';
       var chip = tile.querySelector('.iso-chip');
       var list = url ? sessionsFor(url) : [];
+      var canShowPicker = !!hostOf(url);
+      tile.classList.toggle('has-iso', canShowPicker);
       if (!list.length) {
         if (chip) chip.remove();
-        tile.classList.remove('has-iso');
         continue;
       }
-      tile.classList.add('has-iso');
       if (!chip) {
         chip = el('button', 'iso-chip');
         chip.type = 'button';
@@ -219,7 +218,7 @@
       url: app.url,
       tile: tile,
       anchor: anchor,
-      mode: mode === 'create' || !sessionsFor(app.url).length ? 'create' : 'view',
+      mode: mode === 'create' ? 'create' : 'view',
       renameId: null,
       menuId: null
     };
@@ -286,11 +285,7 @@
 
   function renderView() {
     var list = sessionsFor(view.url);
-    if (list.length === 1) {
-      card.appendChild(sessionRow(list[0], 'iso-row'));
-    } else if (list.length > 1) {
-      card.appendChild(renderFlow(list));
-    }
+    card.appendChild(renderFlow(list));
     var add = el('button', 'iso-new');
     add.type = 'button';
     add.appendChild(el('span', 'iso-plus', '+'));
@@ -331,9 +326,12 @@
   }
 
   function renderFlow(list) {
-    // Fewer columns in a narrow window so the chart always fits.
-    var room = document.documentElement.clientWidth || 1024;
-    var lay = layoutFlow(list.length, room < 560 ? 2 : 3);
+    // The original profile is always the first child branch. Isolated
+    // sessions follow it in creation order. Three branches fit per row.
+    var branches = [{ original: true }].concat(list.map(function (s) {
+      return { session: s };
+    }));
+    var lay = layoutFlow(branches.length, 3);
     // The card hugs the chart: chart width + card padding (2 x 14) + border.
     card.style.width = (lay.width + 30) + 'px';
     var flow = el('div', 'iso-flow');
@@ -343,7 +341,9 @@
     var svg = svgEl('svg', { class: 'iso-edges', width: lay.width, height: lay.height,
                              viewBox: '0 0 ' + lay.width + ' ' + lay.height });
     lay.edges.forEach(function (edge, i) {
-      svg.appendChild(svgEl('path', { class: 'iso-edge', d: edge.d, stroke: list[i].color }));
+      var branch = branches[i];
+      var color = branch.original ? 'var(--p)' : branch.session.color;
+      svg.appendChild(svgEl('path', { class: 'iso-edge', d: edge.d, stroke: color }));
     });
     flow.appendChild(svg);
 
@@ -370,12 +370,30 @@
     });
     flow.appendChild(main);
 
-    list.forEach(function (session, i) {
-      var node = sessionRow(session, 'iso-node iso-session');
+    branches.forEach(function (branch, i) {
+      var node = branch.original
+        ? originalSessionNode()
+        : sessionRow(branch.session, 'iso-node iso-session');
       place(node, lay.nodes[i]);
       flow.appendChild(node);
     });
     return flow;
+  }
+
+  function originalSessionNode() {
+    var node = el('div', 'iso-node iso-session iso-original');
+    node.tabIndex = 0;
+    node.setAttribute('role', 'button');
+    node.title = 'Open the original website profile';
+    var dot = el('span', 'iso-dot');
+    dot.style.background = 'var(--p)';
+    node.appendChild(dot);
+    node.appendChild(el('span', 'iso-name', 'Original'));
+    node.addEventListener('click', function () { api.navigate(view.url); });
+    node.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') api.navigate(view.url);
+    });
+    return node;
   }
 
   function place(node, box) {
