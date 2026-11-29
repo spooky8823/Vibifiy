@@ -160,8 +160,7 @@
       var url = tile.dataset ? tile.dataset.url : '';
       var chip = tile.querySelector('.iso-chip');
       var list = url ? sessionsFor(url) : [];
-      var canShowPicker = !!hostOf(url);
-      tile.classList.toggle('has-iso', canShowPicker);
+      tile.classList.toggle('has-iso', list.length > 0);
       if (!list.length) {
         if (chip) chip.remove();
         continue;
@@ -342,16 +341,15 @@
                              viewBox: '0 0 ' + lay.width + ' ' + lay.height });
     lay.edges.forEach(function (edge, i) {
       var branch = branches[i];
-      var color = branch.original ? 'var(--p)' : branch.session.color;
+      var color = branch.original ? '#22c55e' : branch.session.color;
       svg.appendChild(svgEl('path', { class: 'iso-edge', d: edge.d, stroke: color }));
     });
     flow.appendChild(svg);
 
     // The website itself (the profile's own storage) sits on top.
     var main = el('div', 'iso-node iso-main');
-    main.tabIndex = 0;
-    main.setAttribute('role', 'button');
-    main.title = 'Open ' + (view.app.name || hostOf(view.url));
+    main.setAttribute('aria-label', view.app.name || hostOf(view.url));
+    main.title = view.app.name || hostOf(view.url);
     place(main, lay.top);
     if (view.app.icon) {
       var icon = el('img', 'iso-mini');
@@ -364,10 +362,6 @@
     label.appendChild(el('div', 'iso-name', view.app.name || hostOf(view.url)));
     label.appendChild(el('div', 'iso-note', 'Your profile'));
     main.appendChild(label);
-    main.addEventListener('click', function () { api.navigate(view.url); });
-    main.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') api.navigate(view.url);
-    });
     flow.appendChild(main);
 
     branches.forEach(function (branch, i) {
@@ -613,6 +607,7 @@
   var api = {
     update: update,
     decorate: decorate,
+    hasSessions: function (url) { return sessionsFor(url).length > 0; },
     close: close,
     // Opens the card for a website. anchor: an element or { x, y }.
     openFor: function (app, anchor, mode) { open(app || {}, anchor, mode); },
