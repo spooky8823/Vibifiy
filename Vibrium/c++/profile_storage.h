@@ -1,0 +1,43 @@
+#pragma once
+#ifndef VIBRIUM_PROFILE_STORAGE_H_
+#define VIBRIUM_PROFILE_STORAGE_H_
+
+#include <filesystem>
+#include <string>
+
+namespace vibrium {
+
+// One path resolver for all data owned by a browser profile.
+//
+// CEF's root cache directory must remain the profile root: isolated CEF
+// request-context directories must be direct children of that root. Vibrium's
+// own application files live in app/, separate from Chromium-managed files.
+class ProfileStorage final {
+ public:
+  explicit ProfileStorage(std::filesystem::path root)
+      : root_(std::move(root)) {}
+
+  const std::filesystem::path& Root() const { return root_; }
+  std::filesystem::path CefRoot() const { return root_; }
+  std::filesystem::path App() const { return root_ / L"app"; }
+  std::filesystem::path Appearance() const { return App() / L"appearance"; }
+  std::filesystem::path ThemeFile() const {
+    return Appearance() / L"theme.ini";
+  }
+  std::filesystem::path SessionManifest() const {
+    return App() / L"isolated_sessions.tsv";
+  }
+  std::filesystem::path DeletedSessions() const {
+    return App() / L"isolated_deleted.txt";
+  }
+  std::filesystem::path IsolatedData(const std::string& id) const {
+    return root_ / (L"isolated-" + std::wstring(id.begin(), id.end()));
+  }
+
+ private:
+  std::filesystem::path root_;
+};
+
+}  // namespace vibrium
+
+#endif  // VIBRIUM_PROFILE_STORAGE_H_
