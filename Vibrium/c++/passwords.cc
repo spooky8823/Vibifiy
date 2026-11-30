@@ -341,10 +341,6 @@ std::wstring PasswordStore::FilePath() const {
   std::filesystem::create_directories(dir, ec);
   return (dir / L"passwords.vault").wstring();
 }
-  std::error_code ec;
-  std::filesystem::create_directories(dir, ec);
-  return (dir / L"passwords.vault").wstring();
-}
 
 void PasswordStore::Load() {
   if (loaded_) return;
