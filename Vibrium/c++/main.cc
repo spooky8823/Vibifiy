@@ -448,19 +448,21 @@ private:
             "(function(){let data={};try{const p=JSON.parse(\"" +
             EscapeJavaScriptString(saved) +
             "\");if(p&&typeof p==='object'&&!Array.isArray(p))data=p;}catch(e){}"
-            "let migrated=false;try{const old=window.localStorage;"
+            "data=Object.assign(Object.create(null),data);"
+            "let migratedValues=Object.create(null);try{const old=window.localStorage;"
             "for(let i=0;old&&i<old.length;i++){const k=old.key(i);"
-            "if(!Object.prototype.hasOwnProperty.call(data,k)){data[k]=old.getItem(k);migrated=true;}}}catch(e){}"
-            "const persist=()=>{try{window.cefQuery({request:'vibrium-storage:set:'+JSON.stringify(data),"
+            "if(!Object.prototype.hasOwnProperty.call(data,k)){data[k]=old.getItem(k);migratedValues[k]=old.getItem(k);}}}catch(e){}"
+            "const persist=operation=>{try{window.cefQuery({request:'vibrium-storage:'+JSON.stringify(operation),"
             "onSuccess:()=>{},onFailure:(c,m)=>console.error('Profile save failed:',m)});}"
             "catch(e){console.error('Profile save failed:',e);}};"
             "const api={getItem:k=>Object.prototype.hasOwnProperty.call(data,String(k))?String(data[String(k)]):null,"
-            "setItem:(k,v)=>{data[String(k)]=String(v);persist();},removeItem:k=>{delete data[String(k)];persist();},"
-            "clear:()=>{for(const k of Object.keys(data))delete data[k];persist();},"
+            "setItem:(k,v)=>{k=String(k);v=String(v);data[k]=v;persist({op:'set',key:k,value:v});},"
+            "removeItem:k=>{k=String(k);delete data[k];persist({op:'remove',key:k});},"
+            "clear:()=>{for(const k of Object.keys(data))delete data[k];persist({op:'clear'});},"
             "key:i=>Object.keys(data)[Number(i)]??null,get length(){return Object.keys(data).length;}};"
             "try{Object.defineProperty(window,'localStorage',{configurable:true,enumerable:true,value:api});}"
             "catch(e){console.error('Could not install profile storage:',e);return;}"
-            "if(migrated)persist();})();";
+            "if(Object.keys(migratedValues).length)persist({op:'merge',values:migratedValues});})();";
         CefRefPtr<CefV8Value> result;
         CefRefPtr<CefV8Exception> exception;
         context->Eval(script, url, 0, result, exception);
