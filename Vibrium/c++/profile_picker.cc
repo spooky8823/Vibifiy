@@ -49,7 +49,7 @@ constexpr DWORD kDwmTextColor = 36;
 // folder and in its Default\, Network\ and Default\Network\ sub-folders,
 // which is where the embedded Chromium keeps them. Adjust the names here if
 // Vibrium starts storing these somewhere else.
-constexpr int kCategoryCount = 6;
+constexpr int kCategoryCount = 8;
 struct DataCategory {
     const wchar_t* label;
     const wchar_t* items[12];
@@ -65,12 +65,14 @@ const DataCategory kCategories[kCategoryCount] = {
     {L"Download history", {L"downloads.tsv", L"DownloadMetadata"}},
     {L"Bookmarks",
      {L"Bookmarks", L"Bookmarks.bak", L"bookmarks.json", L"bookmarks.tsv"}},
-    {L"Shortcuts",
-     {L"Shortcuts", L"Shortcuts-journal", L"shortcuts.json",
+    {L"Shortcuts and new-tab settings",
+     {L"newtab.json", L"Shortcuts", L"Shortcuts-journal", L"shortcuts.json",
       L"shortcuts.tsv"}},
     {L"Cached images and files",
      {L"Cache", L"Code Cache", L"GPUCache", L"DawnCache", L"GrShaderCache",
       L"ShaderCache"}},
+    {L"Appearance settings", {L"theme.ini"}},
+    {L"Saved passwords", {L"passwords.vault"}},
 };
 
 // ---- colours ----------------------------------------------------------
@@ -474,9 +476,10 @@ std::shared_ptr<Gdiplus::Bitmap> LoadAvatar(const fs::path& profileDir) {
 }
 
 int ClearProfileData(const fs::path& profile, const bool (&checked)[kCategoryCount]) {
-    const fs::path bases[] = {profile, profile / L"Default",
-                              profile / L"Network",
-                              profile / L"Default" / L"Network"};
+    const fs::path bases[] = {
+        profile, profile / L"Default", profile / L"Network",
+        profile / L"Default" / L"Network", profile / L"app",
+        profile / L"app" / L"appearance"};
     int failures = 0;
     for (int c = 0; c < kCategoryCount; ++c) {
         if (!checked[c]) continue;

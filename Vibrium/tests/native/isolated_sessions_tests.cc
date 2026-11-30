@@ -13,6 +13,7 @@
 #include <string>
 
 #include "isolated_sessions.h"
+#include "profile_storage.h"
 
 namespace {
 
@@ -28,6 +29,51 @@ void Expect(bool condition, const char* description) {
     std::cerr << "[FAIL] " << description << '\n';
     ++failures;
   }
+}
+
+void TestProfileStorage() {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+                       ("vibrium_profile_storage_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  const vibrium::ProfileStorage storage(dir);
+
+  Expect(storage.CefRoot() == dir && storage.Root() == dir,
+         "profile storage: Chromium keeps the profile root");
+  Expect(storage.NewTabState() == dir / "app" / "newtab.json" &&
+             storage.ThemeFile() == dir / "app" / "appearance" / "theme.ini" &&
+             storage.HistoryFile() == dir / "app" / "history.tsv" &&
+             storage.DownloadsFile() == dir / "app" / "downloads.tsv" &&
+             storage.PasswordsFile() == dir / "app" / "passwords.vault",
+         "profile storage: Vibrium-owned files share the app directory");
+  Expect(storage.IsolatedData("p0123456789").parent_path() == dir,
+         "profile storage: isolated CEF stores remain direct profile children");
+
+  const fs::path legacy = dir / "legacy" / "history.tsv";
+  const fs::path target = storage.HistoryFile();
+  fs::create_directories(legacy.parent_path());
+  {
+    std::ofstream out(legacy, std::ios::binary);
+    out << "older-profile-history";
+  }
+  storage.MigrateLegacyFile(legacy, target);
+  std::ifstream copied(target, std::ios::binary);
+  const std::string value((std::istreambuf_iterator<char>(copied)),
+                          std::istreambuf_iterator<char>());
+  Expect(value == "older-profile-history" && fs::exists(legacy),
+         "profile storage: legacy data is copied and original is preserved");
+
+  {
+    std::ofstream out(target, std::ios::binary | std::ios::trunc);
+    out << "newer-profile-history";
+  }
+  storage.MigrateLegacyFile(legacy, target);
+  std::ifstream retained(target, std::ios::binary);
+  const std::string retainedValue((std::istreambuf_iterator<char>(retained)),
+                                  std::istreambuf_iterator<char>());
+  Expect(retainedValue == "newer-profile-history",
+         "profile storage: migration never overwrites current profile data");
+  fs::remove_all(dir);
 }
 
 void TestAddressParsing() {
@@ -158,17 +204,18 @@ void TestStore() {
   // untrusted id in the pending list must never be turned into a path.
   fs::create_directories(dir / "isolated-pdeadbeef01" / "x");
   {
-    std::ofstream list(dir / "isolated_deleted.txt");
+    fs::create_directories(dir / "app");
+    std::ofstream list(dir / "app" / "isolated_deleted.txt");
     list << "pdeadbeef01\n../../evil\n";
   }
   store.Initialize(dir);
   Expect(!fs::exists(dir / "isolated-pdeadbeef01"),
          "purge: pending deletion completed");
   Expect(fs::exists(marker), "purge: traversal id ignored");
-  Expect(!fs::exists(dir / "isolated_deleted.txt"), "purge: list cleared");
+  Expect(!fs::exists(dir / "app" / "isolated_deleted.txt"), "purge: list cleared");
 
   {
-    std::ofstream list(dir / "isolated_sessions.tsv");
+    std::ofstream list(dir / "app" / "isolated_sessions.tsv");
     list << "garbage\nbad id\t1\thttps://x.com\tn\n"
             "pabcdef0123\t2\tnot-a-url\tn\n"
             "pabcdef0124\t2\thttps://ok.com\tok.com 2\n";
@@ -234,22 +281,34 @@ void TestMigration() {
     list << "pabcdef0124\t2\thttps://ok.com\tok.com 2\n"
             "pabcdef0125\t3\thttps://ok.com\tok.com 3\n";
   }
+  {
+    std::ofstream list(dir / "isolated_sessions.tsv");
+    list << "pabcdef0126\t4\thttps://example.com\texample.com 2\n";
+  }
   IsolatedSessions& store = IsolatedSessions::Get();
   store.Initialize(dir);
-  Expect(store.All().size() == 2 && store.All()[0].name == L"ok.com 2",
-         "migrate: sessions made under the old name are kept");
+  const IsolatedSession* mergedCurrent = store.Find("pabcdef0124");
+  Expect(store.All().size() == 3 && mergedCurrent != nullptr &&
+             mergedCurrent->name == L"ok.com 2" &&
+             store.Find("pabcdef0126") != nullptr,
+         "migrate: both legacy manifests are merged without losing sessions");
   Expect(fs::exists(dir / "isolated-pabcdef0124" / "Cookies") &&
              fs::exists(dir / "isolated-pabcdef0125" / "Cookies"),
          "migrate: data folders move to their new place, not lost");
   Expect(!fs::exists(dir / "parallel"), "migrate: empty old folder removed");
   Expect(fs::exists(dir / "isolated" / "notasession"),
          "migrate: unrelated folders are never touched");
+  Expect(fs::exists(dir / "app" / "isolated_sessions.tsv") &&
+             !fs::exists(dir / "parallel_sessions.tsv") &&
+             !fs::exists(dir / "isolated_sessions.tsv"),
+         "migrate: legacy manifests merge into app data and old copies are retired");
   fs::remove_all(dir);
 }
 
 }  // namespace
 
 int main() {
+  TestProfileStorage();
   TestAddressParsing();
   TestRequestDecoding();
   TestIds();

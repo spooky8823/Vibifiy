@@ -152,6 +152,18 @@ HistoryStore& HistoryStore::Get() {
 }
 
 std::wstring HistoryStore::FilePath() const {
+  if (!Theme::profileDirectory.empty()) {
+    const ProfileStorage storage(Theme::profileDirectory);
+    const auto target = storage.HistoryFile();
+    if (const wchar_t* base = _wgetenv(L"LOCALAPPDATA")) {
+      storage.MigrateLegacyFile(
+          std::filesystem::path(base) / L"Vibrium" / L"history.tsv", target);
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(target.parent_path(), ec);
+    return target.wstring();
+  }
+
   const wchar_t* base = _wgetenv(L"LOCALAPPDATA");
   if (!base) return L"";
   std::error_code ec;

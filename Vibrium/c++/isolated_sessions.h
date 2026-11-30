@@ -36,6 +36,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "profile_storage.h"
 
 namespace vibrium {
 
@@ -185,7 +186,7 @@ class IsolatedSessions {
   // path ..." and CEF silently falls back to an in-memory incognito profile:
   // the session is isolated but nothing it stores ever reaches the disk.
   std::wstring DataDir(const std::string& id) const {
-    return DataPath(id).wstring();
+    return ProfileStorage(profileDir_).IsolatedData(id).wstring();
   }
 
   // ---- Helpers (pure functions) -----------------------------------------
@@ -471,13 +472,13 @@ class IsolatedSessions {
 
   // <profile>/isolated-<id>: one level below the profile folder (see DataDir).
   std::filesystem::path DataPath(const std::string& id) const {
-    return profileDir_ / (L"isolated-" + std::wstring(id.begin(), id.end()));
+    return ProfileStorage(profileDir_).IsolatedData(id);
   }
   std::filesystem::path ListPath() const {
-    return profileDir_ / L"isolated_sessions.tsv";
+    return ProfileStorage(profileDir_).SessionManifest();
   }
   std::filesystem::path DeletedListPath() const {
-    return profileDir_ / L"isolated_deleted.txt";
+    return ProfileStorage(profileDir_).DeletedSessions();
   }
 
   // One line per session: id <TAB> colour <TAB> site <TAB> name  (UTF-8).
@@ -514,7 +515,7 @@ class IsolatedSessions {
     if (profileDir_.empty()) return false;
 
     std::error_code ec;
-    std::filesystem::create_directories(profileDir_, ec);
+    std::filesystem::create_directories(ListPath().parent_path(), ec);
     if (ec) return false;
 
     const std::filesystem::path target = ListPath();
@@ -587,18 +588,41 @@ class IsolatedSessions {
     }
   }
 
-  // This feature was first called "Parallel": move its files to the new names.
+  // Merge both historical manifest names into the current app/ location.
+  // Some installs can contain both files after an interrupted earlier move;
+  // preserve every valid row instead of silently discarding the second file.
   void MigrateLegacyNames() {
     std::error_code ec;
+    std::filesystem::create_directories(ProfileStorage(profileDir_).App(), ec);
+    if (ec) return;
     const std::pair<const wchar_t*, std::filesystem::path> moves[] = {
+        {L"isolated_sessions.tsv", ListPath()},
         {L"parallel_sessions.tsv", ListPath()},
+        {L"isolated_deleted.txt", DeletedListPath()},
         {L"parallel_deleted.txt", DeletedListPath()}};
     for (const auto& move : moves) {
       const std::filesystem::path legacy = profileDir_ / move.first;
-      if (std::filesystem::exists(legacy, ec) &&
-          !std::filesystem::exists(move.second, ec)) {
+      ec.clear();
+      if (!std::filesystem::is_regular_file(legacy, ec) || ec) continue;
+
+      ec.clear();
+      if (!std::filesystem::exists(move.second, ec) && !ec) {
         std::filesystem::rename(legacy, move.second, ec);
+        if (!ec) continue;
       }
+
+      // Destination already exists (or rename was unavailable): append the
+      // legacy rows, then remove the source only after a successful write.
+      ec.clear();
+      std::ifstream in(legacy, std::ios::binary);
+      std::ofstream out(move.second, std::ios::binary | std::ios::app);
+      if (!in || !out) continue;
+      out << in.rdbuf();
+      out.flush();
+      if (!out.good()) continue;
+      in.close();
+      out.close();
+      if (out.good()) std::filesystem::remove(legacy, ec);
     }
   }
 
