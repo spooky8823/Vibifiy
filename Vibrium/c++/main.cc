@@ -46,6 +46,7 @@
 #include "include/cef_request_context.h"
 
 #include "profile_picker.h"
+#include "profile_storage.h"
 #include "tabbar.h"
 #include "searchengine.h"
 #include "settings_page.h"
@@ -3766,15 +3767,25 @@ int WINAPI wWinMain(
         return 1;
     }
 
+    // Resolve every profile-owned path from one canonical object.
+    const vibrium::ProfileStorage profileStorage(profilePath);
+    std::filesystem::create_directories(profileStorage.App(), profilePathError);
+    if (profilePathError) {
+        MessageBoxW(nullptr, L"Could not prepare the selected profile data folder.",
+                    L"Vibrium Profiles", MB_OK | MB_ICONERROR);
+        CloseHandle(instanceMutex);
+        return 1;
+    }
+
     // Appearance preferences belong to the selected browser profile.
-    vibrium::Theme::SetProfileDirectory(profilePath);
+    vibrium::Theme::SetProfileDirectory(profileStorage.Root());
 
     // Parallel sessions live in folders under the profile (CEF's root cache
     // path). Finish any pending deletions before CEF can lock their files.
-    vibrium::IsolatedSessions::Get().Initialize(profilePath);
+    vibrium::IsolatedSessions::Get().Initialize(profileStorage.Root());
 
     CefSettings settings;
-    CefString(&settings.cache_path) = profilePath.wstring();
+    CefString(&settings.cache_path) = profileStorage.CefRoot().wstring();
     // DEVELOPMENT ONLY: a release build must run sandboxed (see
     // c++/adblock/README.md, "Sandbox").
     settings.no_sandbox = true;
