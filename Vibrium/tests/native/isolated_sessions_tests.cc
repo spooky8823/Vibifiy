@@ -287,7 +287,9 @@ void TestMigration() {
   }
   IsolatedSessions& store = IsolatedSessions::Get();
   store.Initialize(dir);
-  Expect(store.All().size() == 3 && store.All()[0].name == L"ok.com 2" &&
+  const IsolatedSession* mergedCurrent = store.Find("pabcdef0124");
+  Expect(store.All().size() == 3 && mergedCurrent != nullptr &&
+             mergedCurrent->name == L"ok.com 2" &&
              store.Find("pabcdef0126") != nullptr,
          "migrate: both legacy manifests are merged without losing sessions");
   Expect(fs::exists(dir / "isolated-pabcdef0124" / "Cookies") &&
