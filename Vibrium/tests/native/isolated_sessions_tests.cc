@@ -158,17 +158,18 @@ void TestStore() {
   // untrusted id in the pending list must never be turned into a path.
   fs::create_directories(dir / "isolated-pdeadbeef01" / "x");
   {
-    std::ofstream list(dir / "isolated_deleted.txt");
+    fs::create_directories(dir / "app");
+    std::ofstream list(dir / "app" / "isolated_deleted.txt");
     list << "pdeadbeef01\n../../evil\n";
   }
   store.Initialize(dir);
   Expect(!fs::exists(dir / "isolated-pdeadbeef01"),
          "purge: pending deletion completed");
   Expect(fs::exists(marker), "purge: traversal id ignored");
-  Expect(!fs::exists(dir / "isolated_deleted.txt"), "purge: list cleared");
+  Expect(!fs::exists(dir / "app" / "isolated_deleted.txt"), "purge: list cleared");
 
   {
-    std::ofstream list(dir / "isolated_sessions.tsv");
+    std::ofstream list(dir / "app" / "isolated_sessions.tsv");
     list << "garbage\nbad id\t1\thttps://x.com\tn\n"
             "pabcdef0123\t2\tnot-a-url\tn\n"
             "pabcdef0124\t2\thttps://ok.com\tok.com 2\n";
@@ -244,6 +245,8 @@ void TestMigration() {
   Expect(!fs::exists(dir / "parallel"), "migrate: empty old folder removed");
   Expect(fs::exists(dir / "isolated" / "notasession"),
          "migrate: unrelated folders are never touched");
+  Expect(fs::exists(dir / "app" / "isolated_sessions.tsv"),
+         "migrate: legacy manifest moves into app data");
   fs::remove_all(dir);
 }
 
