@@ -55,7 +55,8 @@ class ProfileSettingsQueryHandler final
       return true;
     }
 
-    const std::filesystem::path temp = file_.wstring() + L".tmp";
+    const std::filesystem::path temp =
+        file_.wstring() + L".tmp." + std::to_wstring(queryId);
     {
       std::ofstream out(temp, std::ios::binary | std::ios::trunc);
       if (!out) {
