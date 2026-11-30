@@ -30,6 +30,9 @@
 #include <cstdint>
 #include <cwchar>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <utility>
 #include <map>
 #include <memory>
 #include <string>
