@@ -51,6 +51,7 @@
 #include "settings_page.h"
 #include "history.h"
 #include "downloads.h"
+#include "passwords.h"
 #include "update_launcher.h"
 #include "accent_icon.h"
 #include "resource.h"
@@ -75,6 +76,7 @@ constexpr wchar_t kWindowTitle[] = L"Vibrium";
 constexpr UINT_PTR kMemoryTimer = 1;
 constexpr UINT_PTR kSelfTestTimer = 2;
 constexpr UINT_PTR kDownloadIndicatorTimer = 3;
+constexpr UINT_PTR kPasswordPromptTimer = 9;
 constexpr UINT kFinalizeShutdownMessage = WM_APP + 1;
 // Posted by BrowserClient when a page asks for a new window/tab. lParam is
 // an OpenTabRequest* (owned by the receiver).
@@ -123,6 +125,28 @@ void SuppressChromeDownloadBubble(CefRefPtr<CefBrowser> browser) {
     if (context->SetPreference("download_bubble.partial_view_enabled", off,
                                error)) {
         done = true;
+    }
+}
+
+// Chrome draws its own "Save password?" bubble from inside Chromium, where it
+// cannot be restyled. Vibrium has its own password manager (passwords.h), so
+// Chrome's password manager and its prompts are switched off for every
+// request context (the profile's and each Parallel session's). Each browser
+// asks again because a context only accepts preferences once it is ready.
+void SuppressChromePasswordPrompt(CefRefPtr<CefBrowser> browser) {
+    if (!browser) return;
+    CefRefPtr<CefRequestContext> context =
+        browser->GetHost()->GetRequestContext();
+    if (!context) return;
+
+    for (const char* name :
+         {"credentials_enable_service", "profile.password_manager_enabled",
+          "profile.password_manager_leak_detection",
+          "password_manager.passkeys_enabled"}) {
+        CefRefPtr<CefValue> off = CefValue::Create();
+        off->SetBool(false);
+        CefString error;
+        context->SetPreference(name, off, error);  // unknown names are ignored
     }
 }
 
@@ -999,6 +1023,7 @@ enum InternalPage : int {
     kPageSettings = 1,
     kPageHistory = 2,
     kPageDownloads = 3,
+    kPagePasswords = 4,
 };
 
 struct TabRecord {
@@ -1186,6 +1211,11 @@ public:
                 OpenDownloads();
             });
 
+        searchBar_->SetOnPasswords(
+            [this]() {
+                OpenPasswords();
+            });
+
         searchBar_->SetOnParallel(
             [this]() {
                 ShowParallelMenuForActiveTab();
@@ -1240,6 +1270,7 @@ public:
         // History and downloads: load saved data, then create their pages.
         HistoryStore::Get().Load();
         DownloadManager::Get().Load();
+        PasswordStore::Get().Load();
 
         historyPage_ = std::make_unique<HistoryPage>();
         if (!historyPage_->Create(hwnd_, instance_)) {
@@ -1255,6 +1286,33 @@ public:
         if (!downloadsPage_->Create(hwnd_, instance_)) {
             downloadsPage_.reset();
         }
+
+        // Passwords: the vault page, the themed "Save password?" bubble and
+        // the handler that receives sign-ins from the page script.
+        passwordsPage_ = std::make_unique<PasswordsPage>();
+        if (!passwordsPage_->Create(hwnd_, instance_)) {
+            passwordsPage_.reset();
+        } else {
+            passwordsPage_->SetOnOpenUrl([this](const std::wstring& url) {
+                NavigateActiveTab(url);
+            });
+        }
+
+        passwordBubble_ = std::make_unique<SavePasswordBubble>();
+        if (!passwordBubble_->Create(hwnd_, instance_)) {
+            passwordBubble_.reset();
+        } else {
+            passwordBubble_->SetOnManage([this]() { OpenPasswords(); });
+        }
+
+        passwordHandler_ = std::make_unique<PasswordQueryHandler>(
+            [this](const PasswordQueryHandler::Capture& capture) {
+                OnPasswordCaptured(capture);
+            },
+            [this](int browserId) { return ScopeForBrowser(browserId); },
+            [this](int browserId) { return OwnsBrowser(browserId); });
+        AdblockService::Get().AddQueryHandler(passwordHandler_.get());
+        RepositionPasswordBubble();
 
         // Vibrium's own download panel (top-right, black with accent border).
         downloadPopup_ = std::make_unique<DownloadPopup>();
@@ -1699,6 +1757,7 @@ public:
             case kPageSettings: return settingsPage_ != nullptr;
             case kPageHistory: return historyPage_ != nullptr;
             case kPageDownloads: return downloadsPage_ != nullptr;
+            case kPagePasswords: return passwordsPage_ != nullptr;
             default: return false;
         }
     }
@@ -1708,6 +1767,7 @@ public:
             case kPageSettings: return kSettingsUrl;
             case kPageHistory: return kHistoryUrl;
             case kPageDownloads: return kDownloadsUrl;
+            case kPagePasswords: return kPasswordsUrl;
             default: return L"";
         }
     }
@@ -1717,6 +1777,7 @@ public:
             case kPageSettings: return L"Settings";
             case kPageHistory: return L"History";
             case kPageDownloads: return L"Downloads";
+            case kPagePasswords: return L"Passwords";
             default: return L"";
         }
     }
@@ -1726,6 +1787,7 @@ public:
         if (IsSettingsUrl(url)) return kPageSettings;
         if (IsHistoryUrl(url)) return kPageHistory;
         if (IsDownloadsUrl(url)) return kPageDownloads;
+        if (IsPasswordsUrl(url)) return kPagePasswords;
         return kPageNone;
     }
 
@@ -1748,6 +1810,7 @@ public:
     void OpenSettings() { OpenInternalPage(kPageSettings); }
     void OpenHistory() { OpenInternalPage(kPageHistory); }
     void OpenDownloads() { OpenInternalPage(kPageDownloads); }
+    void OpenPasswords() { OpenInternalPage(kPagePasswords); }
 
     // Shows one built-in page over the browser area and hides the others.
     void ShowInternalPage(int page) {
@@ -1757,15 +1820,18 @@ public:
         if (page != kPageSettings && settingsPage_) settingsPage_->Hide();
         if (page != kPageHistory && historyPage_) historyPage_->Hide();
         if (page != kPageDownloads && downloadsPage_) downloadsPage_->Hide();
+        if (page != kPagePasswords && passwordsPage_) passwordsPage_->Hide();
 
         if (page == kPageSettings && settingsPage_) settingsPage_->Show(rect);
         if (page == kPageHistory && historyPage_) historyPage_->Show(rect);
         if (page == kPageDownloads && downloadsPage_) downloadsPage_->Show(rect);
+        if (page == kPagePasswords && passwordsPage_) passwordsPage_->Show(rect);
 
         HWND shown = nullptr;
         if (page == kPageSettings && settingsPage_) shown = settingsPage_->handle();
         if (page == kPageHistory && historyPage_) shown = historyPage_->handle();
         if (page == kPageDownloads && downloadsPage_) shown = downloadsPage_->handle();
+        if (page == kPagePasswords && passwordsPage_) shown = passwordsPage_->handle();
         if (shown) {
             SetWindowPos(shown, HWND_TOP, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -1793,6 +1859,7 @@ public:
             settingsPage_ ? settingsPage_->handle() : nullptr,
             historyPage_ ? historyPage_->handle() : nullptr,
             downloadsPage_ ? downloadsPage_->handle() : nullptr,
+            passwordsPage_ ? passwordsPage_->handle() : nullptr,
         };
 
         for (HWND child = GetWindow(hwnd_, GW_CHILD); child;
@@ -1811,6 +1878,7 @@ public:
         if (settingsPage_) settingsPage_->Hide();
         if (historyPage_) historyPage_->Hide();
         if (downloadsPage_) downloadsPage_->Hide();
+        if (passwordsPage_) passwordsPage_->Hide();
     }
 
     // --------------------------------------------------------
@@ -1937,6 +2005,7 @@ public:
     CefRefPtr<CefBrowser> browser) {
 
     SuppressChromeDownloadBubble(browser);
+    SuppressChromePasswordPrompt(browser);
 
     TabRecord* tab = FindTab(tabId);
 
@@ -2206,6 +2275,15 @@ public:
     // taken keyboard focus while loading, so give it back to the address bar
     // when this is the visible new tab page.
     void OnTabLoadEnd(int tabId) {
+        // Only the tab the sign-in happened in decides when to offer to save.
+        if (pendingLogin_.active) {
+            const TabRecord* signedIn = FindTab(tabId);
+            if (signedIn && signedIn->browser &&
+                signedIn->browser->GetIdentifier() == pendingLogin_.browserId) {
+                MaybeShowPasswordPrompt(true);
+            }
+        }
+
         // Log the visit in the history (web pages only).
         if (TabRecord* loaded = FindTab(tabId)) {
             if (!loaded->internalPage &&
@@ -2572,6 +2650,7 @@ public:
         }
 
         RepositionDownloadPopup();
+        RepositionPasswordBubble();
 
         (void)height;
     }
@@ -2630,6 +2709,84 @@ public:
         POINT anchor{client.right - 14, searchBarTop_ + kSearchBarHeight + 6};
         ClientToScreen(hwnd_, &anchor);
         downloadPopup_->SetAnchor(anchor);
+    }
+
+    // ---- Passwords ---------------------------------------------------------
+
+    // Anchors the save-password bubble just under the toolbar, top-right.
+    void RepositionPasswordBubble() {
+        if (!passwordBubble_ || !hwnd_) return;
+        RECT client{};
+        GetClientRect(hwnd_, &client);
+        POINT anchor{client.right - 14, searchBarTop_ + kSearchBarHeight + 6};
+        ClientToScreen(hwnd_, &anchor);
+        passwordBubble_->SetAnchor(anchor);
+    }
+
+    bool OwnsBrowser(int browserId) const {
+        for (const TabRecord& tab : tabs_) {
+            if (tab.browser && tab.browser->GetIdentifier() == browserId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The Parallel session of the tab that owns `browserId` ("" = profile).
+    std::wstring ScopeForBrowser(int browserId) {
+        for (const TabRecord& tab : tabs_) {
+            if (tab.browser && tab.browser->GetIdentifier() == browserId) {
+                return std::wstring(tab.parallelId.begin(), tab.parallelId.end());
+            }
+        }
+        return std::wstring();
+    }
+
+    // A sign-in was submitted in a tab. Chrome only offers to save once the
+    // login went through, so the offer waits for the next page load (or a few
+    // seconds, for sites that sign in without navigating).
+    void OnPasswordCaptured(const PasswordQueryHandler::Capture& capture) {
+        pendingLogin_.browserId = capture.browserId;
+        pendingLogin_.origin = capture.origin;
+        pendingLogin_.username = capture.username;
+        pendingLogin_.password = capture.password;
+        pendingLogin_.atMs = GetTickCount64();
+        pendingLogin_.active = true;
+        SetTimer(hwnd_, kPasswordPromptTimer, 600, nullptr);
+    }
+
+    void ClearPendingLogin() {
+        SecureZeroMemory(pendingLogin_.password.data(),
+                         pendingLogin_.password.size() * sizeof(wchar_t));
+        pendingLogin_ = PendingLogin{};
+        KillTimer(hwnd_, kPasswordPromptTimer);
+    }
+
+    // `force` = a page finished loading; otherwise only after the grace time.
+    void MaybeShowPasswordPrompt(bool pageLoaded) {
+        if (!pendingLogin_.active || !passwordBubble_) return;
+        const ULONGLONG age = GetTickCount64() - pendingLogin_.atMs;
+        if (age > 60000) { ClearPendingLogin(); return; }
+        if (!pageLoaded && age < 2500) return;
+        if (pageLoaded && age < 250) return;  // the submit's own load events
+
+        TabRecord* tab = GetActiveTab();
+        if (!tab || !tab->browser ||
+            tab->browser->GetIdentifier() != pendingLogin_.browserId) {
+            ClearPendingLogin();  // the user left that tab: do not nag
+            return;
+        }
+
+        PasswordStore& store = PasswordStore::Get();
+        const std::wstring scope(tab->parallelId.begin(), tab->parallelId.end());
+        bool update = false;
+        for (const PasswordEntry* e :
+             store.Find(pendingLogin_.origin, scope)) {
+            if (e->username == pendingLogin_.username) update = true;
+        }
+        passwordBubble_->Prompt(pendingLogin_.origin, pendingLogin_.username,
+                                pendingLogin_.password, scope, update);
+        ClearPendingLogin();
     }
 
     void GetBrowserBounds(RECT& rect) const {
@@ -2929,6 +3086,8 @@ private:
                 self->ReapRetiredBrowsers();
             } else if (wParam == kDownloadIndicatorTimer) {
                 self->UpdateDownloadIndicator();
+            } else if (wParam == kPasswordPromptTimer) {
+                self->MaybeShowPasswordPrompt(false);
             } else if (wParam == kSelfTestTimer) {
                 KillTimer(hwnd, kSelfTestTimer);
                 SelfTest::Get().OnTimeout();
@@ -2988,6 +3147,12 @@ private:
 
         case WM_DESTROY:
             KillTimer(hwnd, kMemoryTimer);
+            KillTimer(hwnd, kPasswordPromptTimer);
+            // The shared router keeps a raw pointer to this window's handler.
+            if (self->passwordHandler_) {
+                AdblockService::Get().RemoveQueryHandler(
+                    self->passwordHandler_.get());
+            }
             HistoryStore::Get().Flush();
             if (self->countedWindow_) {
                 self->countedWindow_ = false;
@@ -3074,6 +3239,19 @@ private:
     std::unique_ptr<HistoryPage> historyPage_;
     std::unique_ptr<DownloadsPage> downloadsPage_;
     std::unique_ptr<DownloadPopup> downloadPopup_;
+    std::unique_ptr<PasswordsPage> passwordsPage_;
+    std::unique_ptr<SavePasswordBubble> passwordBubble_;
+    std::unique_ptr<PasswordQueryHandler> passwordHandler_;
+
+    struct PendingLogin {
+        bool active = false;
+        int browserId = 0;
+        std::wstring origin;
+        std::wstring username;
+        std::wstring password;
+        ULONGLONG atMs = 0;
+    };
+    PendingLogin pendingLogin_;
     ULONGLONG indicatorHideAtMs_ = 0;
 
     std::vector<TabRecord> tabs_;
@@ -3385,6 +3563,12 @@ void BrowserClient::OnLoadStart(
     TransitionType transition_type) {
 
     AdblockService::Get().ApplyCosmeticFilters(frame);
+
+    // Password manager: watch sign-in forms on web pages (see passwords.h).
+    if (frame && PasswordStore::Get().enabled() &&
+        !PasswordStore::OriginOf(frame->GetURL().ToWString()).empty()) {
+        frame->ExecuteJavaScript(PasswordCaptureScript(), frame->GetURL(), 0);
+    }
 }
 
 void BrowserClient::OnLoadEnd(

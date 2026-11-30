@@ -59,6 +59,7 @@ constexpr UINT kMenuSettingsId = 2001;
 constexpr UINT kMenuHistoryId = 2002;
 constexpr UINT kMenuDownloadsId = 2003;
 constexpr UINT kMenuParallelId = 2004;
+constexpr UINT kMenuPasswordsId = 2005;
 // Rows of the Parallel-session menu are numbered from here.
 constexpr UINT kParallelItemBase = 3000;
 
@@ -549,6 +550,10 @@ void SearchEngine::SetOnDownloads(SettingsCallback callback) {
     onDownloads_ = std::move(callback);
 }
 
+void SearchEngine::SetOnPasswords(SettingsCallback callback) {
+    onPasswords_ = std::move(callback);
+}
+
 void SearchEngine::SetOnNavigation(NavigationCallback callback) {
     onNavigation_ = std::move(callback);
 }
@@ -818,6 +823,7 @@ void SearchEngine::ShowMoreMenu() {
     info.hbrBack = background;
     SetMenuInfo(menu, &info);
 
+    AppendMenuW(menu, MF_OWNERDRAW, kMenuPasswordsId, nullptr);
     AppendMenuW(menu, MF_OWNERDRAW, kMenuHistoryId, nullptr);
     AppendMenuW(menu, MF_OWNERDRAW, kMenuDownloadsId, nullptr);
     AppendMenuW(menu, MF_OWNERDRAW, kMenuParallelId, nullptr);
@@ -846,7 +852,9 @@ void SearchEngine::ShowMoreMenu() {
     hot_ = -1;
     SetTimer(hwnd_, kHoverTimer, kHoverTimerMs, nullptr);
 
-    if (chosen == kMenuHistoryId && onHistory_) {
+    if (chosen == kMenuPasswordsId && onPasswords_) {
+        onPasswords_();
+    } else if (chosen == kMenuHistoryId && onHistory_) {
         onHistory_();
     } else if (chosen == kMenuDownloadsId && onDownloads_) {
         onDownloads_();
@@ -1119,7 +1127,10 @@ LRESULT CALLBACK SearchEngine::WindowProc(
 
             const wchar_t* iconName = L"settings.png";
             const wchar_t* label = L"Settings";
-            if (item->itemID == kMenuHistoryId) {
+            if (item->itemID == kMenuPasswordsId) {
+                iconName = L"secure.png";
+                label = L"Passwords";
+            } else if (item->itemID == kMenuHistoryId) {
                 iconName = L"history.png";
                 label = L"History";
             } else if (item->itemID == kMenuDownloadsId) {

@@ -101,6 +101,8 @@ add_executable(vibrium WIN32
     c++/history.h
     c++/downloads.cc
     c++/downloads.h
+    c++/passwords.cc
+    c++/passwords.h
     c++/browsermenu.cc
     c++/browsermenu.h
     c++/update_launcher.cc

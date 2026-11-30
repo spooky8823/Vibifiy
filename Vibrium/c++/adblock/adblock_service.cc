@@ -303,6 +303,16 @@ bool AdblockService::OnProcessMessageReceived(
                            browser, frame, source_process, message);
 }
 
+void AdblockService::AddQueryHandler(
+    CefMessageRouterBrowserSide::Handler* handler) {
+  if (router_ && handler) router_->AddHandler(handler, /*first=*/false);
+}
+
+void AdblockService::RemoveQueryHandler(
+    CefMessageRouterBrowserSide::Handler* handler) {
+  if (router_ && handler) router_->RemoveHandler(handler);
+}
+
 void AdblockService::OnBrowserClosed(CefRefPtr<CefBrowser> browser) {
   if (router_) {
     router_->OnBeforeClose(browser);

@@ -41,6 +41,7 @@ public:
     // Entries of the three-dots menu.
     void SetOnHistory(SettingsCallback callback);
     void SetOnDownloads(SettingsCallback callback);
+    void SetOnPasswords(SettingsCallback callback);
     void SetOnParallel(SettingsCallback callback);
 
     // One row of the Parallel-session menu.
@@ -106,6 +107,7 @@ private:
     SettingsCallback onSettings_;
     SettingsCallback onHistory_;
     SettingsCallback onDownloads_;
+    SettingsCallback onPasswords_;
     SettingsCallback onParallel_;
     NavigationCallback onNavigation_;
 

@@ -64,6 +64,13 @@ class AdblockService {
                                 CefRefPtr<CefProcessMessage> message);
   void OnBrowserClosed(CefRefPtr<CefBrowser> browser);
 
+  // Lets another component answer window.cefQuery requests on the same
+  // router (the password manager uses "vibrium-pw:" queries). The handler must
+  // outlive its registration: call RemoveQueryHandler before destroying it.
+  // Both are no-ops once the router is gone (after Shutdown()).
+  void AddQueryHandler(CefMessageRouterBrowserSide::Handler* handler);
+  void RemoveQueryHandler(CefMessageRouterBrowserSide::Handler* handler);
+
   // True once usable filter lists were loaded. Use it to tell "blocking is
   // running" apart from "the browser started but blocks nothing".
   bool enabled() const { return enabled_; }
