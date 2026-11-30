@@ -319,14 +319,28 @@ std::wstring PasswordStore::OriginOf(const std::wstring& url) {
 }
 
 std::wstring PasswordStore::FilePath() const {
-  std::filesystem::path dir;
   if (!Theme::profileDirectory.empty()) {
-    dir = Theme::profileDirectory;
-  } else {
-    const wchar_t* base = _wgetenv(L"LOCALAPPDATA");
-    if (!base) return L"";
-    dir = std::filesystem::path(base) / L"Vibrium";
+    const ProfileStorage storage(Theme::profileDirectory);
+    const auto target = storage.PasswordsFile();
+    storage.MigrateLegacyFile(
+        Theme::profileDirectory / L"passwords.vault", target);
+    if (const wchar_t* base = _wgetenv(L"LOCALAPPDATA")) {
+      storage.MigrateLegacyFile(
+          std::filesystem::path(base) / L"Vibrium" / L"passwords.vault",
+          target);
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(target.parent_path(), ec);
+    return target.wstring();
   }
+
+  const wchar_t* base = _wgetenv(L"LOCALAPPDATA");
+  if (!base) return L"";
+  std::filesystem::path dir = std::filesystem::path(base) / L"Vibrium";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  return (dir / L"passwords.vault").wstring();
+}
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   return (dir / L"passwords.vault").wstring();
