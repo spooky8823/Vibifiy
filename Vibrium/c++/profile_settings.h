@@ -6,17 +6,21 @@
 #include <fstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <windows.h>
 
 #include "include/cef_base.h"
+#include "include/cef_browser.h"
+#include "include/cef_frame.h"
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_message_router.h"
 
 namespace vibrium {
 
-// Writes the new-tab page's complete localStorage-compatible state to the
-// selected profile. Only the browser's own local new-tab document may write.
+// Applies individual localStorage operations to the selected profile's
+// settings document. Per-key updates avoid stale full-document writes when
+// more than one new-tab page is open for the same profile.
 class ProfileSettingsQueryHandler final
     : public CefMessageRouterBrowserSide::Handler {
  public:
@@ -26,13 +30,16 @@ class ProfileSettingsQueryHandler final
   bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                int64_t queryId, const CefString& request, bool persistent,
                CefRefPtr<Callback> callback) override {
-    constexpr char kPrefix[] = "vibrium-storage:set:";
+    constexpr char kPrefix[] = "vibrium-storage:";
     const std::string message = request.ToString();
     if (message.rfind(kPrefix, 0) != 0) return false;
 
-    if (!browser || !frame || !frame->IsMain() ||
-        !IsNewTabUrl(browser->GetMainFrame()->GetURL().ToString())) {
-      callback->Failure(403, "Profile storage is only available to Vibrium's new-tab page.");
+    CefRefPtr<CefFrame> mainFrame =
+        browser ? browser->GetMainFrame() : nullptr;
+    if (!browser || !frame || !frame->IsMain() || !mainFrame ||
+        !IsNewTabUrl(mainFrame->GetURL().ToString())) {
+      callback->Failure(
+          403, "Profile storage is only available to Vibrium's new-tab page.");
       return true;
     }
 
@@ -42,9 +49,64 @@ class ProfileSettingsQueryHandler final
       return true;
     }
 
-    CefRefPtr<CefValue> parsed = CefParseJSON(CefString(json), JSON_PARSER_RFC);
-    if (!parsed || parsed->GetType() != VTYPE_DICTIONARY) {
-      callback->Failure(400, "Invalid settings document.");
+    CefRefPtr<CefValue> incoming = CefParseJSON(CefString(json), JSON_PARSER_RFC);
+    if (!incoming || incoming->GetType() != VTYPE_DICTIONARY) {
+      callback->Failure(400, "Invalid settings operation.");
+      return true;
+    }
+    CefRefPtr<CefDictionaryValue> operation = incoming->GetDictionary();
+    const std::string op = operation->GetString("op").ToString();
+
+    CefRefPtr<CefDictionaryValue> settings = ReadSettings();
+    if (!settings) {
+      callback->Failure(500, "Could not read existing profile settings.");
+      return true;
+    }
+
+    if (op == "set") {
+      const std::string key = operation->GetString("key").ToString();
+      if (key.empty() || key.size() > 4096) {
+        callback->Failure(400, "Invalid settings key.");
+        return true;
+      }
+      settings->SetString(key, operation->GetString("value"));
+    } else if (op == "remove") {
+      settings->Remove(operation->GetString("key"));
+    } else if (op == "clear") {
+      settings->Clear();
+    } else if (op == "merge") {
+      CefRefPtr<CefValue> valuesValue = operation->GetValue("values");
+      CefRefPtr<CefDictionaryValue> values =
+          valuesValue && valuesValue->GetType() == VTYPE_DICTIONARY
+              ? valuesValue->GetDictionary()
+              : nullptr;
+      if (!values) {
+        callback->Failure(400, "Invalid migration payload.");
+        return true;
+      }
+      std::vector<CefString> keys;
+      if (!values->GetKeys(keys)) {
+        callback->Failure(400, "Could not read migration keys.");
+        return true;
+      }
+      for (const CefString& key : keys) {
+        if (!settings->HasKey(key)) {
+          settings->SetValue(key, values->GetValue(key));
+        }
+      }
+    } else {
+      callback->Failure(400, "Unknown settings operation.");
+      return true;
+    }
+
+    CefRefPtr<CefValue> root = CefValue::Create();
+    if (!root || !root->SetDictionary(settings)) {
+      callback->Failure(500, "Could not serialize profile settings.");
+      return true;
+    }
+    const std::string output = CefWriteJSON(root, JSON_WRITER_DEFAULT).ToString();
+    if (output.empty() || output.size() > kMaxBytes) {
+      callback->Failure(413, "New-tab settings are too large.");
       return true;
     }
 
@@ -56,14 +118,15 @@ class ProfileSettingsQueryHandler final
     }
 
     const std::filesystem::path temp =
-        file_.wstring() + L".tmp." + std::to_wstring(queryId);
+        file_.wstring() + L".tmp." + std::to_wstring(browser->GetIdentifier()) +
+        L"." + std::to_wstring(queryId);
     {
       std::ofstream out(temp, std::ios::binary | std::ios::trunc);
       if (!out) {
         callback->Failure(500, "Could not write profile settings.");
         return true;
       }
-      out.write(json.data(), static_cast<std::streamsize>(json.size()));
+      out.write(output.data(), static_cast<std::streamsize>(output.size()));
       out.flush();
       if (!out.good()) {
         out.close();
@@ -87,12 +150,28 @@ class ProfileSettingsQueryHandler final
  private:
   static constexpr size_t kMaxBytes = 24 * 1024 * 1024;
 
+  CefRefPtr<CefDictionaryValue> ReadSettings() const {
+    std::ifstream in(file_, std::ios::binary);
+    if (!in) return CefDictionaryValue::Create();
+
+    std::string json((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+    if (json.size() > kMaxBytes) return nullptr;
+
+    CefRefPtr<CefValue> parsed =
+        CefParseJSON(CefString(json), JSON_PARSER_RFC);
+    if (!parsed || parsed->GetType() != VTYPE_DICTIONARY) return nullptr;
+    return parsed->GetDictionary();
+  }
+
   static bool IsNewTabUrl(std::string url) {
     for (char& ch : url) {
       if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
     }
-    return url.rfind("file:///", 0) == 0 &&
-           url.find("/html/newtab.html") != std::string::npos;
+    const size_t path = url.find("/html/newtab.html");
+    if (url.rfind("file:///", 0) != 0 || path == std::string::npos) return false;
+    const size_t end = path + sizeof("/html/newtab.html") - 1;
+    return end == url.size() || url[end] == '?' || url[end] == '#';
   }
 
   std::filesystem::path file_;
