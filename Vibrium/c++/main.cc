@@ -1397,7 +1397,8 @@ public:
             [this](int browserId) { return OwnsBrowser(browserId); });
         AdblockService::Get().AddQueryHandler(passwordHandler_.get());
         profileSettingsHandler_ = std::make_unique<ProfileSettingsQueryHandler>(
-            ProfileStorage(Theme::profileDirectory).NewTabState());
+            ProfileStorage(Theme::profileDirectory).NewTabState(),
+            [this](int browserId) { return OwnsBrowser(browserId); });
         AdblockService::Get().AddQueryHandler(profileSettingsHandler_.get());
         RepositionPasswordBubble();
 
