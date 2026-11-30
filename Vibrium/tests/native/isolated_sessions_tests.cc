@@ -308,6 +308,7 @@ void TestMigration() {
 }  // namespace
 
 int main() {
+  TestProfileStorage();
   TestAddressParsing();
   TestRequestDecoding();
   TestIds();
