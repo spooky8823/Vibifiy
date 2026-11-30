@@ -291,8 +291,10 @@ void TestMigration() {
   Expect(!fs::exists(dir / "parallel"), "migrate: empty old folder removed");
   Expect(fs::exists(dir / "isolated" / "notasession"),
          "migrate: unrelated folders are never touched");
-  Expect(fs::exists(dir / "app" / "isolated_sessions.tsv"),
-         "migrate: legacy manifest moves into app data");
+  Expect(fs::exists(dir / "app" / "isolated_sessions.tsv") &&
+             !fs::exists(dir / "parallel_sessions.tsv") &&
+             !fs::exists(dir / "isolated_sessions.tsv"),
+         "migrate: legacy manifests merge into app data and old copies are retired");
   fs::remove_all(dir);
 }
 
