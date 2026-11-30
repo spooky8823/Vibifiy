@@ -42,7 +42,7 @@ class ProfileSettingsQueryHandler final
       return true;
     }
 
-    CefRefPtr<CefValue> parsed = CefParseJSON(json, JSON_PARSER_RFC);
+    CefRefPtr<CefValue> parsed = CefParseJSON(CefString(json), JSON_PARSER_RFC);
     if (!parsed || parsed->GetType() != VTYPE_DICTIONARY) {
       callback->Failure(400, "Invalid settings document.");
       return true;
