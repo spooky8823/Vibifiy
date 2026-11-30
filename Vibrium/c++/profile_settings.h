@@ -40,9 +40,12 @@ class ProfileSettingsQueryHandler final
 
     CefRefPtr<CefFrame> mainFrame =
         browser ? browser->GetMainFrame() : nullptr;
-    if (!browser || !frame || !frame->IsMain() || !mainFrame ||
-        !ownsBrowser_ || !ownsBrowser_(browser->GetIdentifier()) ||
-        !IsNewTabUrl(mainFrame->GetURL().ToString())) {
+    if (!browser || !frame || !frame->IsMain() || !mainFrame) return false;
+
+    // Several native windows share one CEF message router. Let the owning
+    // window's handler answer instead of rejecting another window's request.
+    if (!ownsBrowser_ || !ownsBrowser_(browser->GetIdentifier())) return false;
+    if (!IsNewTabUrl(mainFrame->GetURL().ToString())) {
       callback->Failure(
           403, "Profile storage is only available to Vibrium's new-tab page.");
       return true;
