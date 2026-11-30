@@ -14,7 +14,7 @@
   <a href="https://github.com/spooky8823/Vibifiy">
     <img src="https://img.shields.io/badge/GitHub-Vibifiy-181717?style=for-the-badge&logo=github">
   </a>
-  <a href="https://spooky8823.github.io/vibifiy-website/">
+  <a href="https://spooky8823.github.io/Vibifiy/">
     <img src="https://img.shields.io/badge/Website-Vibifiy-6C63FF?style=for-the-badge">
   </a>
   <img src="https://img.shields.io/badge/Open%20Source-100%25-success?style=for-the-badge">
