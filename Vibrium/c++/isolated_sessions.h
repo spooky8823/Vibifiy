@@ -36,6 +36,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "profile_storage.h"
 
 namespace vibrium {
 
@@ -185,7 +186,7 @@ class IsolatedSessions {
   // path ..." and CEF silently falls back to an in-memory incognito profile:
   // the session is isolated but nothing it stores ever reaches the disk.
   std::wstring DataDir(const std::string& id) const {
-    return DataPath(id).wstring();
+    return ProfileStorage(profileDir_).IsolatedData(id).wstring();
   }
 
   // ---- Helpers (pure functions) -----------------------------------------
@@ -471,13 +472,13 @@ class IsolatedSessions {
 
   // <profile>/isolated-<id>: one level below the profile folder (see DataDir).
   std::filesystem::path DataPath(const std::string& id) const {
-    return profileDir_ / (L"isolated-" + std::wstring(id.begin(), id.end()));
+    return ProfileStorage(profileDir_).IsolatedData(id);
   }
   std::filesystem::path ListPath() const {
-    return profileDir_ / L"isolated_sessions.tsv";
+    return ProfileStorage(profileDir_).SessionManifest();
   }
   std::filesystem::path DeletedListPath() const {
-    return profileDir_ / L"isolated_deleted.txt";
+    return ProfileStorage(profileDir_).DeletedSessions();
   }
 
   // One line per session: id <TAB> colour <TAB> site <TAB> name  (UTF-8).
@@ -590,6 +591,8 @@ class IsolatedSessions {
   // This feature was first called "Parallel": move its files to the new names.
   void MigrateLegacyNames() {
     std::error_code ec;
+    std::filesystem::create_directories(ProfileStorage(profileDir_).App(), ec);
+    if (ec) return;
     const std::pair<const wchar_t*, std::filesystem::path> moves[] = {
         {L"parallel_sessions.tsv", ListPath()},
         {L"parallel_deleted.txt", DeletedListPath()}};
