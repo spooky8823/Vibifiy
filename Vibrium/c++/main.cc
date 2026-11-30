@@ -158,6 +158,9 @@ inline CefRefPtr<CefRequestContext> RequestContextForSession(
 
     CefRequestContextSettings settings;
     CefString(&settings.cache_path) = IsolatedSessions::Get().DataDir(id);
+    // An account kept in an Isolated Session should stay signed in after a
+    // restart, including sites that only use session cookies (no expiry date).
+    settings.persist_session_cookies = true;
     CefRefPtr<CefRequestContext> context =
         CefRequestContext::CreateContext(settings, nullptr);
     if (context) contexts[id] = context;

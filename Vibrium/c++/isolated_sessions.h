@@ -61,6 +61,7 @@ class IsolatedSessions {
     profileDir_ = profileDir;
     sessions_.clear();
     MigrateLegacyNames();
+    MigrateLegacyDataFolders();
     PurgeDeleted();
     Load();
   }
@@ -174,8 +175,15 @@ class IsolatedSessions {
     return true;
   }
 
-  // Absolute folder CEF should use as this session's cache_path. It is a child
-  // of the profile folder, which is CEF's root_cache_path.
+  // Absolute folder CEF should use as this session's cache_path.
+  //
+  // It MUST be a DIRECT child of the profile folder (CEF's root_cache_path).
+  // CEF's header only says "a child directory", but the Chrome runtime checks
+  // `cache_path.DirName() == root_cache_path` (ChromeBrowserContext::
+  // InitializeAsync, ProfileManager::IsAllowedProfilePath). Anything deeper, for
+  // example <profile>/isolated/<id>, is refused with "Cannot create profile at
+  // path ..." and CEF silently falls back to an in-memory incognito profile:
+  // the session is isolated but nothing it stores ever reaches the disk.
   std::wstring DataDir(const std::string& id) const {
     return DataPath(id).wstring();
   }
@@ -461,8 +469,9 @@ class IsolatedSessions {
     }
   }
 
+  // <profile>/isolated-<id>: one level below the profile folder (see DataDir).
   std::filesystem::path DataPath(const std::string& id) const {
-    return profileDir_ / L"isolated" / std::wstring(id.begin(), id.end());
+    return profileDir_ / (L"isolated-" + std::wstring(id.begin(), id.end()));
   }
   std::filesystem::path ListPath() const {
     return profileDir_ / L"isolated_sessions.tsv";
@@ -557,13 +566,33 @@ class IsolatedSessions {
     return text;
   }
 
+  // Earlier versions kept a session's data in <profile>/isolated/<id> (or
+  // <profile>/parallel/<id>): too deep for CEF, so it was never saved to disk
+  // (see DataDir). Move any such folder to its proper place and remove the empty
+  // leftovers.
+  void MigrateLegacyDataFolders() {
+    std::error_code ec;
+    for (const wchar_t* legacyRoot : {L"isolated", L"parallel"}) {
+      const std::filesystem::path root = profileDir_ / legacyRoot;
+      if (!std::filesystem::is_directory(root, ec)) continue;
+      for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (!ValidId(name) || !entry.is_directory(ec)) continue;
+        const std::filesystem::path target = DataPath(name);
+        if (!std::filesystem::exists(target, ec)) {
+          std::filesystem::rename(entry.path(), target, ec);
+        }
+      }
+      std::filesystem::remove(root, ec);  // only succeeds when it is empty
+    }
+  }
+
   // This feature was first called "Parallel": move its files to the new names.
   void MigrateLegacyNames() {
     std::error_code ec;
     const std::pair<const wchar_t*, std::filesystem::path> moves[] = {
         {L"parallel_sessions.tsv", ListPath()},
-        {L"parallel_deleted.txt", DeletedListPath()},
-        {L"parallel", profileDir_ / L"isolated"}};
+        {L"parallel_deleted.txt", DeletedListPath()}};
     for (const auto& move : moves) {
       const std::filesystem::path legacy = profileDir_ / move.first;
       if (std::filesystem::exists(legacy, ec) &&

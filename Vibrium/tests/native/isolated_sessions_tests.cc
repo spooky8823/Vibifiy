@@ -128,8 +128,16 @@ void TestStore() {
   Expect(store.ForHost(L"instagram.com").size() == 2, "ForHost: groups by site");
   Expect(store.ForHost(L"").empty(), "ForHost: empty host");
   Expect(a.colorIndex != b.colorIndex, "create: neighbouring colours differ");
-  Expect(store.DataDir(a.id).find(L"isolated") != std::wstring::npos,
-         "data dir is under <profile>/isolated");
+  // CEF's Chrome runtime only gives a request context a disk profile when its
+  // folder is a DIRECT child of the root cache folder (the profile folder).
+  // Anything deeper silently becomes an in-memory incognito profile, so nothing
+  // a session stores would ever be saved. This is the regression test for that.
+  Expect(fs::path(store.DataDir(a.id)).parent_path() == dir &&
+             fs::path(store.DataDir(b.id)).parent_path() == dir &&
+             fs::path(store.DataDir(c.id)).parent_path() == dir,
+         "data dir is a direct child of the profile folder (CEF requirement)");
+  Expect(store.DataDir(a.id) != store.DataDir(b.id),
+         "every session has its own folder");
 
   store.Initialize(dir);  // simulate a restart
   const IsolatedSession* reloaded = store.Find(b.id);
@@ -137,9 +145,9 @@ void TestStore() {
              reloaded->name == b.name && reloaded->colorIndex == b.colorIndex,
          "persistence: sessions survive a restart");
 
-  fs::create_directories(dir / "isolated" / a.id / "Cookies");
+  fs::create_directories(dir / ("isolated-" + a.id) / "Cookies");
   Expect(store.Remove(a.id), "remove: succeeds");
-  Expect(!fs::exists(dir / "isolated" / a.id), "remove: data folder deleted");
+  Expect(!fs::exists(dir / ("isolated-" + a.id)), "remove: data folder deleted");
   Expect(store.Find(a.id) == nullptr && store.All().size() == 2,
          "remove: session forgotten");
   Expect(!store.Remove("pnotthere0"), "remove: unknown id");
@@ -148,13 +156,13 @@ void TestStore() {
 
   // A folder that could not be deleted is finished at the next start, and an
   // untrusted id in the pending list must never be turned into a path.
-  fs::create_directories(dir / "isolated" / "pdeadbeef01" / "x");
+  fs::create_directories(dir / "isolated-pdeadbeef01" / "x");
   {
     std::ofstream list(dir / "isolated_deleted.txt");
     list << "pdeadbeef01\n../../evil\n";
   }
   store.Initialize(dir);
-  Expect(!fs::exists(dir / "isolated" / "pdeadbeef01"),
+  Expect(!fs::exists(dir / "isolated-pdeadbeef01"),
          "purge: pending deletion completed");
   Expect(fs::exists(marker), "purge: traversal id ignored");
   Expect(!fs::exists(dir / "isolated_deleted.txt"), "purge: list cleared");
@@ -215,18 +223,27 @@ void TestMigration() {
   const fs::path dir = fs::temp_directory_path() /
                        ("vibrium_isolated_migrate_" + std::to_string(getpid()));
   fs::remove_all(dir);
+  // Layout 1: the feature's first name ("parallel") and its first folder shape.
   fs::create_directories(dir / "parallel" / "pabcdef0124" / "Cookies");
+  // Layout 2: renamed, but still one level too deep for CEF.
+  fs::create_directories(dir / "isolated" / "pabcdef0125" / "Cookies");
+  // A stray empty folder and a folder that is not a session id are left alone.
+  fs::create_directories(dir / "isolated" / "notasession");
   {
     std::ofstream list(dir / "parallel_sessions.tsv");
-    list << "pabcdef0124\t2\thttps://ok.com\tok.com 2\n";
+    list << "pabcdef0124\t2\thttps://ok.com\tok.com 2\n"
+            "pabcdef0125\t3\thttps://ok.com\tok.com 3\n";
   }
   IsolatedSessions& store = IsolatedSessions::Get();
   store.Initialize(dir);
-  Expect(store.All().size() == 1 && store.All()[0].name == L"ok.com 2",
+  Expect(store.All().size() == 2 && store.All()[0].name == L"ok.com 2",
          "migrate: sessions made under the old name are kept");
-  Expect(fs::exists(dir / "isolated" / "pabcdef0124" / "Cookies") &&
-             !fs::exists(dir / "parallel"),
-         "migrate: their data folder is moved, not lost");
+  Expect(fs::exists(dir / "isolated-pabcdef0124" / "Cookies") &&
+             fs::exists(dir / "isolated-pabcdef0125" / "Cookies"),
+         "migrate: data folders move to their new place, not lost");
+  Expect(!fs::exists(dir / "parallel"), "migrate: empty old folder removed");
+  Expect(fs::exists(dir / "isolated" / "notasession"),
+         "migrate: unrelated folders are never touched");
   fs::remove_all(dir);
 }
 
