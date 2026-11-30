@@ -515,7 +515,7 @@ class IsolatedSessions {
     if (profileDir_.empty()) return false;
 
     std::error_code ec;
-    std::filesystem::create_directories(profileDir_, ec);
+    std::filesystem::create_directories(ListPath().parent_path(), ec);
     if (ec) return false;
 
     const std::filesystem::path target = ListPath();
@@ -595,7 +595,9 @@ class IsolatedSessions {
     if (ec) return;
     const std::pair<const wchar_t*, std::filesystem::path> moves[] = {
         {L"parallel_sessions.tsv", ListPath()},
-        {L"parallel_deleted.txt", DeletedListPath()}};
+        {L"parallel_deleted.txt", DeletedListPath()},
+        {L"isolated_sessions.tsv", ListPath()},
+        {L"isolated_deleted.txt", DeletedListPath()}};
     for (const auto& move : moves) {
       const std::filesystem::path legacy = profileDir_ / move.first;
       if (std::filesystem::exists(legacy, ec) &&
