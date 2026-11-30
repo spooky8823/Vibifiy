@@ -588,22 +588,41 @@ class IsolatedSessions {
     }
   }
 
-  // This feature was first called "Parallel": move its files to the new names.
+  // Merge both historical manifest names into the current app/ location.
+  // Some installs can contain both files after an interrupted earlier move;
+  // preserve every valid row instead of silently discarding the second file.
   void MigrateLegacyNames() {
     std::error_code ec;
     std::filesystem::create_directories(ProfileStorage(profileDir_).App(), ec);
     if (ec) return;
     const std::pair<const wchar_t*, std::filesystem::path> moves[] = {
-        {L"parallel_sessions.tsv", ListPath()},
-        {L"parallel_deleted.txt", DeletedListPath()},
         {L"isolated_sessions.tsv", ListPath()},
-        {L"isolated_deleted.txt", DeletedListPath()}};
+        {L"parallel_sessions.tsv", ListPath()},
+        {L"isolated_deleted.txt", DeletedListPath()},
+        {L"parallel_deleted.txt", DeletedListPath()}};
     for (const auto& move : moves) {
       const std::filesystem::path legacy = profileDir_ / move.first;
-      if (std::filesystem::exists(legacy, ec) &&
-          !std::filesystem::exists(move.second, ec)) {
+      ec.clear();
+      if (!std::filesystem::is_regular_file(legacy, ec) || ec) continue;
+
+      ec.clear();
+      if (!std::filesystem::exists(move.second, ec) && !ec) {
         std::filesystem::rename(legacy, move.second, ec);
+        if (!ec) continue;
       }
+
+      // Destination already exists (or rename was unavailable): append the
+      // legacy rows, then remove the source only after a successful write.
+      ec.clear();
+      std::ifstream in(legacy, std::ios::binary);
+      std::ofstream out(move.second, std::ios::binary | std::ios::app);
+      if (!in || !out) continue;
+      out << in.rdbuf();
+      out.flush();
+      if (!out.good()) continue;
+      in.close();
+      out.close();
+      if (out.good()) std::filesystem::remove(legacy, ec);
     }
   }
 
