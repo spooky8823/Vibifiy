@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <filesystem>
 #include <string>
+#include "profile_storage.h"
 
 namespace vibrium::Theme {
 inline constexpr COLORREF kDefaultAccent = RGB(0, 120, 215);
@@ -43,7 +44,19 @@ inline COLORREF ProfileDefaultAccent() {
   return kDefaultAccent;
 }
 inline std::filesystem::path ProfileThemeFile() {
-  return profileDirectory.empty() ? std::filesystem::path{} : profileDirectory / L"theme.ini";
+  if (profileDirectory.empty()) return {};
+  const ProfileStorage storage(profileDirectory);
+  std::error_code ec;
+  std::filesystem::create_directories(storage.Appearance(), ec);
+
+  // One-time migration from the previous profile-root location.
+  const auto legacy = profileDirectory / L"theme.ini";
+  const auto current = storage.ThemeFile();
+  if (!std::filesystem::exists(current, ec) &&
+      std::filesystem::exists(legacy, ec)) {
+    std::filesystem::rename(legacy, current, ec);
+  }
+  return current;
 }
 inline void SetAccent(COLORREF color) {
   accent = color; manual = true;
