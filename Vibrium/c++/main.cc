@@ -435,6 +435,9 @@ private:
         if (!cmd || !cmd->HasSwitch(kProfileSettingsSwitch)) return;
         const std::filesystem::path file =
             cmd->GetSwitchValue(kProfileSettingsSwitch).ToWString();
+        std::error_code settingsError;
+        const bool hasSavedState =
+            std::filesystem::exists(file, settingsError) && !settingsError;
 
         std::string saved = "{}";
         std::ifstream in(file, std::ios::binary);
@@ -445,11 +448,13 @@ private:
         }
 
         const std::string script =
-            "(function(){let data={};try{const p=JSON.parse(\"" +
+            "(function(){let data={};const hasSavedState=" +
+            std::string(hasSavedState ? "true" : "false") +
+            ";try{const p=JSON.parse(\"" +
             EscapeJavaScriptString(saved) +
             "\");if(p&&typeof p==='object'&&!Array.isArray(p))data=p;}catch(e){}"
             "data=Object.assign(Object.create(null),data);"
-            "let migratedValues=Object.create(null);try{const old=window.localStorage;"
+            "let migratedValues=Object.create(null);if(!hasSavedState)try{const old=window.localStorage;"
             "for(let i=0;old&&i<old.length;i++){const k=old.key(i);"
             "if(!Object.prototype.hasOwnProperty.call(data,k)){data[k]=old.getItem(k);migratedValues[k]=old.getItem(k);}}}catch(e){}"
             "const persist=operation=>{try{window.cefQuery({request:'vibrium-storage:'+JSON.stringify(operation),"
