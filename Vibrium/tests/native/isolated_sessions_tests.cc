@@ -281,10 +281,15 @@ void TestMigration() {
     list << "pabcdef0124\t2\thttps://ok.com\tok.com 2\n"
             "pabcdef0125\t3\thttps://ok.com\tok.com 3\n";
   }
+  {
+    std::ofstream list(dir / "isolated_sessions.tsv");
+    list << "pabcdef0126\t4\thttps://example.com\texample.com 2\n";
+  }
   IsolatedSessions& store = IsolatedSessions::Get();
   store.Initialize(dir);
-  Expect(store.All().size() == 2 && store.All()[0].name == L"ok.com 2",
-         "migrate: sessions made under the old name are kept");
+  Expect(store.All().size() == 3 && store.All()[0].name == L"ok.com 2" &&
+             store.Find("pabcdef0126") != nullptr,
+         "migrate: both legacy manifests are merged without losing sessions");
   Expect(fs::exists(dir / "isolated-pabcdef0124" / "Cookies") &&
              fs::exists(dir / "isolated-pabcdef0125" / "Cookies"),
          "migrate: data folders move to their new place, not lost");
