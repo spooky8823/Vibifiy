@@ -13,6 +13,7 @@
 #include <string>
 
 #include "isolated_sessions.h"
+#include "profile_storage.h"
 
 namespace {
 
@@ -28,6 +29,51 @@ void Expect(bool condition, const char* description) {
     std::cerr << "[FAIL] " << description << '\n';
     ++failures;
   }
+}
+
+void TestProfileStorage() {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() /
+                       ("vibrium_profile_storage_" + std::to_string(getpid()));
+  fs::remove_all(dir);
+  const vibrium::ProfileStorage storage(dir);
+
+  Expect(storage.CefRoot() == dir && storage.Root() == dir,
+         "profile storage: Chromium keeps the profile root");
+  Expect(storage.NewTabState() == dir / "app" / "newtab.json" &&
+             storage.ThemeFile() == dir / "app" / "appearance" / "theme.ini" &&
+             storage.HistoryFile() == dir / "app" / "history.tsv" &&
+             storage.DownloadsFile() == dir / "app" / "downloads.tsv" &&
+             storage.PasswordsFile() == dir / "app" / "passwords.vault",
+         "profile storage: Vibrium-owned files share the app directory");
+  Expect(storage.IsolatedData("p0123456789").parent_path() == dir,
+         "profile storage: isolated CEF stores remain direct profile children");
+
+  const fs::path legacy = dir / "legacy" / "history.tsv";
+  const fs::path target = storage.HistoryFile();
+  fs::create_directories(legacy.parent_path());
+  {
+    std::ofstream out(legacy, std::ios::binary);
+    out << "older-profile-history";
+  }
+  storage.MigrateLegacyFile(legacy, target);
+  std::ifstream copied(target, std::ios::binary);
+  const std::string value((std::istreambuf_iterator<char>(copied)),
+                          std::istreambuf_iterator<char>());
+  Expect(value == "older-profile-history" && fs::exists(legacy),
+         "profile storage: legacy data is copied and original is preserved");
+
+  {
+    std::ofstream out(target, std::ios::binary | std::ios::trunc);
+    out << "newer-profile-history";
+  }
+  storage.MigrateLegacyFile(legacy, target);
+  std::ifstream retained(target, std::ios::binary);
+  const std::string retainedValue((std::istreambuf_iterator<char>(retained)),
+                                  std::istreambuf_iterator<char>());
+  Expect(retainedValue == "newer-profile-history",
+         "profile storage: migration never overwrites current profile data");
+  fs::remove_all(dir);
 }
 
 void TestAddressParsing() {
