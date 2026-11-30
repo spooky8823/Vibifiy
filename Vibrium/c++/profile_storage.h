@@ -25,6 +25,9 @@ class ProfileStorage final {
   std::filesystem::path ThemeFile() const {
     return Appearance() / L"theme.ini";
   }
+  std::filesystem::path NewTabState() const {
+    return App() / L"newtab.json";
+  }
   std::filesystem::path SessionManifest() const {
     return App() / L"isolated_sessions.tsv";
   }
