@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"
+#include "include/cef_values.h"
 #include "include/wrapper/cef_message_router.h"
 
 namespace vibrium {
@@ -154,8 +156,12 @@ class ProfileSettingsQueryHandler final
   static constexpr size_t kMaxBytes = 24 * 1024 * 1024;
 
   CefRefPtr<CefDictionaryValue> ReadSettings() const {
+    std::error_code ec;
+    if (!std::filesystem::exists(file_, ec)) {
+      return ec ? nullptr : CefDictionaryValue::Create();
+    }
     std::ifstream in(file_, std::ios::binary);
-    if (!in) return CefDictionaryValue::Create();
+    if (!in) return nullptr;
 
     std::string json((std::istreambuf_iterator<char>(in)),
                      std::istreambuf_iterator<char>());
