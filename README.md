@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://readme-typing-svg.herokuapp.com?font=JetBrains+Mono&weight=600&size=24&pause=1000&color=8B5CF6&center=true&vCenter=true&width=700&lines=Open+Source.;AI+Developer+Tools.;Privacy+First.;Built+in+Public.;Copyleft+Forever"/>
+  <img src="https://readme-typing-svg.herokuapp.com?font=JetBrains+Mono&weight=600&size=24&pause=1000&color=8B5CF6&center=true&vCenter=true&width=700&lines=Open+Source.;Privacy+First.;Built+in+Public.;Copyleft+Forever"/>
 </p>
 
 <p align="center">
