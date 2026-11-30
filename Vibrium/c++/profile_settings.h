@@ -3,6 +3,7 @@
 #define VIBRIUM_PROFILE_SETTINGS_H_
 
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -24,8 +25,9 @@ namespace vibrium {
 class ProfileSettingsQueryHandler final
     : public CefMessageRouterBrowserSide::Handler {
  public:
-  explicit ProfileSettingsQueryHandler(std::filesystem::path file)
-      : file_(std::move(file)) {}
+  ProfileSettingsQueryHandler(std::filesystem::path file,
+                              std::function<bool(int)> ownsBrowser)
+      : file_(std::move(file)), ownsBrowser_(std::move(ownsBrowser)) {}
 
   bool OnQuery(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                int64_t queryId, const CefString& request, bool persistent,
@@ -37,6 +39,7 @@ class ProfileSettingsQueryHandler final
     CefRefPtr<CefFrame> mainFrame =
         browser ? browser->GetMainFrame() : nullptr;
     if (!browser || !frame || !frame->IsMain() || !mainFrame ||
+        !ownsBrowser_ || !ownsBrowser_(browser->GetIdentifier()) ||
         !IsNewTabUrl(mainFrame->GetURL().ToString())) {
       callback->Failure(
           403, "Profile storage is only available to Vibrium's new-tab page.");
@@ -175,6 +178,7 @@ class ProfileSettingsQueryHandler final
   }
 
   std::filesystem::path file_;
+  std::function<bool(int)> ownsBrowser_;
 };
 
 }  // namespace vibrium
