@@ -18,6 +18,7 @@
 
 #include "include/cef_cookie.h"
 #include "include/cef_request_context.h"
+#include "include/cef_request_context_handler.h"
 #include "include/cef_task.h"
 #include "isolated_containers.h"
 
