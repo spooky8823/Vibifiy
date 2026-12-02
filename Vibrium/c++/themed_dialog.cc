@@ -31,7 +31,7 @@ struct State {
 
   HFONT font = nullptr;
   HFONT bold = nullptr;
-  HFONT small = nullptr;
+  HFONT smallFont = nullptr;
 
   int hover = 0;
   int pressed = 0;
@@ -82,7 +82,7 @@ void Layout(HDC dc, State* s) {
   if (!spec.hint.empty()) {
     y += 8;
     s->hint = RECT{kMargin, y, kMargin + width,
-                   y + WrappedHeight(dc, s->small, spec.hint, width)};
+                   y + WrappedHeight(dc, s->smallFont, spec.hint, width)};
     y = s->hint.bottom;
   }
 
@@ -187,7 +187,7 @@ void Paint(HDC dc, State* s, const RECT& client) {
   DrawLabel(dc, spec.message, s->message, s->font, kText,
             DT_WORDBREAK | DT_LEFT | DT_TOP);
   if (!spec.hint.empty()) {
-    DrawLabel(dc, spec.hint, s->hint, s->small, kMuted,
+    DrawLabel(dc, spec.hint, s->hint, s->smallFont, kMuted,
               DT_WORDBREAK | DT_LEFT | DT_TOP);
   }
 
@@ -222,7 +222,7 @@ void Paint(HDC dc, State* s, const RECT& client) {
           L" (scroll for more)";
       DrawLabel(dc, more,
                 RECT{last.left, last.bottom + 2, last.right, last.bottom + 18},
-                s->small, kMuted, DT_SINGLELINE | DT_RIGHT | DT_VCENTER);
+                s->smallFont, kMuted, DT_SINGLELINE | DT_RIGHT | DT_VCENTER);
     }
   }
 
@@ -251,7 +251,7 @@ void Paint(HDC dc, State* s, const RECT& client) {
         DrawLabel(dc, check.detail,
                   RECT{row.left + 44, row.top + 28, row.right - 14,
                        row.bottom - 6},
-                  s->small, kMuted,
+                  s->smallFont, kMuted,
                   DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
       } else {
         DrawLabel(dc, check.label,
@@ -440,7 +440,7 @@ bool ShowThemedDialog(HWND owner, COLORREF accent, DialogSpec* spec) {
   state.accent = accent;
   state.font = MakeFont(15, FW_NORMAL, L"Segoe UI");
   state.bold = MakeFont(13, FW_SEMIBOLD, L"Segoe UI");
-  state.small = MakeFont(13, FW_NORMAL, L"Segoe UI");
+  state.smallFont = MakeFont(13, FW_NORMAL, L"Segoe UI");
   KeepChoiceVisible(&state);
 
   HDC measure = GetDC(nullptr);
@@ -466,7 +466,7 @@ bool ShowThemedDialog(HWND owner, COLORREF accent, DialogSpec* spec) {
                               owner, nullptr, GetModuleHandleW(nullptr),
                               &state);
   if (!hwnd) {
-    for (HFONT font : {state.font, state.bold, state.small}) {
+    for (HFONT font : {state.font, state.bold, state.smallFont}) {
       DeleteObject(font);
     }
     return false;
@@ -494,7 +494,7 @@ bool ShowThemedDialog(HWND owner, COLORREF accent, DialogSpec* spec) {
   if (owner) EnableWindow(owner, TRUE);
   DestroyWindow(hwnd);
   if (owner) SetForegroundWindow(owner);
-  for (HFONT font : {state.font, state.bold, state.small}) {
+  for (HFONT font : {state.font, state.bold, state.smallFont}) {
     DeleteObject(font);
   }
   return state.accepted;
