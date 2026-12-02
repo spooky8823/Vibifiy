@@ -45,7 +45,7 @@ public:
     void SetTabTitle(int index, const std::wstring& title);
     void SetTabIconText(int index, const std::wstring& text);
     void SetTabIconBitmap(int index, HBITMAP bitmap);
-    // Small coloured dot on the tab's icon: marks a Parallel-session tab.
+    // Small coloured dot on the tab's icon: marks a tab running in an isolated container.
     void SetTabBadge(int index, COLORREF color);
 
     HWND GetHandle() const;

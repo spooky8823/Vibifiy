@@ -750,7 +750,7 @@ void TabBar::Paint(HDC hdc) {
             DeleteObject(fallbackFont);
         }
 
-        // Parallel-session tabs get a small colour dot on the icon so two
+        // Tabs in an isolated container get a small colour dot on the icon so two
         // accounts of the same site are easy to tell apart.
         if (tabs_[i].hasBadge) {
             Gdiplus::Graphics badgeGraphics(hdc);

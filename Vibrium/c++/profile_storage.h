@@ -44,6 +44,11 @@ class ProfileStorage final {
     std::filesystem::copy_file(
         legacy, destination, std::filesystem::copy_options::none, ec);
   }
+  // Isolated containers and the websites each one holds.
+  std::filesystem::path ContainerManifest() const {
+    return App() / L"isolated_containers.tsv";
+  }
+  // The old one-session-per-site list; only read, to migrate it.
   std::filesystem::path SessionManifest() const {
     return App() / L"isolated_sessions.tsv";
   }

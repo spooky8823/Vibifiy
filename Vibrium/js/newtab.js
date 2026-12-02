@@ -652,14 +652,14 @@ function ntGo(){
 let apps=JSON.parse(localStorage.getItem('appsV2')||'[]');
 function save(){localStorage.setItem('appsV2',JSON.stringify(apps));}
 
-// Ask Vibrium's native session manager to open this shortcut. It opens the
-// normal profile immediately unless this site already has a parallel session.
+// Open a shortcut. It opens the normal profile immediately unless the website
+// is already in an isolated container.
 function openShortcut(url){
   if(!url)return;
   // With only the original profile, the shortcut behaves normally.
-  // Once isolated profiles exist, require an explicit choice in the hover
-  // flowchart (Original or one of the isolated sessions).
-  if(window.vibriumIsolated && window.vibriumIsolated.hasSessions(url))return;
+  // Once the website is in an isolated container, require an explicit choice in
+  // the hover flowchart (Original or one of its containers).
+  if(window.vibriumIsolated && window.vibriumIsolated.hasContainers(url))return;
   window.location.href=url;
 }
 
@@ -1154,8 +1154,8 @@ function ctxOpen(){
   }
   ctxMenu.dataset.mode='';
 }
-// Open the Isolated Sessions card instead of the legacy native context menu.
-function ctxParallel(){
+// "Isolated": open the isolated-containers card (pick a container or make one).
+function ctxIsolated(){
   let app=null, anchor=null;
   if(ctxMenu.dataset.mode==='folder'){
     if(folderCtxIdx!==null&&openFolderIdx!==null){

@@ -8,6 +8,7 @@
 #include "settings/settings_common.h"
 #include "settings/settings_console.h"
 #include "settings/settings_downloads.h"
+#include "settings/settings_isolation.h"
 #include "settings/settings_privacy.h"
 #include "settings/settings_updates.h"
 #include "icon_util.h"
@@ -85,6 +86,7 @@ bool SettingsPage::Create(HWND parent, HINSTANCE instance) {
   AddSection(std::make_unique<AppearanceSection>(), L"appearance.png");
   AddSection(std::make_unique<AdblockSection>(), L"adblock.png");
   AddSection(std::make_unique<PrivacySection>(), L"privacy.png");
+  AddSection(std::make_unique<IsolationSection>(), L"isolated.png");
   AddSection(std::make_unique<DownloadsSection>(), L"download.png");
   AddSection(std::make_unique<UpdatesSection>(), L"update.png");
   AddSection(std::make_unique<ConsoleSection>(), L"history.png");
@@ -155,6 +157,15 @@ int SettingsPage::SidebarHit(int x, int y) const {
     if (InRect(SidebarItem(i), x, y)) return i;
   }
   return -1;
+}
+
+void SettingsPage::SelectSectionByName(const wchar_t* name) {
+  for (int i = 0; i < static_cast<int>(sections_.size()); ++i) {
+    if (wcscmp(sections_[static_cast<size_t>(i)]->Name(), name) == 0) {
+      if (i != activeSection_) SelectSection(i);
+      return;
+    }
+  }
 }
 
 void SettingsPage::SelectSection(int index) {

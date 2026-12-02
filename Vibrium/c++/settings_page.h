@@ -5,7 +5,8 @@
 //
 // This class is only the frame: the window, the sidebar, double-buffered
 // painting and routing of mouse/keyboard input. Every page is its own
-// SettingsSection in settings/ (Console, Ad blocker, Appearance, Updates).
+// SettingsSection in settings/ (Appearance, Ad blocker, Privacy, Isolation,
+// Downloads, Updates, Console, About).
 //
 // To add a page: write a SettingsSection (see settings/settings_section.h) and
 // add one `AddSection(...)` line to SettingsPage::Create().
@@ -52,6 +53,9 @@ class SettingsPage final : private SettingsHost {
   void Hide();
   // Moves/resizes the page if it is currently shown.
   void Resize(const RECT& bounds);
+
+  // Switches to the section with this sidebar name (e.g. L"Isolation").
+  void SelectSectionByName(const wchar_t* name);
 
   bool visible() const { return visible_; }
   HWND handle() const { return hwnd_; }

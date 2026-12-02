@@ -1,4 +1,4 @@
-/* Isolated Sessions: chip on a tile, and the card / flowchart below it.
+/* Isolated containers: chip on a tile, and the card / flowchart below it.
    Colours come from the page's own variables, so light and dark both work. */
 
 /* ---- chip on a tile that has sessions ---- */
@@ -83,7 +83,7 @@
 }
 .iso-more:hover{background:var(--s2);color:var(--tx);}
 
-/* ---- "New Isolated Session" ---- */
+/* ---- "Add to another container" / "New isolated container" ---- */
 .iso-new{
   display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:40px;
   border:1.5px dashed color-mix(in srgb,var(--p) 55%,transparent);border-radius:13px;
@@ -92,6 +92,19 @@
 }
 .iso-new:hover{background:color-mix(in srgb,var(--p) 14%,transparent);border-color:var(--p);}
 .iso-plus{font-size:18px;line-height:1;color:var(--p);}
+
+/* ---- pick an existing container ---- */
+.iso-list{display:flex;flex-direction:column;gap:6px;margin-bottom:10px;max-height:240px;overflow-y:auto;}
+.iso-pick{
+  display:flex;align-items:center;gap:10px;width:100%;height:42px;padding:0 12px;border:none;
+  border-radius:12px;background:var(--s2);color:var(--tx);text-align:left;cursor:pointer;
+  font:500 13px 'DM Sans',sans-serif;border:1.5px solid transparent;
+  transition:background .12s,border-color .12s;
+}
+.iso-pick:hover,.iso-pick:focus-visible{border-color:var(--p);outline:none;
+  background:color-mix(in srgb,var(--p) 12%,var(--s2));}
+.iso-pick .iso-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.iso-count{font-size:11.5px;font-weight:500;color:var(--tm);flex:none;}
 
 /* ---- name prompt ---- */
 .iso-form{display:flex;flex-direction:column;gap:8px;}

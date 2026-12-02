@@ -42,20 +42,32 @@ public:
     void SetOnHistory(SettingsCallback callback);
     void SetOnDownloads(SettingsCallback callback);
     void SetOnPasswords(SettingsCallback callback);
-    void SetOnParallel(SettingsCallback callback);
 
-    // One row of the Parallel-session menu.
-    struct ParallelMenuEntry {
-        enum class Kind { kNew, kOpen, kDelete, kInfo };
+    // One row of the Isolation menu.
+    struct IsolatedMenuEntry {
+        enum class Kind {
+            kNew,     // "New isolated container..." (plus)
+            kOpen,    // open in a container (coloured dot) or the normal profile
+            kManage,  // "Manage containers..." (opens Settings > Isolation)
+            kInfo     // greyed hint, not clickable
+        };
         Kind kind = Kind::kInfo;
         std::wstring label;
         COLORREF color = RGB(245, 245, 247);  // dot colour / glyph colour
     };
 
-    // Shows the Parallel-session menu (same look as the three-dots menu) at
+    // The "Isolation" row of the three-dots menu expands to a submenu. `provider`
+    // is asked for its rows every time the three-dots menu opens; `onChoice` is
+    // called (after the menu closed) with the index of the row the user picked.
+    using IsolatedMenuProvider = std::function<std::vector<IsolatedMenuEntry>()>;
+    using IsolatedChoiceCallback = std::function<void(int index)>;
+    void SetIsolatedMenu(IsolatedMenuProvider provider,
+                         IsolatedChoiceCallback onChoice);
+
+    // Shows an Isolation menu (same look as the three-dots menu) at
     // `screenAnchor`, or under the three-dots button when null. Returns the
     // index of the chosen entry, or -1 if the menu was dismissed.
-    int ShowParallelMenu(const std::vector<ParallelMenuEntry>& entries,
+    int ShowIsolatedMenu(const std::vector<IsolatedMenuEntry>& entries,
                          const POINT* screenAnchor);
     void SetOnNavigation(NavigationCallback callback);
 
@@ -108,7 +120,8 @@ private:
     SettingsCallback onHistory_;
     SettingsCallback onDownloads_;
     SettingsCallback onPasswords_;
-    SettingsCallback onParallel_;
+    IsolatedMenuProvider isolatedProvider_;
+    IsolatedChoiceCallback onIsolatedChoice_;
     NavigationCallback onNavigation_;
 
     std::wstring searchProvider_ =

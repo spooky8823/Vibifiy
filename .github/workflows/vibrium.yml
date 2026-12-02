@@ -121,9 +121,9 @@ jobs:
           done
           g++ $FLAGS tests/native/ffi_smoke_test.cc "$LIB" -lpthread -ldl -lm -o smoke
           ./smoke
-          # Isolated-session store (header-only, no CEF): sanitizers catch path/UB bugs.
+          # Isolated-container store (header-only, no CEF): sanitizers catch path/UB bugs.
           g++ -std=c++17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -Ic++ \
-              tests/native/isolated_sessions_tests.cc -o isolated_tests
+              tests/native/isolated_containers_tests.cc -o isolated_tests
           ./isolated_tests
 
   # ---------------------------------------------------------------------------

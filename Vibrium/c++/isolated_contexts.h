@@ -1,0 +1,250 @@
+// The CEF side of isolated containers: one CefRequestContext per container
+// (its own cookies, localStorage, IndexedDB and cache on disk), plus the cookie
+// operations the Isolation settings page needs (clear, move).
+//
+// The list of containers lives in isolated_containers.h (no CEF); this header
+// turns a container id into storage CEF can use.
+//
+// Everything runs on the browser's UI thread.
+#ifndef VIBRIUM_ISOLATED_CONTEXTS_H_
+#define VIBRIUM_ISOLATED_CONTEXTS_H_
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "include/cef_cookie.h"
+#include "include/cef_request_context.h"
+#include "include/cef_task.h"
+#include "isolated_containers.h"
+
+namespace vibrium {
+
+// ---- Contexts --------------------------------------------------------------
+// Every container gets its own CefRequestContext with its own folder on disk,
+// so its cookies, localStorage, IndexedDB and cache are completely separate
+// from the profile's (and from every other container's). All the websites of a
+// container share that one context.
+inline std::map<std::string, CefRefPtr<CefRequestContext>>& IsolatedContexts() {
+  // Intentionally never destroyed: the contexts are released explicitly
+  // before CefShutdown (releasing CEF objects after it is unsafe).
+  static auto* contexts =
+      new std::map<std::string, CefRefPtr<CefRequestContext>>();
+  return *contexts;
+}
+
+// The context for a tab. An empty id is the profile's own storage. Returns
+// null when a container's storage cannot be opened; callers must not fall back
+// to the profile's storage, which would silently mix the accounts.
+inline CefRefPtr<CefRequestContext> RequestContextForContainer(
+    const std::string& id) {
+  if (id.empty()) return CefRequestContext::GetGlobalContext();
+  if (!IsolatedContainers::ValidId(id)) return nullptr;
+
+  auto& contexts = IsolatedContexts();
+  auto found = contexts.find(id);
+  if (found != contexts.end()) return found->second;
+
+  CefRequestContextSettings settings;
+  CefString(&settings.cache_path) = IsolatedContainers::Get().DataDir(id);
+  // An account kept in a container should stay signed in after a restart,
+  // including sites that only use session cookies (no expiry date).
+  settings.persist_session_cookies = true;
+  CefRefPtr<CefRequestContext> context =
+      CefRequestContext::CreateContext(settings, nullptr);
+  if (context) contexts[id] = context;
+  return context;
+}
+
+inline void ReleaseIsolatedContext(const std::string& id) {
+  IsolatedContexts().erase(id);
+}
+
+inline void ReleaseIsolatedContexts() { IsolatedContexts().clear(); }
+
+// ---- Small CEF adapters ----------------------------------------------------
+
+namespace isolation_internal {
+
+// Runs `fn` on the CEF UI thread: now if already there, otherwise posted.
+class FnTask : public CefTask {
+ public:
+  explicit FnTask(std::function<void()> fn) : fn_(std::move(fn)) {}
+  void Execute() override {
+    if (fn_) fn_();
+  }
+
+ private:
+  std::function<void()> fn_;
+  IMPLEMENT_REFCOUNTING(FnTask);
+};
+
+// Always posts (never runs inline), so the caller's own function has returned
+// and can have recorded its result before `fn` looks at it.
+inline void PostToUi(std::function<void()> fn) {
+  CefPostTask(TID_UI, new FnTask(std::move(fn)));
+}
+
+class FnCompletion : public CefCompletionCallback {
+ public:
+  explicit FnCompletion(std::function<void()> fn) : fn_(std::move(fn)) {}
+  void OnComplete() override {
+    if (fn_) fn_();
+  }
+
+ private:
+  std::function<void()> fn_;
+  IMPLEMENT_REFCOUNTING(FnCompletion);
+};
+
+// Visits every cookie of one container and picks the ones that belong to
+// `host` (an empty host = every cookie). Picked cookies are copied out, and
+// deleted when `deletePicked` is set. CEF releases a visitor once it has seen
+// every cookie (or none), so the destructor is the "finished" signal: it posts
+// the copies to `done` on the UI thread. `done` therefore never runs inside
+// VisitAllCookies itself, so the caller can read VisitAllCookies' result (false
+// = cookies could not be reached) before `done` looks at it.
+//
+// A URL-based DeleteCookies() would miss domain cookies (".instagram.com"),
+// which is where most sign-ins live, so the domains are matched here.
+class CookieSweep : public CefCookieVisitor {
+ public:
+  using Done = std::function<void(std::vector<CefCookie> picked, int total)>;
+
+  CookieSweep(std::wstring host, bool deletePicked, Done done)
+      : host_(std::move(host)),
+        deletePicked_(deletePicked),
+        done_(std::move(done)) {}
+
+  bool Visit(const CefCookie& cookie, int /*count*/, int /*total*/,
+             bool& deleteCookie) override {
+    ++seen_;
+    if (host_.empty() ||
+        IsolatedContainers::DomainCoversHost(
+            CefString(&cookie.domain).ToWString(), host_)) {
+      picked_.push_back(cookie);
+      if (deletePicked_) deleteCookie = true;
+    }
+    return true;
+  }
+
+  ~CookieSweep() override {
+    Done done = std::move(done_);
+    std::vector<CefCookie> picked = std::move(picked_);
+    const int seen = seen_;
+    if (!done) return;
+    PostToUi([done, picked = std::move(picked), seen]() mutable {
+      done(std::move(picked), seen);
+    });
+  }
+
+ private:
+  std::wstring host_;
+  bool deletePicked_;
+  Done done_;
+  std::vector<CefCookie> picked_;
+  int seen_ = 0;
+  IMPLEMENT_REFCOUNTING(CookieSweep);
+};
+
+// The cookie manager of a container, once its storage is ready. `fn` gets null
+// when the container's storage cannot be opened.
+inline void WithCookieManager(
+    const std::string& id,
+    std::function<void(CefRefPtr<CefCookieManager>)> fn) {
+  CefRefPtr<CefRequestContext> context = RequestContextForContainer(id);
+  if (!context) {
+    fn(nullptr);
+    return;
+  }
+  context->GetCookieManager(new FnCompletion([context, fn]() {
+    fn(context->GetCookieManager(nullptr));
+  }));
+}
+
+}  // namespace isolation_internal
+
+// ---- Cookie operations -----------------------------------------------------
+// `done` is always called once, on the UI thread, possibly after the caller's
+// function returned. `ok` is false when the container's cookies could not be
+// reached. Cookies are matched to a website with
+// IsolatedContainers::DomainCoversHost; an empty host means every website.
+
+// Deletes the container's cookies for `host` (or all of them).
+inline void ClearContainerCookies(const std::string& id,
+                                  const std::wstring& host,
+                                  std::function<void(bool ok, int removed)> done) {
+  using namespace isolation_internal;
+  WithCookieManager(id, [host, done](CefRefPtr<CefCookieManager> manager) {
+    if (!manager) {
+      done(false, 0);
+      return;
+    }
+    auto started = std::make_shared<bool>(false);
+    *started = manager->VisitAllCookies(new CookieSweep(
+        host, /*deletePicked=*/true,
+        [done, started](std::vector<CefCookie> picked, int) {
+          done(*started, *started ? static_cast<int>(picked.size()) : 0);
+        }));
+  });
+}
+
+// Copies the cookies of `host` from one container to another and, when
+// `removeFromSource`, deletes them from the first. Cookies are written to the
+// destination BEFORE anything is deleted, so a failure never loses a sign-in.
+inline void TransferContainerCookies(
+    const std::string& fromId, const std::string& toId,
+    const std::wstring& host, bool removeFromSource,
+    std::function<void(bool ok, int moved)> done) {
+  using namespace isolation_internal;
+  WithCookieManager(fromId, [=](CefRefPtr<CefCookieManager> source) {
+    if (!source) {
+      done(false, 0);
+      return;
+    }
+    WithCookieManager(toId, [=](CefRefPtr<CefCookieManager> target) {
+      if (!target) {
+        done(false, 0);
+        return;
+      }
+      auto started = std::make_shared<bool>(false);
+      *started = source->VisitAllCookies(new CookieSweep(
+          host, /*deletePicked=*/false,
+          [=](std::vector<CefCookie> picked, int) {
+            if (!*started) {
+              done(false, 0);
+              return;
+            }
+            int written = 0;
+            for (const CefCookie& cookie : picked) {
+              std::wstring domain = CefString(&cookie.domain).ToWString();
+              while (!domain.empty() && domain.front() == L'.') {
+                domain.erase(0, 1);
+              }
+              std::wstring path = CefString(&cookie.path).ToWString();
+              if (path.empty()) path = L"/";
+              if (domain.empty()) continue;
+              if (target->SetCookie(L"https://" + domain + path, cookie,
+                                    nullptr)) {
+                ++written;
+              }
+            }
+            if (!removeFromSource || written != static_cast<int>(picked.size())) {
+              done(true, written);  // nothing is deleted unless every copy worked
+              return;
+            }
+            ClearContainerCookies(fromId, host,
+                                  [done, written](bool ok, int) {
+                                    done(ok, written);
+                                  });
+          }));
+    });
+  });
+}
+
+}  // namespace vibrium
+
+#endif  // VIBRIUM_ISOLATED_CONTEXTS_H_

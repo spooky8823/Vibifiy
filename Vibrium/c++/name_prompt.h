@@ -1,5 +1,5 @@
 // A small modal "type a name" box in the browser's dark style, used to name or
-// rename an Isolated Session from the native (three-dots) menu. Header-only,
+// rename an isolated container and to add a website to one. Header-only,
 // Win32 only. Runs a nested message loop like MessageBox does, so CEF keeps
 // working while it is open.
 #ifndef VIBRIUM_NAME_PROMPT_H_
@@ -32,6 +32,7 @@ struct State {
   HFONT font = nullptr;
   HBRUSH backgroundBrush = nullptr;
   HBRUSH editBrush = nullptr;
+  int maxLength = kMaxLength;
   bool done = false;
   bool accepted = false;
 };
@@ -99,9 +100,10 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam,
     case WM_COMMAND: {
       if (!state) break;
       if (LOWORD(wParam) == IDOK) {
-        wchar_t buffer[kMaxLength + 8] = L"";
-        GetWindowTextW(state->edit, buffer, kMaxLength + 8);
-        std::wstring typed = buffer;
+        const int capacity = state->maxLength + 8;
+        std::wstring typed(static_cast<size_t>(capacity), L'\0');
+        const int length = GetWindowTextW(state->edit, typed.data(), capacity);
+        typed.resize(static_cast<size_t>(length > 0 ? length : 0));
         bool blank = true;
         for (wchar_t ch : typed) {
           if (!iswspace(ch)) blank = false;
@@ -146,9 +148,13 @@ inline bool RegisterClassOnce() {
 
 // Asks for a name. `initial` pre-fills the box (used for renaming). Returns
 // true and sets *result when the user confirms a non-blank name.
+// `maxLength` limits what can be typed (names stay short; website addresses
+// need more room) and `okLabel` replaces the "Save" button text.
 inline bool PromptForName(HWND owner, const wchar_t* title,
                           const wchar_t* heading, const std::wstring& initial,
-                          COLORREF accent, std::wstring* result) {
+                          COLORREF accent, std::wstring* result,
+                          int maxLength = name_prompt_internal::kMaxLength,
+                          const wchar_t* okLabel = L"Save") {
   using namespace name_prompt_internal;
   if (!result || !RegisterClassOnce()) return false;
 
@@ -156,6 +162,7 @@ inline bool PromptForName(HWND owner, const wchar_t* title,
   state.heading = heading ? heading : L"";
   state.text = initial;
   state.accent = accent;
+  state.maxLength = maxLength > 0 ? maxLength : kMaxLength;
   state.backgroundBrush = CreateSolidBrush(kBackground);
   state.editBrush = CreateSolidBrush(kEditBackground);
   state.font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -208,7 +215,8 @@ inline bool PromptForName(HWND owner, const wchar_t* title,
       reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDCANCEL)),
       GetModuleHandleW(nullptr), nullptr);
   HWND ok = CreateWindowExW(
-      0, L"BUTTON", L"Save", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+      0, L"BUTTON", okLabel ? okLabel : L"Save",
+      WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
       kClientWidth - 20 - 90, 98, 90, 32, hwnd,
       reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
       GetModuleHandleW(nullptr), nullptr);
@@ -216,7 +224,8 @@ inline bool PromptForName(HWND owner, const wchar_t* title,
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(state.font),
                  TRUE);
   }
-  SendMessageW(state.edit, EM_SETLIMITTEXT, kMaxLength, 0);
+  SendMessageW(state.edit, EM_SETLIMITTEXT,
+               static_cast<WPARAM>(state.maxLength), 0);
   SendMessageW(state.edit, EM_SETSEL, 0, -1);
 
   EnableWindow(owner, FALSE);

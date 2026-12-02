@@ -43,7 +43,7 @@ struct PasswordEntry {
   std::wstring origin;     // "https://accounts.google.com" (scheme + host[:port])
   std::wstring username;
   std::wstring password;
-  std::wstring scope;      // Parallel session id; empty = the profile itself
+  std::wstring scope;      // Isolated container id; empty = the profile itself
   uint64_t createdMs = 0;  // Unix ms
   uint64_t modifiedMs = 0;
 };
@@ -78,6 +78,19 @@ class PasswordStore {
 
   void RemoveId(uint64_t id);
   void Clear();
+
+  // ---- Isolated containers -------------------------------------------------
+  // A login belongs to a container through `scope` (the container's id; empty
+  // = the normal profile). `host` is a website such as "instagram.com" (any
+  // "www." or scheme in the stored origin is ignored); empty = every website.
+  int CountForHost(const std::wstring& scope, const std::wstring& host) const;
+  // Deletes those logins. Returns how many were removed.
+  int RemoveForHost(const std::wstring& scope, const std::wstring& host);
+  // Moves those logins to another scope. When the target already has the same
+  // origin + username, the newer password wins and only one entry remains.
+  // Returns how many logins were moved or merged.
+  int MoveToScope(const std::wstring& fromScope, const std::wstring& toScope,
+                  const std::wstring& host);
 
   // Sites the user chose "Never" for.
   bool IsNeverSaved(const std::wstring& origin) const;
@@ -127,7 +140,7 @@ class PasswordQueryHandler : public CefMessageRouterBrowserSide::Handler {
     std::wstring password;
   };
   using CaptureCallback = std::function<void(const Capture&)>;
-  // Resolves a browser id to the Parallel session id of its tab.
+  // Resolves a browser id to the Isolated container id of its tab.
   using ScopeLookup = std::function<std::wstring(int browserId)>;
   // True if the browser is a tab of the window that owns this handler. Every
   // window registers a handler on the one shared router, so each must decline

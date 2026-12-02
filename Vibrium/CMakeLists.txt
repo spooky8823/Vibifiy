@@ -69,7 +69,11 @@ add_executable(vibrium WIN32
     c++/accent_icon.h
     c++/ico_format.h
     c++/memory_profile.h
-    c++/isolated_sessions.h
+    c++/isolated_containers.h
+    c++/isolated_contexts.h
+    c++/isolation_hooks.h
+    c++/themed_dialog.cc
+    c++/themed_dialog.h
     c++/name_prompt.h
     c++/searchengine.cc
     c++/searchengine.h
@@ -89,6 +93,8 @@ add_executable(vibrium WIN32
     c++/settings/settings_about.h
     c++/settings/settings_downloads.cc
     c++/settings/settings_downloads.h
+    c++/settings/settings_isolation.cc
+    c++/settings/settings_isolation.h
     c++/settings/settings_privacy.cc
     c++/settings/settings_privacy.h
     c++/settings/settings_rows.cc

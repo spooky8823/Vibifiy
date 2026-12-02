@@ -13,6 +13,7 @@
 
 #include "include/cef_frame.h"
 #include "include/cef_browser.h"
+#include "isolated_containers.h"
 #include "theme.h"
 
 namespace vibrium {
@@ -28,6 +29,20 @@ constexpr uint64_t kPendingMaxAgeMs = 30000;
 std::wstring ToLower(std::wstring value) {
   for (auto& ch : value) ch = static_cast<wchar_t>(std::towlower(ch));
   return value;
+}
+
+// "Isolated: Work" for a login saved inside the container with this id.
+std::wstring ScopeLabel(const std::wstring& scope) {
+  const std::string id(scope.begin(), scope.end());  // ids are plain ASCII
+  if (const IsolatedContainer* container = IsolatedContainers::Get().Find(id)) {
+    return L"Isolated: " + container->name;
+  }
+  return L"Isolated";
+}
+
+// Does the stored origin belong to `host`? An empty host matches everything.
+bool OriginIsHost(const std::wstring& origin, const std::wstring& host) {
+  return host.empty() || IsolatedContainers::HostOf(origin) == host;
 }
 
 std::wstring Utf8ToWide(const std::string& value) {
@@ -515,6 +530,73 @@ void PasswordStore::RemoveId(uint64_t id) {
       return;
     }
   }
+}
+
+int PasswordStore::CountForHost(const std::wstring& scope,
+                                const std::wstring& host) const {
+  int count = 0;
+  for (const PasswordEntry& e : entries_) {
+    if (e.scope == scope && OriginIsHost(e.origin, host)) ++count;
+  }
+  return count;
+}
+
+int PasswordStore::RemoveForHost(const std::wstring& scope,
+                                 const std::wstring& host) {
+  int removed = 0;
+  for (size_t i = 0; i < entries_.size();) {
+    if (entries_[i].scope == scope && OriginIsHost(entries_[i].origin, host)) {
+      Wipe(&entries_[i].password);
+      entries_.erase(entries_.begin() + static_cast<ptrdiff_t>(i));
+      ++removed;
+    } else {
+      ++i;
+    }
+  }
+  if (removed > 0) {
+    Save();
+    ++revision_;
+  }
+  return removed;
+}
+
+int PasswordStore::MoveToScope(const std::wstring& fromScope,
+                               const std::wstring& toScope,
+                               const std::wstring& host) {
+  if (fromScope == toScope) return 0;
+  int moved = 0;
+  for (size_t i = 0; i < entries_.size();) {
+    PasswordEntry& e = entries_[i];
+    if (e.scope != fromScope || !OriginIsHost(e.origin, host)) {
+      ++i;
+      continue;
+    }
+    PasswordEntry* twin = nullptr;
+    for (PasswordEntry& other : entries_) {
+      if (&other != &e && other.scope == toScope && other.origin == e.origin &&
+          other.username == e.username) {
+        twin = &other;
+        break;
+      }
+    }
+    ++moved;
+    if (!twin) {
+      e.scope = toScope;
+      ++i;
+      continue;
+    }
+    if (e.modifiedMs > twin->modifiedMs) {
+      twin->password = e.password;
+      twin->modifiedMs = e.modifiedMs;
+    }
+    Wipe(&e.password);
+    entries_.erase(entries_.begin() + static_cast<ptrdiff_t>(i));
+  }
+  if (moved > 0) {
+    Save();
+    ++revision_;
+  }
+  return moved;
 }
 
 void PasswordStore::Clear() {
@@ -1059,7 +1141,7 @@ void SavePasswordBubble::Paint(HDC hdc, const RECT& client) {
   std::wstring site = origin_;
   const size_t scheme = site.find(L"://");
   if (scheme != std::wstring::npos) site = site.substr(scheme + 3);
-  if (!scope_.empty()) site += L"  \u00B7  Parallel session";
+  if (!scope_.empty()) site += L"  \u00B7  " + ScopeLabel(scope_);
   Text(hdc, site, RECT{badge.right + 12, 33, width - 52, 52}, fontSmall_,
        pageui::kMuted, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
@@ -1617,7 +1699,7 @@ void PasswordsPage::Paint(HDC hdc, const RECT& client) {
               DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     std::wstring site = host;
-    if (!e.scope.empty()) site += L"  \u00B7  Parallel";
+    if (!e.scope.empty()) site += L"  \u00B7  " + ScopeLabel(e.scope);
     DrawLabel(hdc, site, RECT{row.left + 68, y + 9, row.right - 400, y + 31},
               fontBold_, pageui::kText,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);

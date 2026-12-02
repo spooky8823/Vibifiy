@@ -1,19 +1,22 @@
-// Isolated Sessions on the new tab page.
+// Isolated containers on the new tab page.
 //
-// An Isolated Session is another, empty storage room for a website, so a second
-// account can be signed in next to the first. The browser owns the sessions;
-// this file only draws them and sends requests back:
+// An isolated container is a separate storage box (its own cookies and site
+// data) that holds any number of websites, so a second account can be signed in
+// next to the first. The browser owns the containers; this file only draws them
+// and sends requests back:
 //
-//   browser -> page   window.vibriumIsolated.update({ sessions: [...] })
+//   browser -> page   window.vibriumIsolated.update({ containers: [
+//                       { id, name, color, sites: ['instagram.com', ...] } ] })
 //   page -> browser   window.open('vibrium://isolated/<action>?...')   (the
 //                     browser intercepts it; no window is ever created)
 //
-// What the user sees: a tile with sessions gets a small chip. Hovering the tile
-// (or clicking the chip) opens a card below it that shows only that site's
-// sessions: a single session is a plain row; two or more are drawn as a
-// flowchart (the website on top, its sessions below). Every session has a
-// "..." menu (Open, Rename, Delete session) and a "New Isolated Session"
-// button asks for a name first.
+// What the user sees: a tile whose website is in a container gets a small chip.
+// Hovering the tile (or clicking the chip) opens a card below it with the
+// containers that hold that site (drawn as a flowchart: the website on top, its
+// containers below). Every container has a "..." menu (Open, Rename, Remove
+// website, Manage). "Add to another container" lists the existing containers to
+// pick from, or creates a new one after asking for a name. Deleting containers
+// and clearing their data lives in Settings > Isolation.
 (function () {
   'use strict';
 
@@ -22,7 +25,7 @@
   var HIDE_DELAY = 240;
   var NS = 'http://www.w3.org/2000/svg';
 
-  var sessions = []; // [{id, name, host, site, color}] pushed by the browser
+  var containers = []; // [{id, name, color, sites}] pushed by the browser
   var card = null;   // the one card element, or null
   var view = null;   // what the card shows, see open()
   var showTimer = 0;
@@ -46,10 +49,24 @@
     }
   }
 
-  function sessionsFor(url) {
+  // The containers that hold this website.
+  function containersFor(url) {
     var host = hostOf(url);
     if (!host) return [];
-    return sessions.filter(function (s) { return s.host === host; });
+    return containers.filter(function (c) { return c.sites.indexOf(host) !== -1; });
+  }
+
+  // Every container except the ones that already hold this website.
+  function otherContainers(url) {
+    var host = hostOf(url);
+    return containers.filter(function (c) { return c.sites.indexOf(host) === -1; });
+  }
+
+  function nameTaken(name, exceptId) {
+    var wanted = name.toLowerCase();
+    return containers.some(function (c) {
+      return c.id !== exceptId && c.name.toLowerCase() === wanted;
+    });
   }
 
   // ---------- requests to the browser ----------
@@ -70,9 +87,9 @@
     topW: 168, topH: 50, vGap: 46, pad: 16, maxCols: 3
   };
 
-  // Where everything goes for `count` sessions: the website on top, the
-  // sessions in rows below it (up to three across; four make a 2 x 2 block; a
-  // short last row is centred), and one curve from the website to each session.
+  // Where everything goes for `count` branches: the website on top, the
+  // branches in rows below it (up to three across; four make a 2 x 2 block; a
+  // short last row is centred), and one curve from the website to each branch.
   function layoutFlow(count, maxCols) {
     var limit = maxCols || L.maxCols;
     var cols = Math.max(1, Math.min(count, limit));
@@ -127,39 +144,39 @@
   // ---------- state from the browser ----------
 
   function update(state) {
-    var list = state && Array.isArray(state.sessions) ? state.sessions : [];
-    sessions = list.filter(function (s) {
-      return s && typeof s.id === 'string' && typeof s.name === 'string' &&
-             typeof s.host === 'string';
-    }).map(function (s) {
+    var list = state && Array.isArray(state.containers) ? state.containers : [];
+    containers = list.filter(function (c) {
+      return c && typeof c.id === 'string' && typeof c.name === 'string';
+    }).map(function (c) {
       return {
-        id: s.id,
-        name: s.name,
-        host: s.host,
-        site: typeof s.site === 'string' ? s.site : '',
-        color: /^#[0-9a-f]{6}$/i.test(s.color || '') ? s.color : '#2dd4bf'
+        id: c.id,
+        name: c.name,
+        sites: Array.isArray(c.sites)
+          ? c.sites.filter(function (s) { return typeof s === 'string'; })
+          : [],
+        color: /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color : '#2dd4bf'
       };
     });
     decorate();
     if (card && view) {
-      var remaining = sessionsFor(view.url);
+      var holding = containersFor(view.url);
       if (view.mode === 'rename' &&
-          !remaining.some(function (s) { return s.id === view.renameId; })) {
+          !containers.some(function (c) { return c.id === view.renameId; })) {
         view.mode = 'view';
       }
-      if (view.mode === 'view' && remaining.length === 0) close();
+      if (view.mode === 'view' && holding.length === 0) close();
       else render();
     }
   }
 
-  // Puts a chip on every tile whose site has at least one session.
+  // Puts a chip on every tile whose website is in at least one container.
   function decorate() {
     var tiles = document.querySelectorAll('.app-item');
     for (var i = 0; i < tiles.length; i++) {
       var tile = tiles[i];
       var url = tile.dataset ? tile.dataset.url : '';
       var chip = tile.querySelector('.iso-chip');
-      var list = url ? sessionsFor(url) : [];
+      var list = url ? containersFor(url) : [];
       tile.classList.toggle('has-iso', list.length > 0);
       if (!list.length) {
         if (chip) chip.remove();
@@ -175,7 +192,7 @@
         tile.appendChild(chip);
       }
       chip.querySelector('span').textContent = String(list.length);
-      chip.title = list.length === 1 ? '1 Isolated Session' : list.length + ' Isolated Sessions';
+      chip.title = list.length === 1 ? 'In 1 isolated container' : 'In ' + list.length + ' isolated containers';
       chip.setAttribute('aria-label', chip.title);
     }
   }
@@ -205,7 +222,8 @@
   }
 
   // app: { url, name, icon }   anchor: an element or { x, y }
-  // mode: 'view' (list/flowchart) or 'create' (straight to naming a new session)
+  // mode: 'view' (flowchart of the containers holding the site), 'choose'
+  // (pick an existing container or make one) or 'create' (name a new one)
   function open(app, anchor, mode) {
     clearTimeout(showTimer);
     clearTimeout(hideTimer);
@@ -217,7 +235,7 @@
       url: app.url,
       tile: tile,
       anchor: anchor,
-      mode: mode === 'create' || !sessionsFor(app.url).length ? 'create' : 'view',
+      mode: startMode(app.url, mode),
       renameId: null,
       menuId: null
     };
@@ -225,12 +243,22 @@
     if (!card) {
       card = el('div', 'iso-card');
       card.setAttribute('role', 'dialog');
-      card.setAttribute('aria-label', 'Isolated Sessions');
+      card.setAttribute('aria-label', 'Isolated containers');
       card.addEventListener('mouseenter', function () { clearTimeout(hideTimer); });
       card.addEventListener('mouseleave', scheduleHide);
       document.body.appendChild(card);
     }
     render();
+  }
+
+  // A site that is in no container yet goes straight to choosing one; with no
+  // containers at all there is nothing to choose from, so it asks for a name.
+  function startMode(url, requested) {
+    if (requested === 'create' || requested === 'choose') {
+      return requested === 'choose' && !containers.length ? 'create' : requested;
+    }
+    if (containersFor(url).length) return 'view';
+    return containers.length ? 'choose' : 'create';
   }
 
   function close() {
@@ -266,7 +294,7 @@
       head.appendChild(fav);
     }
     var titles = el('div', 'iso-titles');
-    titles.appendChild(el('div', 'iso-title', 'Isolated Sessions'));
+    titles.appendChild(el('div', 'iso-title', 'Isolated containers'));
     titles.appendChild(el('div', 'iso-sub', hostOf(view.url) || view.app.name));
     head.appendChild(titles);
     var x = el('button', 'iso-x', '\u00d7');
@@ -277,58 +305,110 @@
     card.appendChild(head);
 
     if (view.mode === 'view') renderView();
+    else if (view.mode === 'choose') renderChoose();
     else renderForm();
 
     position();
   }
 
   function renderView() {
-    var list = sessionsFor(view.url);
+    var list = containersFor(view.url);
     card.appendChild(renderFlow(list));
     var add = el('button', 'iso-new');
     add.type = 'button';
     add.appendChild(el('span', 'iso-plus', '+'));
-    add.appendChild(el('span', null, 'New Isolated Session'));
+    add.appendChild(el('span', null, 'Add to another container'));
     add.addEventListener('click', function () {
-      view.mode = 'create';
+      view.mode = containers.length ? 'choose' : 'create';
       view.menuId = null;
       render();
     });
     card.appendChild(add);
   }
 
-  // A session as a clickable row/node: colour dot, name, "..." menu.
-  function sessionRow(session, className) {
+  // Pick where this website should live: an existing container (the site is
+  // added to it and opened there) or a brand new one.
+  function renderChoose() {
+    var list = el('div', 'iso-list');
+    list.setAttribute('role', 'listbox');
+    var options = otherContainers(view.url);
+    if (!options.length) {
+      list.appendChild(el('div', 'iso-hint',
+        'This website is already in every container you have.'));
+    }
+    options.forEach(function (container) {
+      var row = el('button', 'iso-pick');
+      row.type = 'button';
+      row.setAttribute('role', 'option');
+      row.dataset.id = container.id;
+      row.title = 'Add ' + (hostOf(view.url) || 'this website') + ' to ' + container.name + ' and open it';
+      var dot = el('span', 'iso-dot');
+      dot.style.background = container.color;
+      row.appendChild(dot);
+      row.appendChild(el('span', 'iso-name', container.name));
+      row.appendChild(el('span', 'iso-count',
+        container.sites.length === 1 ? '1 website' : container.sites.length + ' websites'));
+      row.addEventListener('click', function () {
+        send('adopt', { id: container.id, u: normalize(view.url) });
+        close();
+      });
+      list.appendChild(row);
+    });
+    card.appendChild(list);
+
+    var add = el('button', 'iso-new');
+    add.type = 'button';
+    add.appendChild(el('span', 'iso-plus', '+'));
+    add.appendChild(el('span', null, 'New isolated container'));
+    add.addEventListener('click', function () {
+      view.mode = 'create';
+      render();
+    });
+    card.appendChild(add);
+
+    var actions = el('div', 'iso-actions');
+    var cancel = el('button', 'iso-btn', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', function () {
+      if (containersFor(view.url).length) { view.mode = 'view'; render(); }
+      else close();
+    });
+    actions.appendChild(cancel);
+    card.appendChild(actions);
+  }
+
+  // A container as a clickable row/node: colour dot, name, "..." menu.
+  function containerRow(container, className) {
     var row = el('div', className);
     row.tabIndex = 0;
     row.setAttribute('role', 'button');
-    row.dataset.id = session.id;
-    row.title = 'Open ' + session.name;
+    row.dataset.id = container.id;
+    row.title = 'Open in ' + container.name;
     var dot = el('span', 'iso-dot');
-    dot.style.background = session.color;
+    dot.style.background = container.color;
     row.appendChild(dot);
-    row.appendChild(el('span', 'iso-name', session.name));
+    row.appendChild(el('span', 'iso-name', container.name));
     var more = el('button', 'iso-more', '\u22ee');
     more.type = 'button';
-    more.title = 'Session options';
-    more.setAttribute('aria-label', 'Options for ' + session.name);
+    more.title = 'Container options';
+    more.setAttribute('aria-label', 'Options for ' + container.name);
     more.addEventListener('click', function (e) {
       e.stopPropagation();
-      showMenu(session, more);
+      showMenu(container, more);
     });
     row.appendChild(more);
-    row.addEventListener('click', function () { openSession(session); });
+    row.addEventListener('click', function () { openContainer(container); });
     row.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' && e.target === row) openSession(session);
+      if (e.key === 'Enter' && e.target === row) openContainer(container);
     });
     return row;
   }
 
   function renderFlow(list) {
-    // The original profile is always the first child branch. Isolated
-    // sessions follow it in creation order. Three branches fit per row.
-    var branches = [{ original: true }].concat(list.map(function (s) {
-      return { session: s };
+    // The original profile is always the first child branch. The containers
+    // that hold the website follow it in creation order. Three fit per row.
+    var branches = [{ original: true }].concat(list.map(function (c) {
+      return { container: c };
     }));
     var lay = layoutFlow(branches.length, 3);
     // The card hugs the chart: chart width + card padding (2 x 14) + border.
@@ -341,7 +421,7 @@
                              viewBox: '0 0 ' + lay.width + ' ' + lay.height });
     lay.edges.forEach(function (edge, i) {
       var branch = branches[i];
-      var color = branch.original ? '#22c55e' : branch.session.color;
+      var color = branch.original ? '#22c55e' : branch.container.color;
       svg.appendChild(svgEl('path', { class: 'iso-edge', d: edge.d, stroke: color }));
     });
     flow.appendChild(svg);
@@ -366,15 +446,15 @@
 
     branches.forEach(function (branch, i) {
       var node = branch.original
-        ? originalSessionNode()
-        : sessionRow(branch.session, 'iso-node iso-session');
+        ? originalNode()
+        : containerRow(branch.container, 'iso-node iso-session');
       place(node, lay.nodes[i]);
       flow.appendChild(node);
     });
     return flow;
   }
 
-  function originalSessionNode() {
+  function originalNode() {
     var node = el('div', 'iso-node iso-session iso-original');
     node.tabIndex = 0;
     node.setAttribute('role', 'button');
@@ -401,16 +481,16 @@
   function renderForm() {
     var renaming = view.mode === 'rename';
     var current = renaming
-      ? sessions.filter(function (s) { return s.id === view.renameId; })[0]
+      ? containers.filter(function (c) { return c.id === view.renameId; })[0]
       : null;
     var form = el('div', 'iso-form');
-    form.appendChild(el('label', 'iso-label', renaming ? 'Rename this session' : 'Name this session'));
+    form.appendChild(el('label', 'iso-label', renaming ? 'Rename this container' : 'Name this container'));
     var input = el('input', 'iso-input');
     input.type = 'text';
     input.maxLength = MAX_NAME;
     input.placeholder = 'For example: Work, Personal, Shop';
     input.value = current ? current.name : '';
-    input.setAttribute('aria-label', 'Session name');
+    input.setAttribute('aria-label', 'Container name');
     form.appendChild(input);
     var hint = el('div', 'iso-hint', 'Pick a name that tells your accounts apart.');
     form.appendChild(hint);
@@ -428,17 +508,15 @@
     function problem() {
       var name = cleanName(input.value);
       if (!name) return 'empty';
-      var taken = sessionsFor(view.url).some(function (s) {
-        return s.id !== view.renameId && s.name.toLowerCase() === name.toLowerCase();
-      });
-      return taken ? 'taken' : '';
+      // Container names are unique across all websites.
+      return nameTaken(name, view.renameId) ? 'taken' : '';
     }
     function refresh() {
       var p = problem();
       ok.disabled = p !== '';
       hint.className = 'iso-hint' + (p === 'taken' ? ' iso-bad' : '');
       hint.textContent = p === 'taken'
-        ? 'You already have a session with this name.'
+        ? 'You already have a container with this name.'
         : 'Pick a name that tells your accounts apart.';
     }
     function confirm() {
@@ -449,9 +527,12 @@
       close();
     }
     function back() {
-      if (sessionsFor(view.url).length) {
+      view.renameId = null;
+      if (renaming && containersFor(view.url).length) {
         view.mode = 'view';
-        view.renameId = null;
+        render();
+      } else if (!renaming && containers.length) {
+        view.mode = containersFor(view.url).length ? 'view' : 'choose';
         render();
       } else {
         close();
@@ -470,23 +551,28 @@
     }, 0);
   }
 
-  // ---------- the "..." menu: Open / Rename / Delete session ----------
+  // ---------- the "..." menu: Open / Rename / Remove website / Manage ----------
 
-  function showMenu(session, button) {
+  function showMenu(container, button) {
     hideMenu();
-    view.menuId = session.id;
+    view.menuId = container.id;
     var menu = el('div', 'iso-menu');
     menu.setAttribute('role', 'menu');
     [
-      ['Open', function () { openSession(session); }],
+      ['Open', function () { openContainer(container); }],
       ['Rename', function () {
         view.mode = 'rename';
-        view.renameId = session.id;
+        view.renameId = container.id;
         view.menuId = null;
         render();
       }],
-      ['Delete session', function () {
-        send('delete', { id: session.id }); // the browser asks before deleting
+      ['Manage containers', function () {
+        send('manage', {}); // opens Settings > Isolation
+        close();
+      }],
+      ['Remove website', function () {
+        // The browser asks before it removes the website and its data.
+        send('removesite', { id: container.id, u: normalize(view.url) });
         close();
       }, true]
     ].forEach(function (item) {
@@ -516,8 +602,8 @@
     if (view) view.menuId = null;
   }
 
-  function openSession(session) {
-    send('open', { id: session.id, u: normalize(view.url) });
+  function openContainer(container) {
+    send('open', { id: container.id, u: normalize(view.url) });
     close();
   }
 
@@ -560,7 +646,8 @@
 
   // ---------- page-wide behaviour ----------
 
-  // Hovering a tile that has sessions shows its card; leaving hides it again.
+  // Hovering a tile whose website is in a container shows its card; leaving
+  // hides it again.
   document.addEventListener('mouseover', function (e) {
     var t = e.target;
     if (!t || !t.closest) return;
@@ -601,14 +688,14 @@
   var api = {
     update: update,
     decorate: decorate,
-    hasSessions: function (url) { return sessionsFor(url).length > 0; },
+    hasContainers: function (url) { return containersFor(url).length > 0; },
     close: close,
     // Opens the card for a website. anchor: an element or { x, y }.
     openFor: function (app, anchor, mode) { open(app || {}, anchor, mode); },
     // The page's tiles navigate with this; tests replace it.
     navigate: function (url) { window.location.href = url; },
     _layout: layoutFlow,
-    _state: function () { return { sessions: sessions, view: view, card: card }; }
+    _state: function () { return { containers: containers, view: view, card: card }; }
   };
   window.vibriumIsolated = api;
 })();

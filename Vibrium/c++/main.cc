@@ -62,7 +62,10 @@
 #include "resource.h"
 #include "theme.h"
 #include "memory_profile.h"
-#include "isolated_sessions.h"
+#include "isolated_containers.h"
+#include "isolated_contexts.h"
+#include "isolation_hooks.h"
+#include "name_prompt.h"
 #include "adblock/adblock_service.h"
 #include "adblock/request_policy.h"
 #include "adblock/scriptlet_engine.h"
@@ -90,9 +93,6 @@ constexpr UINT kOpenTabMessage = WM_APP + 2;
 constexpr UINT kReapRetiredMessage = WM_APP + 3;
 // wParam = tab id: close a blank tab that only existed to start a download.
 constexpr UINT kCloseTabMessage = WM_APP + 4;
-// lParam = std::wstring* (owned by the receiver): the new tab page asked for the
-// Parallel-session menu for this address.
-constexpr UINT kParallelMenuMessage = WM_APP + 5;
 // lParam = std::wstring* containing a vibrium://isolated/<action> request.
 constexpr UINT kIsolatedActionMessage = WM_APP + 6;
 class MainWindow;
@@ -136,7 +136,7 @@ void SuppressChromeDownloadBubble(CefRefPtr<CefBrowser> browser) {
 // Chrome draws its own "Save password?" bubble from inside Chromium, where it
 // cannot be restyled. Vibrium has its own password manager (passwords.h), so
 // Chrome's password manager and its prompts are switched off for every
-// request context (the profile's and each Parallel session's). Each browser
+// request context (the profile's and each isolated container's). Each browser
 // asks again because a context only accepts preferences once it is ready.
 void SuppressChromePasswordPrompt(CefRefPtr<CefBrowser> browser) {
     if (!browser) return;
@@ -158,51 +158,10 @@ void SuppressChromePasswordPrompt(CefRefPtr<CefBrowser> browser) {
 struct OpenTabRequest {
     std::wstring url;
     bool activate = true;
-    std::string parallelId;  // empty = the profile's own storage
+    std::string containerId;  // empty = the profile's own storage
 };
 
-// ---- Parallel sessions ------------------------------------------------
-// Every session gets its own CefRequestContext with its own folder on disk, so
-// its cookies, localStorage, IndexedDB and cache are completely separate from
-// the profile's (and from every other session's).
-inline std::map<std::string, CefRefPtr<CefRequestContext>>& ParallelContexts() {
-    // Intentionally never destroyed: the contexts are released explicitly
-    // before CefShutdown (releasing CEF objects after it is unsafe).
-    static auto* contexts =
-        new std::map<std::string, CefRefPtr<CefRequestContext>>();
-    return *contexts;
-}
 
-// The context for a tab. An empty id is the profile's own storage. Returns
-// null when a session's storage cannot be opened; callers must not fall back
-// to the profile's storage, which would silently mix the accounts.
-inline CefRefPtr<CefRequestContext> RequestContextForSession(
-    const std::string& id) {
-    if (id.empty()) return CefRequestContext::GetGlobalContext();
-    if (!IsolatedSessions::ValidId(id)) return nullptr;
-
-    auto& contexts = ParallelContexts();
-    auto found = contexts.find(id);
-    if (found != contexts.end()) return found->second;
-
-    CefRequestContextSettings settings;
-    CefString(&settings.cache_path) = IsolatedSessions::Get().DataDir(id);
-    // An account kept in an Isolated Session should stay signed in after a
-    // restart, including sites that only use session cookies (no expiry date).
-    settings.persist_session_cookies = true;
-    CefRefPtr<CefRequestContext> context =
-        CefRequestContext::CreateContext(settings, nullptr);
-    if (context) contexts[id] = context;
-    return context;
-}
-
-inline void ReleaseParallelContext(const std::string& id) {
-    ParallelContexts().erase(id);
-}
-
-inline void ReleaseParallelContexts() {
-    ParallelContexts().clear();
-}
 constexpr UINT kMemoryCheckInterval = 15000;
 // How long a background tab may idle before its page is released is chosen
 // from the machine's RAM: see UnloadTimeoutMs() in memory_profile.h.
@@ -872,8 +831,8 @@ class BrowserClient final
       public CefLoadHandler {
 public:
     BrowserClient(MainWindow* owner, int tabId,
-                  std::string parallelId = std::string())
-        : owner_(owner), tabId_(tabId), parallelId_(std::move(parallelId)) {}
+                  std::string containerId = std::string())
+        : owner_(owner), tabId_(tabId), containerId_(std::move(containerId)) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override {
         return this;
@@ -1007,7 +966,7 @@ public:
 private:
     MainWindow* owner_;
     int tabId_;
-    std::string parallelId_;  // Parallel session of this tab (empty = none)
+    std::string containerId_;  // Isolated container of this tab (empty = none)
     // The one browser this client was created for. Any other browser that
     // reaches this client (e.g. a popup) must never replace the tab's browser.
     int primaryBrowserId_ = 0;
@@ -1137,9 +1096,9 @@ struct TabRecord {
     int activeDownloads = 0;
     bool openedForPopup = false;  // created from a link / window.open
 
-    // Which Parallel session's storage this tab uses (empty = the profile's
-    // own). Everything a tab opens (links, popups) stays in the same session.
-    std::string parallelId;
+    // Which isolated container's storage this tab uses (empty = the profile's
+    // own). Everything a tab opens (links, popups) stays in the same container.
+    std::string containerId;
 
     bool playingAudio = false;
     bool closingBrowser = false;
@@ -1305,10 +1264,9 @@ public:
                 OpenPasswords();
             });
 
-        searchBar_->SetOnParallel(
-            [this]() {
-                ShowParallelMenuForActiveTab();
-            });
+        searchBar_->SetIsolatedMenu(
+            [this]() { return BuildIsolationMenu(); },
+            [this](int index) { HandleIsolationChoice(index); });
 
         searchBar_->SetOnNavigation([this](int action) {
             TabRecord* tab = GetActiveTab();
@@ -1477,23 +1435,23 @@ public:
     }
 
     // --------------------------------------------------------
-    // Parallel sessions
+    // Isolated containers
     // --------------------------------------------------------
 
-    // Shows the little coloured dot on a Parallel tab.
-    void ApplyParallelBadge(int index, const std::string& parallelId) {
+    // Shows the little coloured dot on a tab that runs in a container.
+    void ApplyIsolatedBadge(int index, const std::string& containerId) {
         int colorIndex = 0;
-        if (const IsolatedSession* session =
-                IsolatedSessions::Get().Find(parallelId)) {
-            colorIndex = session->colorIndex;
+        if (const IsolatedContainer* container =
+                IsolatedContainers::Get().Find(containerId)) {
+            colorIndex = container->colorIndex;
         }
         int r = 0, g = 0, b = 0;
-        IsolatedSessions::ColorRgb(colorIndex, &r, &g, &b);
+        IsolatedContainers::ColorRgb(colorIndex, &r, &g, &b);
         tabBar_->SetTabBadge(index, RGB(r, g, b));
     }
 
-    // Queue isolated-session actions from CEF callbacks; mutate state later on
-    // the browser UI thread, never inside the popup callback.
+    // Queue isolated-container actions from CEF callbacks; mutate state later
+    // on the browser UI thread, never inside the popup callback.
     void QueueIsolatedAction(const std::wstring& requestUrl) {
         if (!hwnd_ || closeRequested_) return;
         auto* request = new std::wstring(requestUrl);
@@ -1525,49 +1483,92 @@ public:
         return out;
     }
 
-    std::wstring IsolatedSessionsJson() const {
-        std::wstring json = L"{\"sessions\":[";
+    // {"containers":[{"id","name","color","sites":["host",...]}]}
+    std::wstring IsolatedContainersJson() const {
+        std::wstring json = L"{\"containers\":[";
         bool first = true;
-        for (const IsolatedSession& session : IsolatedSessions::Get().All()) {
+        for (const IsolatedContainer& container : IsolatedContainers::Get().All()) {
             if (!first) json += L',';
             first = false;
             int red = 0, green = 0, blue = 0;
-            IsolatedSessions::ColorRgb(session.colorIndex, &red, &green, &blue);
+            IsolatedContainers::ColorRgb(container.colorIndex, &red, &green, &blue);
             const wchar_t* digits = L"0123456789abcdef";
             std::wstring color = L"#";
             for (int value : {red, green, blue}) {
                 color += digits[(value >> 4) & 0x0f];
                 color += digits[value & 0x0f];
             }
-            const std::wstring id(session.id.begin(), session.id.end());
+            const std::wstring id(container.id.begin(), container.id.end());
             json += L"{\"id\":" + JsonQuote(id) +
-                    L",\"name\":" + JsonQuote(session.name) +
-                    L",\"host\":" + JsonQuote(session.host) +
-                    L",\"site\":" + JsonQuote(session.siteUrl) +
-                    L",\"color\":" + JsonQuote(color) + L"}";
+                    L",\"name\":" + JsonQuote(container.name) +
+                    L",\"color\":" + JsonQuote(color) + L",\"sites\":[";
+            for (size_t i = 0; i < container.sites.size(); ++i) {
+                if (i) json += L',';
+                json += JsonQuote(container.sites[i]);
+            }
+            json += L"]}";
         }
         json += L"]}";
         return json;
     }
 
-    void PushIsolatedSessionsToTab(int tabId) {
+    void PushIsolatedContainersToTab(int tabId) {
         TabRecord* tab = FindTab(tabId);
         if (!tab || !tab->browser || tab->internalPage || !IsNewTabPageUrl(tab->url)) return;
         CefRefPtr<CefFrame> frame = tab->browser->GetMainFrame();
         if (!frame) return;
         const std::wstring script =
             L"if(window.vibriumIsolated){window.vibriumIsolated.update(" +
-            IsolatedSessionsJson() + L");}";
+            IsolatedContainersJson() + L");}";
         frame->ExecuteJavaScript(script, frame->GetURL(), 0);
     }
 
-    void RefreshIsolatedSessionsPages() {
+    void RefreshIsolatedContainersPages() {
         for (const TabRecord& tab : tabs_) {
             if (tab.browser && !tab.internalPage && IsNewTabPageUrl(tab.url))
-                PushIsolatedSessionsToTab(tab.id);
+                PushIsolatedContainersToTab(tab.id);
         }
     }
 
+    // Closes every tab of this window that runs in the container, so nothing
+    // keeps the container's files open while they are deleted.
+    void CloseContainerTabs(const std::string& id) {
+        for (const TabRecord& tab : tabs_) {
+            if (tab.containerId == id) {
+                PostMessageW(hwnd_, kCloseTabMessage,
+                             static_cast<WPARAM>(tab.id), 0);
+            }
+        }
+    }
+
+    // Opens `site` (an address or a bare host) in a new tab that uses the
+    // container's storage. The website is added to the container first, so the
+    // list always shows what has been opened in it.
+    void OpenInContainer(const std::string& id, const std::wstring& site) {
+        IsolatedContainers& store = IsolatedContainers::Get();
+        if (!store.Find(id) || closeRequested_) return;
+        const std::wstring normalized = IsolatedContainers::NormalizeSiteUrl(site);
+        if (normalized.empty()) return;
+        if (store.AddSite(id, normalized)) RefreshIsolatedContainersPages();
+        CreateTab(normalized, L"New Tab", kPageNone, true, id);
+    }
+
+    void ShowIsolationSettings() {
+        OpenSettings();
+        if (settingsPage_) settingsPage_->SelectSectionByName(L"Isolation");
+    }
+
+    // The Isolation settings page reaches the window through these.
+    void InstallIsolationHooks() {
+        IsolationHooks& hooks = GetIsolationHooks();
+        hooks.closeTabs = [this](const std::string& id) { CloseContainerTabs(id); };
+        hooks.changed = [this]() { RefreshIsolatedContainersPages(); };
+        hooks.openSite = [this](const std::string& id, const std::wstring& host) {
+            OpenInContainer(id, L"https://" + host);
+        };
+    }
+
+    // Requests from the new tab page (vibrium://isolated/<action>?...).
     void HandleIsolatedAction(const std::wstring& requestUrl) {
         const std::wstring prefix = L"vibrium://isolated/";
         if (requestUrl.compare(0, prefix.size(), prefix) != 0) return;
@@ -1581,7 +1582,7 @@ public:
             if (at == std::wstring::npos) return std::wstring();
             at += needle.size();
             const size_t end = requestUrl.find(L'&', at);
-            return IsolatedSessions::PercentDecode(requestUrl.substr(at,
+            return IsolatedContainers::PercentDecode(requestUrl.substr(at,
                 end == std::wstring::npos ? std::wstring::npos : end - at));
         };
         const std::wstring idWide = parameter(L"id");
@@ -1590,182 +1591,142 @@ public:
             if (ch > 0x7f) return;
             id.push_back(static_cast<char>(ch));
         }
-        IsolatedSessions& store = IsolatedSessions::Get();
+        IsolatedContainers& store = IsolatedContainers::Get();
+        const std::wstring site = parameter(L"u");
         if (action == L"new") {
-            const std::wstring site = parameter(L"u");
-            const std::wstring normalized = IsolatedSessions::NormalizeSiteUrl(site);
-            if (!IsolatedSessions::HostOf(normalized).empty()) {
-                const IsolatedSession created = store.Create(site, parameter(L"name"));
-                if (!created.id.empty()) RefreshIsolatedSessionsPages();
-            }
+            // A new container for this website (it is not opened yet).
+            if (IsolatedContainers::HostFromUserText(site).empty()) return;
+            const IsolatedContainer created = store.Create(parameter(L"name"));
+            if (created.id.empty()) return;
+            store.AddSite(created.id, site);
+            RefreshIsolatedContainersPages();
+        } else if (action == L"adopt") {
+            // Put this website in an existing container and open it there.
+            OpenInContainer(id, site);
         } else if (action == L"rename") {
-            if (store.Rename(id, parameter(L"name"))) RefreshIsolatedSessionsPages();
-        } else if (action == L"delete") {
-            if (store.Find(id)) {
-                ConfirmAndDeleteIsolatedSession(id);
-                RefreshIsolatedSessionsPages();
-            }
+            if (store.Rename(id, parameter(L"name"))) RefreshIsolatedContainersPages();
+        } else if (action == L"removesite") {
+            ConfirmAndRemoveSite(id, IsolatedContainers::HostFromUserText(site));
+        } else if (action == L"manage") {
+            ShowIsolationSettings();
         } else if (action == L"open") {
-            const IsolatedSession* session = store.Find(id);
-            if (!session) return;
-            const std::wstring requested = IsolatedSessions::NormalizeSiteUrl(parameter(L"u"));
-            const std::wstring target = IsolatedSessions::HostOf(requested) == session->host
-                ? requested : session->siteUrl;
-            CreateTab(target, L"New Tab", kPageNone, true, session->id);
-        }
-    }
-
-    // The new tab page asked (via vibrium://parallel/menu?u=<encoded address>)
-    // for the Parallel menu for one of its tiles. Safe to call from CEF
-    // callbacks: the menu is shown later from the window's own message loop.
-    void QueueParallelMenu(const std::wstring& requestUrl) {
-        if (!hwnd_ || closeRequested_) return;
-        std::wstring encoded;
-        const size_t key = requestUrl.find(L"?u=");
-        if (key != std::wstring::npos) {
-            const size_t end = requestUrl.find(L'&', key);
-            encoded = requestUrl.substr(
-                key + 3,
-                end == std::wstring::npos ? std::wstring::npos : end - key - 3);
-        }
-        auto* pageUrl = new std::wstring(
-            IsolatedSessions::PercentDecode(encoded));
-        const bool shortcutLaunch =
-            requestUrl.compare(0, 27, L"vibrium://parallel/shortcut") == 0;
-        if (!PostMessageW(hwnd_, kParallelMenuMessage, shortcutLaunch ? 1 : 0,
-                          reinterpret_cast<LPARAM>(pageUrl))) {
-            delete pageUrl;
-        }
-    }
-
-    // A shortcut opens normally unless an isolated profile already exists.
-    // When it does, let the user choose between the normal and parallel profiles.
-    void OpenShortcutWithSessions(const std::wstring& pageUrl) {
-        if (closeRequested_) return;
-        const std::wstring site = IsolatedSessions::NormalizeSiteUrl(pageUrl);
-        const std::wstring host = IsolatedSessions::HostOf(site);
-        if (site.empty() || host.empty()) return;
-        if (IsolatedSessions::Get().ForHost(host).empty()) {
-            CreateTab(site, L"New Tab", kPageNone);
-            return;
-        }
-        ShowParallelMenu(site, true);
-    }
-
-    // From the three-dots menu: the Parallel menu for the page being shown.
-    void ShowParallelMenuForActiveTab() {
-        std::wstring pageUrl;
-        const TabRecord* tab = GetActiveTab();
-        if (tab && !tab->internalPage && !IsNewTabPageUrl(tab->url)) {
-            pageUrl = tab->url;
-        }
-        ShowParallelMenu(pageUrl, false);
-    }
-
-    // `pageUrl` is the page the menu is about (empty or not a web address when
-    // there is none; then every session is listed). Acts on the choice.
-    void ShowParallelMenu(const std::wstring& pageUrl, bool atCursor) {
-        if (!searchBar_ || closeRequested_) return;
-        IsolatedSessions& store = IsolatedSessions::Get();
-
-        const std::wstring site = IsolatedSessions::NormalizeSiteUrl(pageUrl);
-        const std::wstring host = IsolatedSessions::HostOf(site);
-        const std::vector<IsolatedSession> sessions =
-            host.empty() ? store.All() : store.ForHost(host);
-
-        using Entry = SearchEngine::ParallelMenuEntry;
-        std::vector<Entry> entries;
-        std::vector<std::string> ids;  // session id behind each entry
-
-        auto colorOf = [](const IsolatedSession& session) {
-            int r = 0, g = 0, b = 0;
-            IsolatedSessions::ColorRgb(session.colorIndex, &r, &g, &b);
-            return RGB(r, g, b);
-        };
-
-        // The regular browser profile is also a session.
-        if (!sessions.empty()) {
-            entries.push_back({Entry::Kind::kOpen, L"Open normal session",
-                               RGB(150, 150, 158)});
-            ids.emplace_back();
-        }
-
-        if (!host.empty()) {
-            entries.push_back({Entry::Kind::kNew,
-                               L"New session for " + host, RGB(245, 245, 247)});
-            ids.emplace_back();
-        }
-        for (const IsolatedSession& session : sessions) {
-            entries.push_back({Entry::Kind::kOpen, L"Open " + session.name,
-                               colorOf(session)});
-            ids.push_back(session.id);
-        }
-        for (const IsolatedSession& session : sessions) {
-            entries.push_back({Entry::Kind::kDelete,
-                               L"Delete " + session.name, RGB(240, 96, 96)});
-            ids.push_back(session.id);
-        }
-        if (entries.empty()) {
-            entries.push_back({Entry::Kind::kInfo,
-                               L"Open a website to start a session",
-                               RGB(150, 150, 158)});
-            ids.emplace_back();
-        }
-
-        POINT anchor{};
-        if (atCursor) GetCursorPos(&anchor);
-        const int chosen =
-            searchBar_->ShowParallelMenu(entries, atCursor ? &anchor : nullptr);
-        if (chosen < 0 || chosen >= static_cast<int>(entries.size())) return;
-
-        switch (entries[chosen].kind) {
-            case Entry::Kind::kNew: {
-                const IsolatedSession created = store.Create(site);
-                if (created.id.empty()) return;
-                CreateTab(site, L"New Tab", kPageNone, true, created.id);
-                break;
+            const IsolatedContainer* container = store.Find(id);
+            if (!container) return;
+            const std::wstring host = IsolatedContainers::HostFromUserText(site);
+            if (!host.empty() && container->HasSite(host)) {
+                OpenInContainer(id, IsolatedContainers::NormalizeSiteUrl(site));
+            } else if (!container->sites.empty()) {
+                OpenInContainer(id, L"https://" + container->sites.front());
             }
-            case Entry::Kind::kOpen: {
-                if (ids[chosen].empty()) {
-                    CreateTab(site, L"New Tab", kPageNone);
-                    break;
-                }
-                const IsolatedSession* session = store.Find(ids[chosen]);
-                if (!session) return;
-                const std::wstring target =
-                    host.empty() ? session->siteUrl : site;
-                CreateTab(target, L"New Tab", kPageNone, true, session->id);
-                break;
-            }
-            case Entry::Kind::kDelete:
-                ConfirmAndDeleteIsolatedSession(ids[chosen]);
-                break;
-            case Entry::Kind::kInfo:
-                break;
         }
     }
 
-    void ConfirmAndDeleteIsolatedSession(const std::string& id) {
-        const IsolatedSession* session = IsolatedSessions::Get().Find(id);
-        if (!session) return;
+    // Takes one website out of a container, with its cookies and saved
+    // passwords. Used by the new tab page's menu; Settings has its own dialogs.
+    void ConfirmAndRemoveSite(const std::string& id, const std::wstring& host) {
+        IsolatedContainers& store = IsolatedContainers::Get();
+        const IsolatedContainer* container = store.Find(id);
+        if (!container || host.empty() || !container->HasSite(host)) return;
+        const std::wstring name = container->name;
         const std::wstring message =
-            L"Delete \"" + session->name + L"\"?\n\n"
-            L"Everything stored for it (sign-ins, cookies and site data) is "
-            L"removed and its tabs in this window are closed. Your normal "
-            L"tabs are not affected.";
-        if (MessageBoxW(hwnd_, message.c_str(), L"Delete Parallel session",
+            L"Remove " + host + L" from \u201C" + name + L"\u201D?\n\n"
+            L"Its cookies and saved passwords in this container are deleted "
+            L"too, and the website is taken out of the list.";
+        if (MessageBoxW(hwnd_, message.c_str(), L"Remove website",
                         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
             return;
         }
-        // Close this session's tabs first so nothing keeps its files open.
-        for (const TabRecord& tab : tabs_) {
-            if (tab.parallelId == id) {
-                PostMessageW(hwnd_, kCloseTabMessage,
-                             static_cast<WPARAM>(tab.id), 0);
+        PasswordStore::Get().RemoveForHost(
+            std::wstring(id.begin(), id.end()), host);
+        store.RemoveSite(id, host);
+        ClearContainerCookies(id, host, [](bool, int) {});
+        RefreshIsolatedContainersPages();
+    }
+
+    // ---- The "Isolation" submenu of the three-dots menu ----
+    // The rows are rebuilt each time the three-dots menu opens (for the page
+    // being shown); the choice then arrives as an index into the same rows.
+    std::vector<SearchEngine::IsolatedMenuEntry> BuildIsolationMenu() {
+        using Entry = SearchEngine::IsolatedMenuEntry;
+        std::vector<Entry> entries;
+        isolationMenuIds_.clear();
+        isolationMenuKinds_.clear();
+        isolationMenuSite_.clear();
+        auto add = [&](Entry::Kind kind, std::wstring label, COLORREF color,
+                       const std::string& containerId = std::string()) {
+            entries.push_back({kind, std::move(label), color});
+            isolationMenuKinds_.push_back(kind);
+            isolationMenuIds_.push_back(containerId);
+        };
+
+        const TabRecord* tab = GetActiveTab();
+        if (tab && !tab->internalPage && !IsNewTabPageUrl(tab->url)) {
+            isolationMenuSite_ = IsolatedContainers::NormalizeSiteUrl(tab->url);
+        }
+        const std::wstring host = IsolatedContainers::HostOf(isolationMenuSite_);
+
+        if (host.empty()) {
+            add(Entry::Kind::kInfo, L"Open a website to isolate it",
+                RGB(150, 150, 158));
+        } else {
+            add(Entry::Kind::kOpen, L"Normal (not isolated)", RGB(150, 150, 158));
+            for (const IsolatedContainer& container :
+                 IsolatedContainers::Get().All()) {
+                int r = 0, g = 0, b = 0;
+                IsolatedContainers::ColorRgb(container.colorIndex, &r, &g, &b);
+                std::wstring label = container.name;
+                if (container.HasSite(host)) label += L"  \u00B7  added";
+                add(Entry::Kind::kOpen, label, RGB(r, g, b), container.id);
             }
         }
-        IsolatedSessions::Get().Remove(id);
-        ReleaseParallelContext(id);
+        add(Entry::Kind::kNew, L"New isolated container\u2026",
+            RGB(245, 245, 247));
+        add(Entry::Kind::kManage, L"Manage containers\u2026",
+            RGB(245, 245, 247));
+        return entries;
+    }
+
+    void HandleIsolationChoice(int index) {
+        if (closeRequested_ || index < 0 ||
+            index >= static_cast<int>(isolationMenuKinds_.size())) {
+            return;
+        }
+        using Kind = SearchEngine::IsolatedMenuEntry::Kind;
+        const std::wstring site = isolationMenuSite_;
+        const std::string id = isolationMenuIds_[static_cast<size_t>(index)];
+
+        switch (isolationMenuKinds_[static_cast<size_t>(index)]) {
+            case Kind::kOpen:
+                if (id.empty()) {
+                    CreateTab(site, L"New Tab", kPageNone);  // normal profile
+                } else {
+                    OpenInContainer(id, site);
+                }
+                break;
+            case Kind::kNew: {
+                std::wstring name;
+                if (!PromptForName(hwnd_, L"New isolated container",
+                                   L"Name this container (for example Work or Personal)",
+                                   L"", Theme::Accent(), &name, 40, L"Create")) {
+                    return;
+                }
+                const IsolatedContainer created =
+                    IsolatedContainers::Get().Create(name);
+                if (created.id.empty()) return;
+                RefreshIsolatedContainersPages();
+                if (site.empty()) {
+                    ShowIsolationSettings();  // nothing to open: let them add sites
+                } else {
+                    OpenInContainer(created.id, site);
+                }
+                break;
+            }
+            case Kind::kManage:
+                ShowIsolationSettings();
+                break;
+            case Kind::kInfo:
+                break;
+        }
     }
 
     // --------------------------------------------------------
@@ -1779,7 +1740,7 @@ public:
     // Opens `url` in a new tab of this window (links, target=_blank,
     // window.open, "Open link in new tab").
     void OpenUrlInNewTab(const std::wstring& requestedUrl, bool activate,
-                         const std::string& parallelId = std::string()) {
+                         const std::string& containerId = std::string()) {
         const std::wstring url =
             requestedUrl.empty() ? std::wstring(L"about:blank") : requestedUrl;
 
@@ -1789,7 +1750,7 @@ public:
             return;
         }
         CreateTab(IsNewTabAlias(url) ? GetNewTabUrl() : url,
-                  L"New Tab", kPageNone, activate, parallelId);
+                  L"New Tab", kPageNone, activate, containerId);
         if (!tabs_.empty()) {
             tabs_.back().openedForPopup = true;
         }
@@ -1813,7 +1774,7 @@ public:
         const std::wstring& title,
         int internalPage,
         bool activate = true,
-        const std::string& parallelId = std::string()) {
+        const std::string& containerId = std::string()) {
 
         TabRecord tab;
 
@@ -1821,7 +1782,7 @@ public:
         tab.title = title;
         tab.url = url;
         tab.internalPage = internalPage;
-        tab.parallelId = parallelId;
+        tab.containerId = containerId;
         tab.lastActiveTime = GetTickCount64();
 
         const int id = tab.id;
@@ -1831,8 +1792,8 @@ public:
         const int index = static_cast<int>(tabs_.size()) - 1;
 
         tabBar_->AddTab(title);
-        if (!parallelId.empty()) {
-            ApplyParallelBadge(index, parallelId);
+        if (!containerId.empty()) {
+            ApplyIsolatedBadge(index, containerId);
         }
         if (activate) {
             SelectTab(index);
@@ -1915,7 +1876,10 @@ public:
         if (page != kPageDownloads && downloadsPage_) downloadsPage_->Hide();
         if (page != kPagePasswords && passwordsPage_) passwordsPage_->Hide();
 
-        if (page == kPageSettings && settingsPage_) settingsPage_->Show(rect);
+        if (page == kPageSettings && settingsPage_) {
+            InstallIsolationHooks();  // this window is the one Settings talks to
+            settingsPage_->Show(rect);
+        }
         if (page == kPageHistory && historyPage_) historyPage_->Show(rect);
         if (page == kPageDownloads && downloadsPage_) downloadsPage_->Show(rect);
         if (page == kPagePasswords && passwordsPage_) passwordsPage_->Show(rect);
@@ -2039,15 +2003,15 @@ public:
             return;
         }
 
-        // A Parallel tab runs in its own storage room. If that cannot be
+        // A tab in an isolated container runs in its own storage. If that cannot be
         // opened, do not fall back to the profile's storage (that would mix
         // the accounts): leave the tab blank and say so.
         CefRefPtr<CefRequestContext> requestContext =
-            RequestContextForSession(tab.parallelId);
+            RequestContextForContainer(tab.containerId);
         if (!requestContext) {
             MessageBoxW(
                 hwnd_,
-                L"Could not open this Parallel session's storage.",
+                L"Could not open this isolated container's storage.",
                 L"Vibrium",
                 MB_OK | MB_ICONERROR);
             return;
@@ -2071,7 +2035,7 @@ public:
 
         CefBrowserSettings browserSettings{};
 
-        tab.client = new BrowserClient(this, tab.id, tab.parallelId);
+        tab.client = new BrowserClient(this, tab.id, tab.containerId);
 
         const bool created = CefBrowserHost::CreateBrowser(
             windowInfo,
@@ -2389,7 +2353,7 @@ public:
 
         if (TabRecord* loaded = FindTab(tabId)) {
             if (!loaded->internalPage && IsNewTabPageUrl(loaded->url))
-                PushIsolatedSessionsToTab(tabId);
+                PushIsolatedContainersToTab(tabId);
         }
 
         if (tabId != GetActiveTabId() || !searchBar_) return;
@@ -2825,11 +2789,11 @@ public:
         return false;
     }
 
-    // The Parallel session of the tab that owns `browserId` ("" = profile).
+    // The isolated container of the tab that owns `browserId` ("" = profile).
     std::wstring ScopeForBrowser(int browserId) {
         for (const TabRecord& tab : tabs_) {
             if (tab.browser && tab.browser->GetIdentifier() == browserId) {
-                return std::wstring(tab.parallelId.begin(), tab.parallelId.end());
+                return std::wstring(tab.containerId.begin(), tab.containerId.end());
             }
         }
         return std::wstring();
@@ -2871,7 +2835,7 @@ public:
         }
 
         PasswordStore& store = PasswordStore::Get();
-        const std::wstring scope(tab->parallelId.begin(), tab->parallelId.end());
+        const std::wstring scope(tab->containerId.begin(), tab->containerId.end());
         bool update = false;
         for (const PasswordEntry* e :
              store.Find(pendingLogin_.origin, scope)) {
@@ -2977,9 +2941,9 @@ public:
     // Safe to call from CEF callbacks: the tab is created from the window's
     // own message loop, not from inside the callback.
     void QueueOpenInNewTab(const std::wstring& url, bool activate,
-                           const std::string& parallelId = std::string()) {
+                           const std::string& containerId = std::string()) {
         if (!hwnd_ || closeRequested_) return;
-        auto* request = new OpenTabRequest{url, activate, parallelId};
+        auto* request = new OpenTabRequest{url, activate, containerId};
         if (!PostMessageW(hwnd_, kOpenTabMessage, 0,
                           reinterpret_cast<LPARAM>(request))) {
             delete request;
@@ -3216,17 +3180,7 @@ private:
                 reinterpret_cast<OpenTabRequest*>(lParam));
             if (request && !self->closeRequested_) {
                 self->OpenUrlInNewTab(request->url, request->activate,
-                                      request->parallelId);
-            }
-            return 0;
-        }
-
-        case kParallelMenuMessage: {
-            std::unique_ptr<std::wstring> pageUrl(
-                reinterpret_cast<std::wstring*>(lParam));
-            if (pageUrl && !self->closeRequested_) {
-                if (wParam) self->OpenShortcutWithSessions(*pageUrl);
-                else self->ShowParallelMenu(*pageUrl, true);
+                                      request->containerId);
             }
             return 0;
         }
@@ -3353,6 +3307,12 @@ private:
     ULONGLONG indicatorHideAtMs_ = 0;
 
     std::vector<TabRecord> tabs_;
+
+    // The rows of the three-dots menu's Isolation submenu as last built (see
+    // BuildIsolationMenu): the container id, the kind and the page's address.
+    std::vector<std::string> isolationMenuIds_;
+    std::vector<SearchEngine::IsolatedMenuEntry::Kind> isolationMenuKinds_;
+    std::wstring isolationMenuSite_;
     std::vector<RetiredBrowser> retired_;
 
     int activeTab_ = -1;
@@ -3520,21 +3480,10 @@ bool BrowserClient::OnBeforePopup(
 
     const std::wstring popupUrl = target_url.ToWString();
 
-    // Only the built-in new-tab page may issue isolated-session actions.
+    // Only the built-in new-tab page may issue isolated-container actions.
     if (popupUrl.compare(0, 19, L"vibrium://isolated/") == 0) {
         if (frame && owner_->IsNewTabPageUrl(frame->GetURL().ToWString()))
             owner_->QueueIsolatedAction(popupUrl);
-        return true;
-    }
-
-    // The built-in new tab page asks for the Parallel menu by opening a
-    // vibrium://parallel/... address. Nothing else may: other pages are ignored.
-    // Either way no window is ever created for it.
-    if (popupUrl.compare(0, 19, L"vibrium://parallel/") == 0) {
-        if (frame &&
-            owner_->IsNewTabPageUrl(frame->GetURL().ToWString())) {
-            owner_->QueueParallelMenu(popupUrl);
-        }
         return true;
     }
 
@@ -3556,7 +3505,7 @@ bool BrowserClient::OnBeforePopup(
     const bool background =
         target_disposition == CEF_WOD_NEW_BACKGROUND_TAB;
     owner_->QueueOpenInNewTab(target_url.ToWString(), !background,
-                              parallelId_);
+                              containerId_);
     return true;  // cancel CEF's popup
 }
 
@@ -3604,12 +3553,12 @@ bool BrowserClient::OnContextMenuCommand(
 
     if (command_id == kMenuOpenLinkInNewTab && params) {
         owner_->QueueOpenInNewTab(params->GetLinkUrl().ToWString(), true,
-                                  parallelId_);
+                                  containerId_);
         return true;
     }
     if (command_id == kMenuOpenImageInNewTab && params) {
         owner_->QueueOpenInNewTab(params->GetSourceUrl().ToWString(), true,
-                                  parallelId_);
+                                  containerId_);
         return true;
     }
     return false;
@@ -3878,9 +3827,9 @@ int WINAPI wWinMain(
     vibrium::Theme::SetProfileDirectory(profileStorage.Root());
     app->SetProfileSettingsPath(profileStorage.NewTabState());
 
-    // Parallel sessions live in folders under the profile (CEF's root cache
+    // Isolated containers live in folders under the profile (CEF's root cache
     // path). Finish any pending deletions before CEF can lock their files.
-    vibrium::IsolatedSessions::Get().Initialize(profileStorage.Root());
+    vibrium::IsolatedContainers::Get().Initialize(profileStorage.Root());
 
     CefSettings settings;
     CefString(&settings.cache_path) = profileStorage.CefRoot().wstring();
@@ -3908,7 +3857,7 @@ int WINAPI wWinMain(
         vibrium::MainWindow mainWindow;
 
         if (!mainWindow.Create(instance)) {
-            vibrium::ReleaseParallelContexts();
+            vibrium::ReleaseIsolatedContexts();
             vibrium::AdblockService::Get().Shutdown();
             CefShutdown();
             app = nullptr;
@@ -3927,7 +3876,7 @@ int WINAPI wWinMain(
     // All browsers have delivered OnBeforeClose before the message loop exits.
     // Release router/request-handler refs before CefShutdown; releasing CEF
     // objects from static destructors after CefShutdown is unsafe.
-    vibrium::ReleaseParallelContexts();
+    vibrium::ReleaseIsolatedContexts();
     vibrium::AdblockService::Get().Shutdown();
     CefShutdown();
     app = nullptr;

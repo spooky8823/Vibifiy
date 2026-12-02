@@ -58,10 +58,17 @@ constexpr int kMenuItemHeight = 36;
 constexpr UINT kMenuSettingsId = 2001;
 constexpr UINT kMenuHistoryId = 2002;
 constexpr UINT kMenuDownloadsId = 2003;
-constexpr UINT kMenuParallelId = 2004;
+constexpr UINT kMenuIsolatedId = 2004;
 constexpr UINT kMenuPasswordsId = 2005;
-// Rows of the Parallel-session menu are numbered from here.
-constexpr UINT kParallelItemBase = 3000;
+// Rows of the Isolation menu are numbered from here.
+constexpr UINT kIsolatedItemBase = 3000;
+// itemData of the owner-drawn "Isolation" row that opens the submenu. A popup
+// row's item id is its submenu handle (an arbitrary number), so this tag is
+// what tells that row apart from the Isolation menu's own rows.
+const wchar_t kIsolatedParentTag[] = L"isolation-submenu";
+inline bool IsIsolatedParent(ULONG_PTR itemData) {
+    return itemData == reinterpret_cast<ULONG_PTR>(kIsolatedParentTag);
+}
 
 // Hover circle behind each toolbar button (like Chrome's round highlight).
 constexpr UINT_PTR kHoverTimer = 1;
@@ -533,8 +540,10 @@ void SearchEngine::SetOnNavigate(
     onNavigate_ = std::move(callback);
 }
 
-void SearchEngine::SetOnParallel(SettingsCallback callback) {
-    onParallel_ = std::move(callback);
+void SearchEngine::SetIsolatedMenu(IsolatedMenuProvider provider,
+                                   IsolatedChoiceCallback onChoice) {
+    isolatedProvider_ = std::move(provider);
+    onIsolatedChoice_ = std::move(onChoice);
 }
 
 void SearchEngine::SetOnSettings(
@@ -826,7 +835,39 @@ void SearchEngine::ShowMoreMenu() {
     AppendMenuW(menu, MF_OWNERDRAW, kMenuPasswordsId, nullptr);
     AppendMenuW(menu, MF_OWNERDRAW, kMenuHistoryId, nullptr);
     AppendMenuW(menu, MF_OWNERDRAW, kMenuDownloadsId, nullptr);
-    AppendMenuW(menu, MF_OWNERDRAW, kMenuParallelId, nullptr);
+
+    // "Isolation" expands to a submenu: the containers, "New isolated
+    // container..." and "Manage containers...". The rows are fetched now and
+    // must outlive the (modal) TrackPopupMenu call.
+    std::vector<IsolatedMenuEntry> isolatedEntries;
+    if (isolatedProvider_) isolatedEntries = isolatedProvider_();
+    if (!isolatedEntries.empty()) {
+        HMENU submenu = CreatePopupMenu();
+        if (submenu) {
+            MENUINFO subInfo{};
+            subInfo.cbSize = sizeof(subInfo);
+            subInfo.fMask = MIM_BACKGROUND;
+            subInfo.hbrBack = background;
+            SetMenuInfo(submenu, &subInfo);
+            for (size_t i = 0; i < isolatedEntries.size(); ++i) {
+                UINT flags = MF_OWNERDRAW;
+                if (isolatedEntries[i].kind == IsolatedMenuEntry::Kind::kInfo) {
+                    flags |= MF_GRAYED;
+                }
+                AppendMenuW(submenu, flags,
+                            kIsolatedItemBase + static_cast<UINT>(i),
+                            reinterpret_cast<LPCWSTR>(&isolatedEntries[i]));
+            }
+            // The popup row owns the submenu: DestroyMenu(menu) frees both.
+            AppendMenuW(menu, MF_OWNERDRAW | MF_POPUP,
+                        reinterpret_cast<UINT_PTR>(submenu),
+                        kIsolatedParentTag);
+        } else {
+            AppendMenuW(menu, MF_OWNERDRAW, kMenuIsolatedId, nullptr);
+        }
+    } else {
+        AppendMenuW(menu, MF_OWNERDRAW, kMenuIsolatedId, nullptr);
+    }
     AppendMenuW(menu, MF_OWNERDRAW, kMenuSettingsId, nullptr);
 
     RECT client{};
@@ -858,15 +899,20 @@ void SearchEngine::ShowMoreMenu() {
         onHistory_();
     } else if (chosen == kMenuDownloadsId && onDownloads_) {
         onDownloads_();
-    } else if (chosen == kMenuParallelId && onParallel_) {
-        onParallel_();
+    } else if (chosen == kMenuIsolatedId && onIsolatedChoice_) {
+        onIsolatedChoice_(-1);  // no submenu: the main window decides what to do
+    } else if (chosen >= kIsolatedItemBase &&
+               chosen < kIsolatedItemBase + isolatedEntries.size()) {
+        if (onIsolatedChoice_) {
+            onIsolatedChoice_(static_cast<int>(chosen - kIsolatedItemBase));
+        }
     } else if (chosen == kMenuSettingsId && onSettings_) {
         onSettings_();
     }
 }
 
-int SearchEngine::ShowParallelMenu(
-    const std::vector<ParallelMenuEntry>& entries,
+int SearchEngine::ShowIsolatedMenu(
+    const std::vector<IsolatedMenuEntry>& entries,
     const POINT* screenAnchor) {
 
     if (!hwnd_ || entries.empty()) return -1;
@@ -885,11 +931,11 @@ int SearchEngine::ShowParallelMenu(
     // alive for the whole (modal) TrackPopupMenu call.
     for (size_t i = 0; i < entries.size(); ++i) {
         UINT flags = MF_OWNERDRAW;
-        if (entries[i].kind == ParallelMenuEntry::Kind::kInfo) {
+        if (entries[i].kind == IsolatedMenuEntry::Kind::kInfo) {
             flags |= MF_GRAYED;
         }
         AppendMenuW(menu, flags,
-                    kParallelItemBase + static_cast<UINT>(i),
+                    kIsolatedItemBase + static_cast<UINT>(i),
                     reinterpret_cast<LPCWSTR>(&entries[i]));
     }
 
@@ -923,9 +969,9 @@ int SearchEngine::ShowParallelMenu(
     hot_ = -1;
     SetTimer(hwnd_, kHoverTimer, kHoverTimerMs, nullptr);
 
-    if (chosen >= kParallelItemBase &&
-        chosen < kParallelItemBase + entries.size()) {
-        return static_cast<int>(chosen - kParallelItemBase);
+    if (chosen >= kIsolatedItemBase &&
+        chosen < kIsolatedItemBase + entries.size()) {
+        return static_cast<int>(chosen - kIsolatedItemBase);
     }
     return -1;
 }
@@ -1034,9 +1080,10 @@ LRESULT CALLBACK SearchEngine::WindowProc(
         if (item && item->CtlType == ODT_MENU) {
             item->itemWidth = kMenuWidth;
             item->itemHeight = kMenuItemHeight;
-            if (item->itemID >= kParallelItemBase && item->itemData) {
-                // Rows carry session names: size the menu to the text.
-                const auto* entry = reinterpret_cast<const ParallelMenuEntry*>(
+            if (IsIsolatedParent(item->itemData)) return TRUE;
+            if (item->itemID >= kIsolatedItemBase && item->itemData) {
+                // Rows carry container names: size the menu to the text.
+                const auto* entry = reinterpret_cast<const IsolatedMenuEntry*>(
                     item->itemData);
                 HDC measureDC = GetDC(hwnd);
                 if (measureDC) {
@@ -1061,10 +1108,11 @@ LRESULT CALLBACK SearchEngine::WindowProc(
     case WM_DRAWITEM: {
         auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
         if (item && item->CtlType == ODT_MENU &&
-            item->itemID >= kParallelItemBase) {
-            // A row of the Parallel-session menu.
+            !IsIsolatedParent(item->itemData) &&
+            item->itemID >= kIsolatedItemBase) {
+            // A row of the Isolation submenu.
             const auto* entry =
-                reinterpret_cast<const ParallelMenuEntry*>(item->itemData);
+                reinterpret_cast<const IsolatedMenuEntry*>(item->itemData);
             const bool selected =
                 (item->itemState & ODS_SELECTED) != 0 &&
                 (item->itemState & ODS_GRAYED) == 0;
@@ -1075,7 +1123,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
 
             const int glyphX = item->rcItem.left + 22;
             const int midY = (item->rcItem.top + item->rcItem.bottom) / 2;
-            using Kind = ParallelMenuEntry::Kind;
+            using Kind = IsolatedMenuEntry::Kind;
             if (entry->kind == Kind::kOpen) {
                 HBRUSH dot = CreateSolidBrush(entry->color);
                 HPEN noPen = static_cast<HPEN>(GetStockObject(NULL_PEN));
@@ -1086,7 +1134,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                 SelectObject(item->hDC, oldPen);
                 DeleteObject(dot);
             } else if (entry->kind == Kind::kNew ||
-                       entry->kind == Kind::kDelete) {
+                       entry->kind == Kind::kManage) {
                 HPEN pen = CreatePen(PS_SOLID, 2, entry->color);
                 HGDIOBJ oldPen = SelectObject(item->hDC, pen);
                 if (entry->kind == Kind::kNew) {  // plus
@@ -1094,11 +1142,11 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                     LineTo(item->hDC, glyphX + 6, midY);
                     MoveToEx(item->hDC, glyphX, midY - 5, nullptr);
                     LineTo(item->hDC, glyphX, midY + 6);
-                } else {  // cross
-                    MoveToEx(item->hDC, glyphX - 4, midY - 4, nullptr);
-                    LineTo(item->hDC, glyphX + 5, midY + 5);
-                    MoveToEx(item->hDC, glyphX + 4, midY - 4, nullptr);
-                    LineTo(item->hDC, glyphX - 5, midY + 5);
+                } else {  // three lines: a list to manage
+                    for (int dy = -4; dy <= 4; dy += 4) {
+                        MoveToEx(item->hDC, glyphX - 5, midY + dy, nullptr);
+                        LineTo(item->hDC, glyphX + 6, midY + dy);
+                    }
                 }
                 SelectObject(item->hDC, oldPen);
                 DeleteObject(pen);
@@ -1136,14 +1184,26 @@ LRESULT CALLBACK SearchEngine::WindowProc(
             } else if (item->itemID == kMenuDownloadsId) {
                 iconName = L"download.png";
                 label = L"Downloads";
-            } else if (item->itemID == kMenuParallelId) {
-                iconName = L"parallel.png";
-                label = L"Parallel session";
+            } else if (item->itemID == kMenuIsolatedId ||
+                       IsIsolatedParent(item->itemData)) {
+                iconName = L"isolated.png";
+                label = L"Isolation";
             }
 
             const int midY = (item->rcItem.top + item->rcItem.bottom) / 2;
             DrawPngIcon(item->hDC, iconName, kTextColor,
                         item->rcItem.left + 22, midY, 18);
+            if (IsIsolatedParent(item->itemData)) {
+                // Chevron: this row expands to the container list.
+                HPEN pen = CreatePen(PS_SOLID, 2, kTextColor);
+                HGDIOBJ oldPen = SelectObject(item->hDC, pen);
+                const int cx = item->rcItem.right - 18;
+                MoveToEx(item->hDC, cx - 3, midY - 5, nullptr);
+                LineTo(item->hDC, cx + 2, midY);
+                LineTo(item->hDC, cx - 3, midY + 5);
+                SelectObject(item->hDC, oldPen);
+                DeleteObject(pen);
+            }
 
             SetBkMode(item->hDC, TRANSPARENT);
             SetTextColor(item->hDC, kTextColor);
