@@ -93,6 +93,8 @@ constexpr UINT kOpenTabMessage = WM_APP + 2;
 constexpr UINT kReapRetiredMessage = WM_APP + 3;
 // wParam = tab id: close a blank tab that only existed to start a download.
 constexpr UINT kCloseTabMessage = WM_APP + 4;
+// lParam = isolated-picker action URL from the built-in new-tab page.
+constexpr UINT kIsolatedActionMessage = WM_APP + 6;
 class MainWindow;
 constexpr ULONG_PTR kNewWindowCopyData = 0x56494252; // 'VIBR'
 extern int gMainWindowCount;
@@ -1265,10 +1267,6 @@ public:
         searchBar_->SetIsolatedMenu(
             [this]() { return BuildIsolationMenu(); },
             [this](int index) { HandleIsolationChoice(index); });
-        searchBar_->SetChipMenu(
-            [this]() { return BuildChipMenu(); },
-            [this](int index) { HandleChipChoice(index); });
-        UpdateIsolationChip();
 
         searchBar_->SetOnNavigation([this](int action) {
             TabRecord* tab = GetActiveTab();
@@ -1484,10 +1482,130 @@ public:
     void InstallIsolationHooks() {
         IsolationHooks& hooks = GetIsolationHooks();
         hooks.closeTabs = [this](const std::string& id) { CloseContainerTabs(id); };
-        hooks.changed = [this]() { UpdateIsolationChip(); };
+        hooks.changed = [this]() { UpdateIsolationChip(); RefreshIsolatedContainersPages(); };
         hooks.openSite = [this](const std::string& id, const std::wstring& host) {
             OpenInContainer(id, L"https://" + host);
         };
+    }
+
+    // Queue isolated-container actions from CEF callbacks; mutate state later
+    // on the browser UI thread, never inside the popup callback.
+    void QueueIsolatedAction(const std::wstring& requestUrl) {
+        if (!hwnd_ || closeRequested_) return;
+        auto* request = new std::wstring(requestUrl);
+        if (!PostMessageW(hwnd_, kIsolatedActionMessage, 0,
+                          reinterpret_cast<LPARAM>(request))) delete request;
+    }
+
+    static std::wstring JsonQuote(const std::wstring& value) {
+        std::wstring out = L"\"";
+        const wchar_t* hex = L"0123456789abcdef";
+        for (wchar_t ch : value) {
+            switch (ch) {
+                case L'\\': out += L"\\\\"; break;
+                case L'"': out += L"\\\""; break;
+                case L'\b': out += L"\\b"; break;
+                case L'\f': out += L"\\f"; break;
+                case L'\n': out += L"\\n"; break;
+                case L'\r': out += L"\\r"; break;
+                case L'\t': out += L"\\t"; break;
+                default:
+                    if (ch < 0x20) {
+                        out += L"\\u00";
+                        out += hex[(ch >> 4) & 0x0f];
+                        out += hex[ch & 0x0f];
+                    } else out += ch;
+            }
+        }
+        out += L'"';
+        return out;
+    }
+
+    // {"containers":[{"id","name","color","sites":["host",...]}]}
+    std::wstring IsolatedContainersJson() const {
+        std::wstring json = L"{\"selected\":" + JsonQuote(std::wstring(currentContainer_.begin(), currentContainer_.end())) + L",\"containers\":[";
+        bool first = true;
+        for (const IsolatedContainer& container : IsolatedContainers::Get().All()) {
+            if (!first) json += L',';
+            first = false;
+            int red = 0, green = 0, blue = 0;
+            IsolatedContainers::ColorRgb(container.colorIndex, &red, &green, &blue);
+            const wchar_t* digits = L"0123456789abcdef";
+            std::wstring color = L"#";
+            for (int value : {red, green, blue}) {
+                color += digits[(value >> 4) & 0x0f];
+                color += digits[value & 0x0f];
+            }
+            const std::wstring id(container.id.begin(), container.id.end());
+            json += L"{\"id\":" + JsonQuote(id) +
+                    L",\"name\":" + JsonQuote(container.name) +
+                    L",\"color\":" + JsonQuote(color) + L",\"sites\":[";
+            for (size_t i = 0; i < container.sites.size(); ++i) {
+                if (i) json += L',';
+                json += JsonQuote(container.sites[i]);
+            }
+            json += L"]}";
+        }
+        json += L"]}";
+        return json;
+    }
+
+    void PushIsolatedContainersToTab(int tabId) {
+        TabRecord* tab = FindTab(tabId);
+        if (!tab || !tab->browser || tab->internalPage || !IsNewTabPageUrl(tab->url)) return;
+        CefRefPtr<CefFrame> frame = tab->browser->GetMainFrame();
+        if (!frame) return;
+        const std::wstring script =
+            L"if(window.vibriumIsolated){window.vibriumIsolated.update(" +
+            IsolatedContainersJson() + L");}";
+        frame->ExecuteJavaScript(script, frame->GetURL(), 0);
+    }
+
+    void RefreshIsolatedContainersPages() {
+        for (const TabRecord& tab : tabs_) {
+            if (tab.browser && !tab.internalPage && IsNewTabPageUrl(tab.url))
+                PushIsolatedContainersToTab(tab.id);
+        }
+    }
+
+    // Actions emitted only by the isolation selector on the built-in new-tab page.
+    void HandleIsolationPickerAction(const std::wstring& requestUrl) {
+        const std::wstring prefix = L"vibrium://isolated/";
+        if (requestUrl.compare(0, prefix.size(), prefix) != 0) return;
+        const size_t queryAt = requestUrl.find(L'?', prefix.size());
+        const std::wstring action = requestUrl.substr(
+            prefix.size(), queryAt == std::wstring::npos
+                ? std::wstring::npos : queryAt - prefix.size());
+
+        if (action == L"create") {
+            std::wstring name;
+            if (!PromptForName(hwnd_, L"New Isolation",
+                               L"Name this isolation (for example Work or Personal)",
+                               L"", Theme::Accent(), &name, 40, L"Create")) return;
+            const IsolatedContainer created = IsolatedContainers::Get().Create(name);
+            if (!created.id.empty()) SwitchContainer(created.id);
+            return;
+        }
+        if (action != L"select") return;
+
+        std::string id;
+        if (queryAt != std::wstring::npos) {
+            const std::wstring needle = L"id=";
+            size_t at = requestUrl.find(needle, queryAt + 1);
+            if (at != std::wstring::npos) {
+                at += needle.size();
+                const size_t end = requestUrl.find(L'&', at);
+                const std::wstring value = requestUrl.substr(
+                    at, end == std::wstring::npos ? std::wstring::npos : end - at);
+                for (wchar_t ch : value) {
+                    if (!((ch >= L'a' && ch <= L'z') ||
+                          (ch >= L'0' && ch <= L'9'))) return;
+                    id.push_back(static_cast<char>(ch));
+                }
+            }
+        }
+        if (!id.empty() && !IsolatedContainers::Get().Find(id)) return;
+        SwitchContainer(id);
     }
 
     // ---- The container chip (top right of the toolbar) ----
@@ -1514,7 +1632,8 @@ public:
             IsolatedContainers::ColorRgb(container->colorIndex, &r, &g, &b);
             color = RGB(r, g, b);
         }
-        searchBar_->SetIsolationChip(label, color);
+        (void)label;
+        (void)color;  // Isolation is selected on the new-tab page, not in the toolbar.
     }
 
     // The chip follows the tab on screen. Built-in pages (Settings, History)
@@ -1523,6 +1642,9 @@ public:
         const TabRecord* tab = GetActiveTab();
         if (tab && !tab->internalPage) currentContainer_ = tab->containerId;
         UpdateIsolationChip();
+        const TabRecord* active = GetActiveTab();
+        if (active && !active->internalPage && IsNewTabPageUrl(active->url))
+            PushIsolatedContainersToTab(active->id);
     }
 
     // Dropdown rows: Normal, New Isolation, then every container.
@@ -2324,7 +2446,8 @@ public:
 
         if (tabId != GetActiveTabId() || !searchBar_) return;
         TabRecord* tab = GetActiveTab();
-        if (tab && !tab->internalPage && IsNewTabPageUrl(tab->url)) {
+        PushIsolatedContainersToTab(tabId);
+        if (tabId == GetActiveTabId() && tab && !tab->internalPage && IsNewTabPageUrl(tab->url)) {
             searchBar_->FocusAddress();
         }
     }
@@ -3148,6 +3271,14 @@ private:
             return 0;
         }
 
+        case kIsolatedActionMessage: {
+            std::unique_ptr<std::wstring> request(
+                reinterpret_cast<std::wstring*>(lParam));
+            if (request && !self->closeRequested_)
+                self->HandleIsolationPickerAction(*request);
+            return 0;
+        }
+
         case kOpenTabMessage: {
             std::unique_ptr<OpenTabRequest> request(
                 reinterpret_cast<OpenTabRequest*>(lParam));
@@ -3451,6 +3582,13 @@ bool BrowserClient::OnBeforePopup(
     bool* no_javascript_access) {
 
     const std::wstring popupUrl = target_url.ToWString();
+
+    // Only the built-in new-tab page may change the window's default container.
+    if (popupUrl.compare(0, 19, L"vibrium://isolated/") == 0) {
+        if (frame && owner_->IsNewTabPageUrl(frame->GetURL().ToWString()))
+            owner_->QueueIsolatedAction(popupUrl);
+        return true;
+    }
 
     // Google / Apple sign-in needs a real popup (window.opener). Give it a
     // Vibrium-branded window instead of CEF's default one.

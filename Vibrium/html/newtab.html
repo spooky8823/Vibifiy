@@ -7,9 +7,18 @@
 
 
 <link rel="stylesheet" href="../css/newtab.css">
+<link rel="stylesheet" href="../css/isolated.css">
 
 </head>
 <body>
+
+<div class="iso-picker-wrap">
+  <label class="iso-picker-label" for="isolationSelect">Isolation</label>
+  <select class="se-select iso-picker" id="isolationSelect" aria-label="Choose isolated container">
+    <option value="normal">Normal</option>
+    <option value="__new__">+ New Isolation</option>
+  </select>
+</div>
 
 <div class="float-btns">
   <button class="float-btn" onclick="toggleDark()" id="themeBtn" title="Toggle theme">
@@ -442,6 +451,7 @@
 
 </div>
   <script src="../js/newtab.js"></script>
+<script src="../js/isolated.js"></script>
 
 </body>
 </html>
