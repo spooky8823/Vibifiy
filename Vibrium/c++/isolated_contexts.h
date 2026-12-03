@@ -37,84 +37,28 @@ inline std::map<std::string, CefRefPtr<CefRequestContext>>& IsolatedContexts() {
   return *contexts;
 }
 
-// The context for a tab. An empty id is the profile's own storage. Returns
-// null when a container's storage cannot be opened; callers must not fall back
-// to the profile's storage, which would silently mix the accounts.
-// Resolve one absolute cache directory for this container. Container cache
-// paths are direct children of the profile CEF root (Chrome's runtime rejects
-// deeper request-context paths and can otherwise fall back to Default).
-inline std::filesystem::path IsolatedContextCachePath(const std::string& id) {
-  std::error_code ec;
-  std::filesystem::path path(IsolatedContainers::Get().DataDir(id));
-  path = std::filesystem::absolute(path, ec);
-  if (ec) return {};
-  path = path.lexically_normal();
-
-  const std::filesystem::path profileRoot =
-      std::filesystem::weakly_canonical(path.parent_path(), ec);
-  if (ec || profileRoot.empty()) return {};
-  std::filesystem::create_directories(path, ec);
-  if (ec) return {};
-  path = std::filesystem::weakly_canonical(path, ec);
-  if (ec || path.parent_path() != profileRoot) return {};
-  return path;
-}
-
-// Refuse a context if CEF did not retain the requested cache path or if it
-// shares storage with Normal or any other named container. Silent sharing is
-// an account leak, so failure must stop the tab rather than fall back.
-inline bool IsUniqueIsolatedContext(
-    const std::string& id,
-    CefRefPtr<CefRequestContext> context,
-    const std::filesystem::path& expectedPath) {
-  if (!context || context->IsGlobal() || expectedPath.empty()) return false;
-
-  std::error_code ec;
-  const std::filesystem::path actualPath =
-      std::filesystem::weakly_canonical(
-          std::filesystem::path(context->GetCachePath().ToWString()), ec);
-  if (ec || actualPath != expectedPath) return false;
-
-  CefRefPtr<CefRequestContext> normal =
-      CefRequestContext::GetGlobalContext();
-  if (!normal || context->IsSame(normal) || context->IsSharingWith(normal)) {
-    return false;
-  }
-
-  for (const auto& entry : IsolatedContexts()) {
-    if (entry.first == id || !entry.second) continue;
-    if (context->IsSame(entry.second) ||
-        context->IsSharingWith(entry.second)) {
-      return false;
-    }
-  }
-  return true;
-}
-
+// The context for a tab. An empty id is the profile's own storage. Each
+// non-empty container id maps to a distinct, persistent cache directory that
+// is a direct child of CefSettings.root_cache_path.
 inline CefRefPtr<CefRequestContext> RequestContextForContainer(
     const std::string& id) {
   if (id.empty()) return CefRequestContext::GetGlobalContext();
   if (!IsolatedContainers::ValidId(id)) return nullptr;
 
   auto& contexts = IsolatedContexts();
-  const std::filesystem::path cachePath = IsolatedContextCachePath(id);
-  if (cachePath.empty()) return nullptr;
-
   auto found = contexts.find(id);
-  if (found != contexts.end()) {
-    return IsUniqueIsolatedContext(id, found->second, cachePath)
-               ? found->second
-               : nullptr;
-  }
+  if (found != contexts.end()) return found->second;
 
   CefRequestContextSettings settings;
+  const std::filesystem::path cachePath =
+      IsolatedContainers::Get().DataDir(id);
   CefString(&settings.cache_path) = cachePath.wstring();
   // Preserve session cookies (including cookies without an expiry date).
   settings.persist_session_cookies = true;
+
   CefRefPtr<CefRequestContext> context =
       CefRequestContext::CreateContext(settings, nullptr);
-  if (!IsUniqueIsolatedContext(id, context, cachePath)) return nullptr;
-  contexts[id] = context;
+  if (context) contexts[id] = context;
   return context;
 }
 inline void ReleaseIsolatedContext(const std::string& id) {

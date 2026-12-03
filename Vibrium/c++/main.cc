@@ -2164,8 +2164,8 @@ public:
         return;
     }
 
-    // Verify CEF used the exact request context selected for this tab.
-    // Never let a context fallback expose another profile's cookies.
+    // Verify that CEF attached the request context assigned to this tab.
+    // A mismatch must not silently expose another container's cookies.
     CefRefPtr<CefRequestContext> expectedContext =
         RequestContextForContainer(tab->containerId);
     CefRefPtr<CefRequestContext> actualContext =
@@ -2173,16 +2173,14 @@ public:
     if (!expectedContext || !actualContext ||
         !expectedContext->IsSame(actualContext)) {
         OutputDebugStringW(
-            L"Vibrium: blocked a tab because its CEF request context did "
-            L"not match the selected isolation container.\\n");
+            L"Vibrium: browser request context did not match its tab.\\n");
         tab->browserCreating = false;
         tab->closingBrowser = true;
         browser->GetHost()->CloseBrowser(true);
         MessageBoxW(
             hwnd_,
             L"Vibrium blocked this tab because Chromium did not use the "
-            L"selected account's isolated storage. Your other sessions "
-            L"were not changed.",
+            L"selected account's storage. Your other sessions were not changed.",
             L"Isolation safety check",
             MB_OK | MB_ICONERROR);
         return;

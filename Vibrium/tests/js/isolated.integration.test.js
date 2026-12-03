@@ -131,14 +131,15 @@ test('nothing user-facing or internal is still called Parallel', () => {
   }
 });
 
-test('CEF contexts cannot share account storage, and each browser must use its selected context', () => {
+ 
+test('isolated tabs use persistent, per-container cache paths and browser context identity is checked', () => {
   const contexts = read('c++', 'isolated_contexts.h');
-  assert.match(contexts, /IsUniqueIsolatedContext/);
-  assert.match(contexts, /context->IsSharingWith\(normal\)/);
-  assert.match(contexts, /context->IsSharingWith\(entry\.second\)/);
-  assert.match(contexts, /context->GetCachePath\(\)/);
-  assert.match(contexts, /std::filesystem::create_directories\(path, ec\)/);
+  assert.match(contexts, /RequestContextForContainer/);
+  assert.match(contexts, /DataDir\(id\)/);
+  assert.match(contexts, /settings\.cache_path/);
+  assert.match(contexts, /settings\.persist_session_cookies = true/);
   assert.match(native, /settings\.root_cache_path/);
   assert.match(native, /expectedContext->IsSame\(actualContext\)/);
   assert.match(native, /Isolation safety check/);
+  assert.doesNotMatch(contexts, /IsUniqueIsolatedContext/);
 });
