@@ -1,5 +1,4 @@
-/* Isolated containers: chip on a tile, and the card / flowchart below it.
-   Colours come from the page's own variables, so light and dark both work. */
+/* Isolated containers: tile chip and compact session list. */
 
 /* ---- chip on a tile that has sessions ---- */
 .app-item .iso-chip{
@@ -54,27 +53,7 @@
 }
 .iso-row:hover,.iso-row:focus-visible{border-color:var(--p);outline:none;}
 
-/* ---- two or more: the flowchart ---- */
-.iso-flow{
-  position:relative;margin:0 auto 12px;border-radius:24px;
-  border:1.5px solid var(--glass-border);
-  background:color-mix(in srgb,var(--s2) 60%,transparent);
-}
-.iso-edges{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;}
-.iso-edge{fill:none;stroke-width:2;stroke-linecap:round;opacity:.9;}
-.iso-node{
-  position:absolute;box-sizing:border-box;display:flex;align-items:center;gap:8px;
-  padding:0 4px 0 12px;border-radius:13px;cursor:pointer;
-  background:var(--glass-bg);border:1.5px solid var(--glass-border);
-  transition:border-color .12s,transform .12s;
-}
-.iso-node:hover,.iso-node:focus-visible{border-color:var(--p);outline:none;transform:translateY(-1px);}
-.iso-main{padding:0 14px 0 10px;gap:10px;}
-.iso-mini{width:26px;height:26px;border-radius:7px;object-fit:contain;flex:none;}
-.iso-main-text{min-width:0;}
-.iso-note{font-size:10.5px;color:var(--tm);margin-top:1px;}
-
-/* shared by rows and nodes */
+/* shared by session rows */
 .iso-dot{width:10px;height:10px;border-radius:50%;flex:none;}
 .iso-name{flex:1;min-width:0;font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .iso-more{

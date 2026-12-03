@@ -11,19 +11,15 @@
 //                     browser intercepts it; no window is ever created)
 //
 // What the user sees: a tile whose website is in a container gets a small chip.
-// Hovering the tile (or clicking the chip) opens a card below it with the
-// containers that hold that site (drawn as a flowchart: the website on top, its
-// containers below). Every container has a "..." menu (Open, Rename, Remove
-// website, Manage). "Add to another container" lists the existing containers to
-// pick from, or creates a new one after asking for a name. Deleting containers
-// and clearing their data lives in Settings > Isolation.
+// Hovering the tile (or clicking the chip) opens a compact list of its sessions.
+// Every container has a "..." menu (Open, Rename, Remove website, Manage).
+// "Add to another container" lists existing containers or creates a new one.
 (function () {
   'use strict';
 
   var MAX_NAME = 40;
   var SHOW_DELAY = 280;
   var HIDE_DELAY = 240;
-  var NS = 'http://www.w3.org/2000/svg';
 
   var containers = []; // [{id, name, color, sites}] pushed by the browser
   var card = null;   // the one card element, or null
@@ -80,55 +76,12 @@
     } catch (e) { /* not running inside Vibrium */ }
   }
 
-  // ---------- flowchart layout (pure, tested) ----------
-
-  var L = {
-    nodeW: 136, nodeH: 44, gapX: 12, gapY: 16,
-    topW: 168, topH: 50, vGap: 46, pad: 16, maxCols: 3
-  };
-
-  // Where everything goes for `count` branches: the website on top, the
-  // branches in rows below it (up to three across; four make a 2 x 2 block; a
-  // short last row is centred), and one curve from the website to each branch.
-  function layoutFlow(count, maxCols) {
-    var limit = maxCols || L.maxCols;
-    var cols = Math.max(1, Math.min(count, limit));
-    var rows = Math.max(1, Math.ceil(count / cols));
-    var width = Math.max(cols * L.nodeW + (cols - 1) * L.gapX, L.topW) + 2 * L.pad;
-    var top = { x: Math.round((width - L.topW) / 2), y: L.pad, w: L.topW, h: L.topH };
-    var rowsTop = L.pad + L.topH + L.vGap;
-    var nodes = [];
-    var edges = [];
-    var x1 = width / 2;
-    var y1 = top.y + top.h;
-    for (var i = 0; i < count; i++) {
-      var row = Math.floor(i / cols);
-      var inRow = row < rows - 1 ? cols : count - cols * (rows - 1);
-      var rowWidth = inRow * L.nodeW + (inRow - 1) * L.gapX;
-      var x = Math.round((width - rowWidth) / 2 + (i % cols) * (L.nodeW + L.gapX));
-      var y = rowsTop + row * (L.nodeH + L.gapY);
-      var cx = x + L.nodeW / 2;
-      var mid = Math.round(y1 + (y - y1) / 2);
-      nodes.push({ x: x, y: y, w: L.nodeW, h: L.nodeH, cx: cx });
-      edges.push({ d: 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + mid + ', ' +
-                      cx + ' ' + mid + ', ' + cx + ' ' + y });
-    }
-    var height = rowsTop + rows * L.nodeH + (rows - 1) * L.gapY + L.pad;
-    return { width: width, height: height, top: top, nodes: nodes, edges: edges };
-  }
-
   // ---------- small DOM helpers ----------
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text; // never innerHTML: names are user text
-    return node;
-  }
-
-  function svgEl(tag, attrs) {
-    var node = document.createElementNS(NS, tag);
-    Object.keys(attrs || {}).forEach(function (k) { node.setAttribute(k, attrs[k]); });
     return node;
   }
 
@@ -255,7 +208,7 @@
   }
 
   // app: { url, name, icon }   anchor: an element or { x, y }
-  // mode: 'view' (flowchart of the containers holding the site), 'choose'
+  // mode: 'view' (list of sessions for the site), 'choose'
   // (pick an existing container or make one) or 'create' (name a new one)
   function open(app, anchor, mode) {
     clearTimeout(showTimer);
@@ -346,7 +299,12 @@
 
   function renderView() {
     var list = containersFor(view.url);
-    card.appendChild(renderFlow(list));
+    var sessions = el('div', 'iso-list');
+    sessions.appendChild(originalNode());
+    list.forEach(function (container) {
+      sessions.appendChild(containerRow(container, 'iso-row'));
+    });
+    card.appendChild(sessions);
     var add = el('button', 'iso-new');
     add.type = 'button';
     add.appendChild(el('span', 'iso-plus', '+'));
@@ -437,58 +395,8 @@
     return row;
   }
 
-  function renderFlow(list) {
-    // The original profile is always the first child branch. The containers
-    // that hold the website follow it in creation order. Three fit per row.
-    var branches = [{ original: true }].concat(list.map(function (c) {
-      return { container: c };
-    }));
-    var lay = layoutFlow(branches.length, 3);
-    // The card hugs the chart: chart width + card padding (2 x 14) + border.
-    card.style.width = (lay.width + 30) + 'px';
-    var flow = el('div', 'iso-flow');
-    flow.style.width = lay.width + 'px';
-    flow.style.height = lay.height + 'px';
-
-    var svg = svgEl('svg', { class: 'iso-edges', width: lay.width, height: lay.height,
-                             viewBox: '0 0 ' + lay.width + ' ' + lay.height });
-    lay.edges.forEach(function (edge, i) {
-      var branch = branches[i];
-      var color = branch.original ? '#22c55e' : branch.container.color;
-      svg.appendChild(svgEl('path', { class: 'iso-edge', d: edge.d, stroke: color }));
-    });
-    flow.appendChild(svg);
-
-    // The website itself (the profile's own storage) sits on top.
-    var main = el('div', 'iso-node iso-main');
-    main.setAttribute('aria-label', view.app.name || hostOf(view.url));
-    main.title = view.app.name || hostOf(view.url);
-    place(main, lay.top);
-    if (view.app.icon) {
-      var icon = el('img', 'iso-mini');
-      icon.src = view.app.icon;
-      icon.alt = '';
-      icon.onerror = function () { icon.remove(); };
-      main.appendChild(icon);
-    }
-    var label = el('div', 'iso-main-text');
-    label.appendChild(el('div', 'iso-name', view.app.name || hostOf(view.url)));
-    label.appendChild(el('div', 'iso-note', 'Your profile'));
-    main.appendChild(label);
-    flow.appendChild(main);
-
-    branches.forEach(function (branch, i) {
-      var node = branch.original
-        ? originalNode()
-        : containerRow(branch.container, 'iso-node iso-session');
-      place(node, lay.nodes[i]);
-      flow.appendChild(node);
-    });
-    return flow;
-  }
-
   function originalNode() {
-    var node = el('div', 'iso-node iso-session iso-original');
+    var node = el('div', 'iso-row');
     node.tabIndex = 0;
     node.setAttribute('role', 'button');
     node.title = 'Open the original website profile';
@@ -501,13 +409,6 @@
       if (e.key === 'Enter') api.navigate(view.url);
     });
     return node;
-  }
-
-  function place(node, box) {
-    node.style.left = box.x + 'px';
-    node.style.top = box.y + 'px';
-    node.style.width = box.w + 'px';
-    node.style.height = box.h + 'px';
   }
 
   // Name prompt, used both to create and to rename.
@@ -727,7 +628,6 @@
     openFor: function (app, anchor, mode) { open(app || {}, anchor, mode); },
     // The page's tiles navigate with this; tests replace it.
     navigate: function (url) { window.location.href = url; },
-    _layout: layoutFlow,
     _state: function () { return { containers: containers, view: view, card: card }; }
   };
   window.vibriumIsolated = api;

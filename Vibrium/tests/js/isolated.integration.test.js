@@ -30,6 +30,9 @@ test('the new-tab page owns the isolation selector and its browser bridge', () =
   assert.match(picker, /send\('select'/);
   assert.match(picker, /send\('create'/);
   assert.match(pickerCss, /\.iso-picker-wrap/);
+  assert.doesNotMatch(picker, /renderFlow|layoutFlow|iso-flow|iso-edges/,
+    'session cards use a plain list, not a graph');
+  assert.doesNotMatch(pickerCss, /\.iso-flow|\.iso-edges|\.iso-edge/);
   assert.match(native, /PushIsolatedContainersToTab/);
   assert.match(native, /HandleIsolationPickerAction/);
   assert.match(native, /kIsolatedActionMessage/);
