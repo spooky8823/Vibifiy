@@ -1,7 +1,6 @@
 'use strict';
-// Guard the wiring of isolated containers: the container chip in the toolbar,
-// how tabs pick their container, the three-dots menu, the Isolation settings
-// page and the (removed) new-tab flowchart.
+// Guard the new-tab isolation selector, per-tab container routing, the
+// three-dots menu and the Isolation settings page.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,35 +17,41 @@ const settingsPage = read('c++', 'settings_page.cc');
 const isolation = read('c++', 'settings', 'settings_isolation.cc');
 const cmake = read('CMakeLists.txt');
 
-test('the new-tab flowchart is gone: no picker script, styles, hooks or requests', () => {
-  assert.ok(!fs.existsSync(path.join(root, 'js', 'isolated.js')));
-  assert.ok(!fs.existsSync(path.join(root, 'css', 'isolated.css')));
-  assert.ok(!/isolated\.(js|css)/.test(html));
-  assert.ok(!/vibriumIsolated|ctxIsolated/.test(page + html));
-  assert.ok(!/vibrium:\/\/isolated\//.test(native), 'no page-to-browser isolation requests');
-  assert.ok(!/PushIsolatedContainersToTab|HandleIsolatedAction|kIsolatedActionMessage/.test(native));
-  // Shortcuts simply open in the tab they were clicked in.
-  assert.match(page, /function openShortcut\(url\)\{\s*if\(!url\)return;\s*window\.location\.href=url;\s*\}/);
+test('the new-tab page owns the isolation selector and its browser bridge', () => {
+  assert.ok(fs.existsSync(path.join(root, 'js', 'isolated.js')));
+  assert.ok(fs.existsSync(path.join(root, 'css', 'isolated.css')));
+  assert.match(html, /class="se-select iso-picker" id="isolationSelect"/);
+  assert.match(html, /<option value="normal">Normal<\/option>/);
+  assert.match(html, /<option value="__new__">\+ New Isolation<\/option>/);
+  assert.match(html, /\.\.\/js\/isolated\.js/);
+  const picker = read('js', 'isolated.js');
+  const pickerCss = read('css', 'isolated.css');
+  assert.match(picker, /function renderIsolationPicker\(/);
+  assert.match(picker, /send\('select'/);
+  assert.match(picker, /send\('create'/);
+  assert.match(pickerCss, /\.iso-picker-wrap/);
+  assert.match(native, /PushIsolatedContainersToTab/);
+  assert.match(native, /HandleIsolationPickerAction/);
+  assert.match(native, /kIsolatedActionMessage/);
+  assert.match(native, /Only the built-in new-tab page may change the window's default container/);
 });
 
-test('the toolbar has a container chip left of the three dots', () => {
-  assert.match(searchHeader, /void SetIsolationChip\(/);
-  assert.match(searchHeader, /void SetChipMenu\(/);
-  assert.match(search, /client\.right - kGearAreaWidth/, 'chip sits against the three-dots area');
-  assert.match(search, /int SearchEngine::RightReserve\(\) const \{\s*return \(dlVisible_ \? kIndicatorWidth : 0\) \+ ChipSpace\(\);/,
-    'the address pill gives up room for the chip');
-  assert.match(search, /self->PointInChip\(x, y\)/, 'clicking the chip opens the dropdown');
-  assert.match(search, /entry->checked/, 'the container in use is ticked in the list');
+test('the isolation picker is not drawn in the native toolbar', () => {
+  assert.doesNotMatch(native, /searchBar_->SetChipMenu\(/);
+  assert.doesNotMatch(native, /searchBar_->SetIsolationChip\(/);
+  assert.match(html, /class="se-select iso-picker"/,
+    'the new-tab picker reuses the search-engine selector styling');
 });
 
-test('the chip dropdown lists Normal, New Isolation, then the containers', () => {
-  const build = native.slice(native.indexOf('BuildChipMenu()'));
-  const normal = build.indexOf('L"Normal"');
-  const created = build.indexOf('L"New Isolation"');
-  const listed = build.indexOf('IsolatedContainers::Get().All()');
+test('the new-tab dropdown lists Normal, New Isolation, then existing containers', () => {
+  const picker = read('js', 'isolated.js');
+  const normal = picker.indexOf("option('normal', 'Normal')");
+  const created = picker.indexOf("option('__new__', '+ New Isolation')");
+  const listed = picker.indexOf('containers.forEach(function (container)');
   assert.ok(normal > 0 && normal < created && created < listed,
     'order: Normal, New Isolation, containers');
-  assert.match(native, /SetChipMenu\(/);
+  assert.match(native, /if \(action == L"create"\)/);
+  assert.match(native, /if \(action != L"select"\) return/);
 });
 
 test('picking a container never disturbs the tabs that are already open', () => {
@@ -60,9 +65,9 @@ test('picking a container never disturbs the tabs that are already open', () => 
     'no existing tab has its container changed');
 });
 
-test('new tabs open in the container in use, and the chip follows the tab on screen', () => {
+test('new tabs open in the selected container and the picker follows the active tab', () => {
   assert.match(native, /void CreateNewTab\(\) \{\s*CreateTab\(GetNewTabUrl\(\), L"New Tab", kPageNone, true,\s*ValidCurrentContainer\(\)\);/);
-  assert.match(native, /UpdateAddressBar\(\);\s*SyncContainerFromActiveTab\(\);/, 'selecting a tab updates the chip');
+  assert.match(native, /UpdateAddressBar\(\);\s*SyncContainerFromActiveTab\(\);/, 'selecting a tab updates the default container');
   // Links, window.open and target=_blank from an isolated tab stay in its container.
   assert.match(native, /QueueOpenInNewTab\(target_url\.ToWString\(\), !background,\s*containerId_\)/);
 });
