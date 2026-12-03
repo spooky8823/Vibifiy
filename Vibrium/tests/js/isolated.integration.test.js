@@ -1,69 +1,75 @@
 'use strict';
-// Guard the wiring between the designed picker, the new-tab document, the
-// three-dots menu, the Isolation settings page and CEF.
+// Guard the wiring of isolated containers: the container chip in the toolbar,
+// how tabs pick their container, the three-dots menu, the Isolation settings
+// page and the (removed) new-tab flowchart.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..', '..');
-const html = fs.readFileSync(path.join(root, 'html', 'newtab.html'), 'utf8');
-const page = fs.readFileSync(path.join(root, 'js', 'newtab.js'), 'utf8');
-const picker = fs.readFileSync(path.join(root, 'js', 'isolated.js'), 'utf8');
-const native = fs.readFileSync(path.join(root, 'c++', 'main.cc'), 'utf8');
-
-test('new-tab page loads the isolated picker stylesheet and script', () => {
-  assert.match(html, /\.\.\/css\/isolated\.css/);
-  assert.match(html, /\.\.\/js\/isolated\.js/);
-  assert.ok(html.indexOf('../js/newtab.js') < html.indexOf('../js/isolated.js'),
-    'tile rendering must run before the picker attaches');
-});
-
-test('shortcut tiles expose their website URL and label to the picker', () => {
-  assert.match(page, /el\.dataset\.url\s*=\s*app\.url/);
-  assert.match(page, /el\.dataset\.name\s*=\s*app\.name/);
-  assert.match(picker, /querySelectorAll\('\.app-item'\)/);
-});
-
-test('only websites in a container get a hover picker; original-only shortcut still navigates', () => {
-  assert.match(picker, /tile\.classList\.toggle\('has-iso', list\.length > 0\)/);
-  assert.match(picker, /hasContainers: function \(url\) \{ return containersFor\(url\)\.length > 0; \}/);
-  assert.match(page, /if\(window\.vibriumIsolated && window\.vibriumIsolated\.hasContainers\(url\)\)return;/);
-  assert.match(page, /window\.location\.href=url/);
-});
-
-test('once isolated profiles exist, Original and isolated nodes are clickable branches', () => {
-  assert.match(picker, /\[\{ original: true \}\]\.concat\(list\.map/);
-  assert.match(picker, /el\('span', 'iso-name', 'Original'\)/);
-  assert.match(picker, /branch\.original \? '#22c55e'/);
-  assert.match(picker, /node\.addEventListener\('click', function \(\) \{ api\.navigate\(view\.url\); \}\)/);
-  assert.doesNotMatch(picker, /main\.addEventListener\('click'/);
-  assert.match(picker, /layoutFlow\(branches\.length, 3\)/);
-});
-
-test('the tile context menu says Isolated and opens the container card', () => {
-  assert.doesNotMatch(page, /vibrium:\/\/parallel\/menu/);
-  assert.match(page, /window\.vibriumIsolated\.openFor/);
-  assert.match(html, /onclick="ctxIsolated\(\)"> Isolated </);
-  assert.match(page, /function ctxIsolated\(\)/);
-});
-
-test('native backend sends containers to new-tab pages and handles picker actions', () => {
-  assert.match(native, /window\.vibriumIsolated\)\{window\.vibriumIsolated\.update\(/);
-  assert.match(native, /PushIsolatedContainersToTab\(tabId\)/);
-  assert.match(native, /QueueIsolatedAction\(popupUrl\)/);
-  for (const action of ['new', 'adopt', 'rename', 'removesite', 'manage', 'open']) {
-    assert.ok(native.includes('action == L"' + action + '"'), action + ' action');
-  }
-  assert.ok(!native.includes('action == L"delete"'), 'deleting containers happens in Settings');
-  assert.ok(native.includes('\\"sites\\":['), 'each container is sent with its websites');
-});
-
 const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
+const html = read('html', 'newtab.html');
+const page = read('js', 'newtab.js');
+const native = read('c++', 'main.cc');
 const search = read('c++', 'searchengine.cc');
+const searchHeader = read('c++', 'searchengine.h');
 const settingsPage = read('c++', 'settings_page.cc');
 const isolation = read('c++', 'settings', 'settings_isolation.cc');
 const cmake = read('CMakeLists.txt');
+
+test('the new-tab flowchart is gone: no picker script, styles, hooks or requests', () => {
+  assert.ok(!fs.existsSync(path.join(root, 'js', 'isolated.js')));
+  assert.ok(!fs.existsSync(path.join(root, 'css', 'isolated.css')));
+  assert.ok(!/isolated\.(js|css)/.test(html));
+  assert.ok(!/vibriumIsolated|ctxIsolated/.test(page + html));
+  assert.ok(!/vibrium:\/\/isolated\//.test(native), 'no page-to-browser isolation requests');
+  assert.ok(!/PushIsolatedContainersToTab|HandleIsolatedAction|kIsolatedActionMessage/.test(native));
+  // Shortcuts simply open in the tab they were clicked in.
+  assert.match(page, /function openShortcut\(url\)\{\s*if\(!url\)return;\s*window\.location\.href=url;\s*\}/);
+});
+
+test('the toolbar has a container chip left of the three dots', () => {
+  assert.match(searchHeader, /void SetIsolationChip\(/);
+  assert.match(searchHeader, /void SetChipMenu\(/);
+  assert.match(search, /client\.right - kGearAreaWidth/, 'chip sits against the three-dots area');
+  assert.match(search, /int SearchEngine::RightReserve\(\) const \{\s*return \(dlVisible_ \? kIndicatorWidth : 0\) \+ ChipSpace\(\);/,
+    'the address pill gives up room for the chip');
+  assert.match(search, /self->PointInChip\(x, y\)/, 'clicking the chip opens the dropdown');
+  assert.match(search, /entry->checked/, 'the container in use is ticked in the list');
+});
+
+test('the chip dropdown lists Normal, New Isolation, then the containers', () => {
+  const build = native.slice(native.indexOf('BuildChipMenu()'));
+  const normal = build.indexOf('L"Normal"');
+  const created = build.indexOf('L"New Isolation"');
+  const listed = build.indexOf('IsolatedContainers::Get().All()');
+  assert.ok(normal > 0 && normal < created && created < listed,
+    'order: Normal, New Isolation, containers');
+  assert.match(native, /SetChipMenu\(/);
+});
+
+test('picking a container never disturbs the tabs that are already open', () => {
+  const body = native.slice(native.indexOf('void SwitchContainer('),
+                            native.indexOf('// ---- The "Isolation" submenu'));
+  // A blank new tab page is replaced; anything else gets a NEW tab beside it.
+  assert.match(body, /IsNewTabPageUrl\(active->url\)/);
+  assert.match(body, /CreateTab\(GetNewTabUrl\(\), L"New Tab", kPageNone, true, id\)/);
+  assert.match(body, /kCloseTabMessage/);
+  assert.ok(!/->browser->|SetContainer|containerId = /.test(body),
+    'no existing tab has its container changed');
+});
+
+test('new tabs open in the container in use, and the chip follows the tab on screen', () => {
+  assert.match(native, /void CreateNewTab\(\) \{\s*CreateTab\(GetNewTabUrl\(\), L"New Tab", kPageNone, true,\s*ValidCurrentContainer\(\)\);/);
+  assert.match(native, /UpdateAddressBar\(\);\s*SyncContainerFromActiveTab\(\);/, 'selecting a tab updates the chip');
+  // Links, window.open and target=_blank from an isolated tab stay in its container.
+  assert.match(native, /QueueOpenInNewTab\(target_url\.ToWString\(\), !background,\s*containerId_\)/);
+});
+
+test('websites visited in a container are listed in it automatically', () => {
+  assert.match(native, /AddSite\(tab->containerId, url\)/);
+});
 
 test('the three-dots menu has an "Isolation" row that expands to the containers', () => {
   assert.match(search, /label = L"Isolation"/);

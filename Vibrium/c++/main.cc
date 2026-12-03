@@ -93,8 +93,6 @@ constexpr UINT kOpenTabMessage = WM_APP + 2;
 constexpr UINT kReapRetiredMessage = WM_APP + 3;
 // wParam = tab id: close a blank tab that only existed to start a download.
 constexpr UINT kCloseTabMessage = WM_APP + 4;
-// lParam = std::wstring* containing a vibrium://isolated/<action> request.
-constexpr UINT kIsolatedActionMessage = WM_APP + 6;
 class MainWindow;
 constexpr ULONG_PTR kNewWindowCopyData = 0x56494252; // 'VIBR'
 extern int gMainWindowCount;
@@ -1267,6 +1265,10 @@ public:
         searchBar_->SetIsolatedMenu(
             [this]() { return BuildIsolationMenu(); },
             [this](int index) { HandleIsolationChoice(index); });
+        searchBar_->SetChipMenu(
+            [this]() { return BuildChipMenu(); },
+            [this](int index) { HandleChipChoice(index); });
+        UpdateIsolationChip();
 
         searchBar_->SetOnNavigation([this](int action) {
             TabRecord* tab = GetActiveTab();
@@ -1450,86 +1452,6 @@ public:
         tabBar_->SetTabBadge(index, RGB(r, g, b));
     }
 
-    // Queue isolated-container actions from CEF callbacks; mutate state later
-    // on the browser UI thread, never inside the popup callback.
-    void QueueIsolatedAction(const std::wstring& requestUrl) {
-        if (!hwnd_ || closeRequested_) return;
-        auto* request = new std::wstring(requestUrl);
-        if (!PostMessageW(hwnd_, kIsolatedActionMessage, 0,
-                          reinterpret_cast<LPARAM>(request))) delete request;
-    }
-
-    static std::wstring JsonQuote(const std::wstring& value) {
-        std::wstring out = L"\"";
-        const wchar_t* hex = L"0123456789abcdef";
-        for (wchar_t ch : value) {
-            switch (ch) {
-                case L'\\': out += L"\\\\"; break;
-                case L'"': out += L"\\\""; break;
-                case L'\b': out += L"\\b"; break;
-                case L'\f': out += L"\\f"; break;
-                case L'\n': out += L"\\n"; break;
-                case L'\r': out += L"\\r"; break;
-                case L'\t': out += L"\\t"; break;
-                default:
-                    if (ch < 0x20) {
-                        out += L"\\u00";
-                        out += hex[(ch >> 4) & 0x0f];
-                        out += hex[ch & 0x0f];
-                    } else out += ch;
-            }
-        }
-        out += L'"';
-        return out;
-    }
-
-    // {"containers":[{"id","name","color","sites":["host",...]}]}
-    std::wstring IsolatedContainersJson() const {
-        std::wstring json = L"{\"containers\":[";
-        bool first = true;
-        for (const IsolatedContainer& container : IsolatedContainers::Get().All()) {
-            if (!first) json += L',';
-            first = false;
-            int red = 0, green = 0, blue = 0;
-            IsolatedContainers::ColorRgb(container.colorIndex, &red, &green, &blue);
-            const wchar_t* digits = L"0123456789abcdef";
-            std::wstring color = L"#";
-            for (int value : {red, green, blue}) {
-                color += digits[(value >> 4) & 0x0f];
-                color += digits[value & 0x0f];
-            }
-            const std::wstring id(container.id.begin(), container.id.end());
-            json += L"{\"id\":" + JsonQuote(id) +
-                    L",\"name\":" + JsonQuote(container.name) +
-                    L",\"color\":" + JsonQuote(color) + L",\"sites\":[";
-            for (size_t i = 0; i < container.sites.size(); ++i) {
-                if (i) json += L',';
-                json += JsonQuote(container.sites[i]);
-            }
-            json += L"]}";
-        }
-        json += L"]}";
-        return json;
-    }
-
-    void PushIsolatedContainersToTab(int tabId) {
-        TabRecord* tab = FindTab(tabId);
-        if (!tab || !tab->browser || tab->internalPage || !IsNewTabPageUrl(tab->url)) return;
-        CefRefPtr<CefFrame> frame = tab->browser->GetMainFrame();
-        if (!frame) return;
-        const std::wstring script =
-            L"if(window.vibriumIsolated){window.vibriumIsolated.update(" +
-            IsolatedContainersJson() + L");}";
-        frame->ExecuteJavaScript(script, frame->GetURL(), 0);
-    }
-
-    void RefreshIsolatedContainersPages() {
-        for (const TabRecord& tab : tabs_) {
-            if (tab.browser && !tab.internalPage && IsNewTabPageUrl(tab.url))
-                PushIsolatedContainersToTab(tab.id);
-        }
-    }
-
     // Closes every tab of this window that runs in the container, so nothing
     // keeps the container's files open while they are deleted.
     void CloseContainerTabs(const std::string& id) {
@@ -1549,7 +1471,7 @@ public:
         if (!store.Find(id) || closeRequested_) return;
         const std::wstring normalized = IsolatedContainers::NormalizeSiteUrl(site);
         if (normalized.empty()) return;
-        if (store.AddSite(id, normalized)) RefreshIsolatedContainersPages();
+        store.AddSite(id, normalized);
         CreateTab(normalized, L"New Tab", kPageNone, true, id);
     }
 
@@ -1562,85 +1484,132 @@ public:
     void InstallIsolationHooks() {
         IsolationHooks& hooks = GetIsolationHooks();
         hooks.closeTabs = [this](const std::string& id) { CloseContainerTabs(id); };
-        hooks.changed = [this]() { RefreshIsolatedContainersPages(); };
+        hooks.changed = [this]() { UpdateIsolationChip(); };
         hooks.openSite = [this](const std::string& id, const std::wstring& host) {
             OpenInContainer(id, L"https://" + host);
         };
     }
 
-    // Requests from the new tab page (vibrium://isolated/<action>?...).
-    void HandleIsolatedAction(const std::wstring& requestUrl) {
-        const std::wstring prefix = L"vibrium://isolated/";
-        if (requestUrl.compare(0, prefix.size(), prefix) != 0) return;
-        const size_t queryAt = requestUrl.find(L'?', prefix.size());
-        const std::wstring action = requestUrl.substr(prefix.size(),
-            queryAt == std::wstring::npos ? std::wstring::npos : queryAt - prefix.size());
-        auto parameter = [&](const std::wstring& key) {
-            if (queryAt == std::wstring::npos) return std::wstring();
-            const std::wstring needle = key + L"=";
-            size_t at = requestUrl.find(needle, queryAt + 1);
-            if (at == std::wstring::npos) return std::wstring();
-            at += needle.size();
-            const size_t end = requestUrl.find(L'&', at);
-            return IsolatedContainers::PercentDecode(requestUrl.substr(at,
-                end == std::wstring::npos ? std::wstring::npos : end - at));
-        };
-        const std::wstring idWide = parameter(L"id");
-        std::string id;
-        for (wchar_t ch : idWide) {
-            if (ch > 0x7f) return;
-            id.push_back(static_cast<char>(ch));
+    // ---- The container chip (top right of the toolbar) ----
+    // currentContainer_ is the isolated container this window is "in": the one
+    // the active tab runs in, and the one new tabs open in. "" is the normal
+    // profile. Picking another one never touches the tabs that are already
+    // open; they keep the storage they were created with.
+
+    std::string ValidCurrentContainer() const {
+        return IsolatedContainers::Get().Find(currentContainer_)
+                   ? currentContainer_
+                   : std::string();
+    }
+
+    void UpdateIsolationChip() {
+        if (!searchBar_) return;
+        currentContainer_ = ValidCurrentContainer();  // it may have been removed
+        std::wstring label = L"Normal";
+        COLORREF color = RGB(150, 150, 158);
+        if (const IsolatedContainer* container =
+                IsolatedContainers::Get().Find(currentContainer_)) {
+            label = container->name;
+            int r = 0, g = 0, b = 0;
+            IsolatedContainers::ColorRgb(container->colorIndex, &r, &g, &b);
+            color = RGB(r, g, b);
         }
-        IsolatedContainers& store = IsolatedContainers::Get();
-        const std::wstring site = parameter(L"u");
-        if (action == L"new") {
-            // A new container for this website (it is not opened yet).
-            if (IsolatedContainers::HostFromUserText(site).empty()) return;
-            const IsolatedContainer created = store.Create(parameter(L"name"));
-            if (created.id.empty()) return;
-            store.AddSite(created.id, site);
-            RefreshIsolatedContainersPages();
-        } else if (action == L"adopt") {
-            // Put this website in an existing container and open it there.
-            OpenInContainer(id, site);
-        } else if (action == L"rename") {
-            if (store.Rename(id, parameter(L"name"))) RefreshIsolatedContainersPages();
-        } else if (action == L"removesite") {
-            ConfirmAndRemoveSite(id, IsolatedContainers::HostFromUserText(site));
-        } else if (action == L"manage") {
-            ShowIsolationSettings();
-        } else if (action == L"open") {
-            const IsolatedContainer* container = store.Find(id);
-            if (!container) return;
-            const std::wstring host = IsolatedContainers::HostFromUserText(site);
-            if (!host.empty() && container->HasSite(host)) {
-                OpenInContainer(id, IsolatedContainers::NormalizeSiteUrl(site));
-            } else if (!container->sites.empty()) {
-                OpenInContainer(id, L"https://" + container->sites.front());
+        searchBar_->SetIsolationChip(label, color);
+    }
+
+    // The chip follows the tab on screen. Built-in pages (Settings, History)
+    // belong to no container, so the chip keeps showing what it showed.
+    void SyncContainerFromActiveTab() {
+        const TabRecord* tab = GetActiveTab();
+        if (tab && !tab->internalPage) currentContainer_ = tab->containerId;
+        UpdateIsolationChip();
+    }
+
+    // Dropdown rows: Normal, New Isolation, then every container.
+    std::vector<SearchEngine::IsolatedMenuEntry> BuildChipMenu() {
+        using Entry = SearchEngine::IsolatedMenuEntry;
+        std::vector<Entry> entries;
+        chipMenuIds_.clear();
+        chipMenuKinds_.clear();
+        auto add = [&](Entry::Kind kind, std::wstring label, COLORREF color,
+                       const std::string& containerId, bool checked) {
+            entries.push_back({kind, std::move(label), color, checked});
+            chipMenuKinds_.push_back(kind);
+            chipMenuIds_.push_back(containerId);
+        };
+        const std::string current = ValidCurrentContainer();
+        add(Entry::Kind::kOpen, L"Normal", RGB(150, 150, 158), std::string(),
+            current.empty());
+        add(Entry::Kind::kNew, L"New Isolation", RGB(245, 245, 247),
+            std::string(), false);
+        for (const IsolatedContainer& container :
+             IsolatedContainers::Get().All()) {
+            int r = 0, g = 0, b = 0;
+            IsolatedContainers::ColorRgb(container.colorIndex, &r, &g, &b);
+            add(Entry::Kind::kOpen, container.name, RGB(r, g, b), container.id,
+                container.id == current);
+        }
+        add(Entry::Kind::kManage, L"Manage containers\u2026",
+            RGB(245, 245, 247), std::string(), false);
+        return entries;
+    }
+
+    void HandleChipChoice(int index) {
+        if (closeRequested_ || index < 0 ||
+            index >= static_cast<int>(chipMenuKinds_.size())) {
+            return;
+        }
+        using Kind = SearchEngine::IsolatedMenuEntry::Kind;
+        const std::string id = chipMenuIds_[static_cast<size_t>(index)];
+        switch (chipMenuKinds_[static_cast<size_t>(index)]) {
+            case Kind::kOpen:
+                SwitchContainer(id);
+                break;
+            case Kind::kNew: {
+                std::wstring name;
+                if (!PromptForName(hwnd_, L"New Isolation",
+                                   L"Name this isolation (for example Work or Personal)",
+                                   L"", Theme::Accent(), &name, 40, L"Create")) {
+                    return;
+                }
+                const IsolatedContainer created =
+                    IsolatedContainers::Get().Create(name);
+                if (created.id.empty()) return;
+                SwitchContainer(created.id);
+                break;
             }
+            case Kind::kManage:
+                ShowIsolationSettings();
+                break;
+            case Kind::kInfo:
+                break;
         }
     }
 
-    // Takes one website out of a container, with its cookies and saved
-    // passwords. Used by the new tab page's menu; Settings has its own dialogs.
-    void ConfirmAndRemoveSite(const std::string& id, const std::wstring& host) {
-        IsolatedContainers& store = IsolatedContainers::Get();
-        const IsolatedContainer* container = store.Find(id);
-        if (!container || host.empty() || !container->HasSite(host)) return;
-        const std::wstring name = container->name;
-        const std::wstring message =
-            L"Remove " + host + L" from \u201C" + name + L"\u201D?\n\n"
-            L"Its cookies and saved passwords in this container are deleted "
-            L"too, and the website is taken out of the list.";
-        if (MessageBoxW(hwnd_, message.c_str(), L"Remove website",
-                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) {
+    // Makes `id` the container this window uses from now on.
+    //  - A blank new tab page is replaced by a fresh one in that container, so
+    //    typing a website there opens it in the chosen container.
+    //  - Any other tab (a real page, Settings...) is left exactly as it is:
+    //    a new tab page is opened in the chosen container next to it.
+    // Other tabs, and the containers they run in, are never disturbed.
+    void SwitchContainer(const std::string& id) {
+        if (closeRequested_) return;
+        const TabRecord* active = GetActiveTab();
+        const bool blank = active && !active->internalPage &&
+                           IsNewTabPageUrl(active->url);
+        if (blank && active->containerId == id) {
+            currentContainer_ = id;
+            UpdateIsolationChip();
             return;
         }
-        PasswordStore::Get().RemoveForHost(
-            std::wstring(id.begin(), id.end()), host);
-        store.RemoveSite(id, host);
-        ClearContainerCookies(id, host, [](bool, int) {});
-        RefreshIsolatedContainersPages();
+        const int replaceTabId = blank ? active->id : -1;  // `active` dies below
+        currentContainer_ = id;
+        CreateTab(GetNewTabUrl(), L"New Tab", kPageNone, true, id);
+        if (replaceTabId >= 0 && hwnd_) {
+            PostMessageW(hwnd_, kCloseTabMessage,
+                         static_cast<WPARAM>(replaceTabId), 0);
+        }
+        UpdateIsolationChip();
     }
 
     // ---- The "Isolation" submenu of the three-dots menu ----
@@ -1713,7 +1682,7 @@ public:
                 const IsolatedContainer created =
                     IsolatedContainers::Get().Create(name);
                 if (created.id.empty()) return;
-                RefreshIsolatedContainersPages();
+                UpdateIsolationChip();
                 if (site.empty()) {
                     ShowIsolationSettings();  // nothing to open: let them add sites
                 } else {
@@ -1734,7 +1703,8 @@ public:
     // --------------------------------------------------------
 
     void CreateNewTab() {
-        CreateTab(GetNewTabUrl(), L"New Tab", kPageNone);
+        CreateTab(GetNewTabUrl(), L"New Tab", kPageNone, true,
+                  ValidCurrentContainer());
     }
 
     // Opens `url` in a new tab of this window (links, target=_blank,
@@ -1973,6 +1943,7 @@ public:
         tabBar_->SetActiveTab(index);
 
         UpdateAddressBar();
+        SyncContainerFromActiveTab();
 
         if (selected.internalPage) {
             ShowInternalPage(selected.internalPage);
@@ -2351,11 +2322,6 @@ public:
             }
         }
 
-        if (TabRecord* loaded = FindTab(tabId)) {
-            if (!loaded->internalPage && IsNewTabPageUrl(loaded->url))
-                PushIsolatedContainersToTab(tabId);
-        }
-
         if (tabId != GetActiveTabId() || !searchBar_) return;
         TabRecord* tab = GetActiveTab();
         if (tab && !tab->internalPage && IsNewTabPageUrl(tab->url)) {
@@ -2403,6 +2369,13 @@ public:
         }
 
         tab->url = url;
+
+        // A website visited inside a container is listed in it (shown in
+        // Settings > Isolation). Does nothing for non-http(s) pages or sites
+        // already listed.
+        if (!tab->containerId.empty()) {
+            IsolatedContainers::Get().AddSite(tab->containerId, url);
+        }
 
         // Clear the previous site's icon while the new page is loading.
         // A fresh favicon callback will replace the fallback when available.
@@ -3185,13 +3158,6 @@ private:
             return 0;
         }
 
-        case kIsolatedActionMessage: {
-            std::unique_ptr<std::wstring> request(
-                reinterpret_cast<std::wstring*>(lParam));
-            if (request && !self->closeRequested_) self->HandleIsolatedAction(*request);
-            return 0;
-        }
-
         case WM_DESTROY:
             KillTimer(hwnd, kMemoryTimer);
             KillTimer(hwnd, kPasswordPromptTimer);
@@ -3310,6 +3276,12 @@ private:
 
     // The rows of the three-dots menu's Isolation submenu as last built (see
     // BuildIsolationMenu): the container id, the kind and the page's address.
+    // The container this window is in (see UpdateIsolationChip), and the rows
+    // of the chip's dropdown as last built.
+    std::string currentContainer_;
+    std::vector<std::string> chipMenuIds_;
+    std::vector<SearchEngine::IsolatedMenuEntry::Kind> chipMenuKinds_;
+
     std::vector<std::string> isolationMenuIds_;
     std::vector<SearchEngine::IsolatedMenuEntry::Kind> isolationMenuKinds_;
     std::wstring isolationMenuSite_;
@@ -3479,13 +3451,6 @@ bool BrowserClient::OnBeforePopup(
     bool* no_javascript_access) {
 
     const std::wstring popupUrl = target_url.ToWString();
-
-    // Only the built-in new-tab page may issue isolated-container actions.
-    if (popupUrl.compare(0, 19, L"vibrium://isolated/") == 0) {
-        if (frame && owner_->IsNewTabPageUrl(frame->GetURL().ToWString()))
-            owner_->QueueIsolatedAction(popupUrl);
-        return true;
-    }
 
     // Google / Apple sign-in needs a real popup (window.opener). Give it a
     // Vibrium-branded window instead of CEF's default one.

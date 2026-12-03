@@ -652,14 +652,11 @@ function ntGo(){
 let apps=JSON.parse(localStorage.getItem('appsV2')||'[]');
 function save(){localStorage.setItem('appsV2',JSON.stringify(apps));}
 
-// Open a shortcut. It opens the normal profile immediately unless the website
-// is already in an isolated container.
+// Open a shortcut in this tab. Which isolated container (or the normal
+// profile) it runs in is decided by the container this tab was opened in,
+// chosen with the dropdown at the top right of the browser.
 function openShortcut(url){
   if(!url)return;
-  // With only the original profile, the shortcut behaves normally.
-  // Once the website is in an isolated container, require an explicit choice in
-  // the hover flowchart (Original or one of its containers).
-  if(window.vibriumIsolated && window.vibriumIsolated.hasContainers(url))return;
   window.location.href=url;
 }
 
@@ -1153,24 +1150,6 @@ function ctxOpen(){
     if(ctxIdx!==null&&!apps[ctxIdx].folder)openShortcut(apps[ctxIdx].url);
   }
   ctxMenu.dataset.mode='';
-}
-// "Isolated": open the isolated-containers card (pick a container or make one).
-function ctxIsolated(){
-  let app=null, anchor=null;
-  if(ctxMenu.dataset.mode==='folder'){
-    if(folderCtxIdx!==null&&openFolderIdx!==null){
-      app=apps[openFolderIdx].items[folderCtxIdx];
-      anchor=document.querySelector('.app-item[data-i="'+openFolderIdx+'"]');
-    }
-  } else if(ctxIdx!==null&&!apps[ctxIdx].folder){
-    app=apps[ctxIdx];
-    anchor=document.querySelector('.app-item[data-i="'+ctxIdx+'"]');
-  }
-  ctxMenu.dataset.mode='';
-  if(!app||!app.url)return;
-  if(window.vibriumIsolated){
-    window.vibriumIsolated.openFor({url:app.url,name:app.name||'',icon:''},anchor||{x:window.innerWidth/2,y:window.innerHeight/2},'view');
-  }
 }
 function ctxEdit(){
   if(ctxMenu.dataset.mode==='folder'){

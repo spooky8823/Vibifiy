@@ -37,7 +37,6 @@
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
-#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -308,45 +307,6 @@ class IsolatedContainers {
     return out;
   }
 
-  // "vibrium://isolated/rename?id=p1&name=Work%20Account" -> "rename".
-  static std::wstring ActionOf(const std::wstring& url) {
-    const std::wstring prefix = L"vibrium://isolated/";
-    if (url.compare(0, prefix.size(), prefix) != 0) return L"";
-    const size_t end = url.find_first_of(L"?#", prefix.size());
-    return Lower(url.substr(
-        prefix.size(),
-        end == std::wstring::npos ? std::wstring::npos
-                                  : end - prefix.size()));
-  }
-
-  // The ?key=value&... part of an address, with every value percent-decoded.
-  static std::map<std::wstring, std::wstring> ParseQuery(
-      const std::wstring& url) {
-    std::map<std::wstring, std::wstring> values;
-    const size_t question = url.find(L'?');
-    if (question == std::wstring::npos) return values;
-    const size_t hash = url.find(L'#', question);
-    const std::wstring query = url.substr(
-        question + 1,
-        hash == std::wstring::npos ? std::wstring::npos : hash - question - 1);
-    size_t position = 0;
-    while (position <= query.size()) {
-      size_t amp = query.find(L'&', position);
-      if (amp == std::wstring::npos) amp = query.size();
-      const std::wstring piece = query.substr(position, amp - position);
-      if (!piece.empty()) {
-        const size_t equals = piece.find(L'=');
-        const std::wstring key =
-            equals == std::wstring::npos ? piece : piece.substr(0, equals);
-        const std::wstring value =
-            equals == std::wstring::npos ? L"" : piece.substr(equals + 1);
-        values[PercentDecode(key)] = PercentDecode(value);
-      }
-      position = amp + 1;
-    }
-    return values;
-  }
-
   // Tab badge colours (R, G, B). Chosen to stay clear of the red accent.
   static constexpr int kColorCount = 8;
   static void ColorRgb(int index, int* r, int* g, int* b) {
@@ -402,25 +362,6 @@ class IsolatedContainers {
     if (url.empty()) return url;
     if (url.find(L"://") == std::wstring::npos) url = L"https://" + url;
     return url;
-  }
-
-  // Decodes %XX escapes (as produced by JavaScript's encodeURIComponent).
-  static std::wstring PercentDecode(const std::wstring& in) {
-    std::string bytes;
-    for (size_t i = 0; i < in.size(); ++i) {
-      const wchar_t c = in[i];
-      if (c == L'%' && i + 2 < in.size() && HexValue(in[i + 1]) >= 0 &&
-          HexValue(in[i + 2]) >= 0) {
-        bytes += static_cast<char>(HexValue(in[i + 1]) * 16 +
-                                   HexValue(in[i + 2]));
-        i += 2;
-      } else if (c < 0x80) {
-        bytes += static_cast<char>(c);
-      } else {
-        bytes += ToUtf8(std::wstring(1, c));
-      }
-    }
-    return FromUtf8(bytes);
   }
 
   static std::string ToUtf8(const std::wstring& text) {
@@ -494,13 +435,6 @@ class IsolatedContainers {
   static std::wstring Lower(std::wstring text) {
     for (wchar_t& ch : text) ch = static_cast<wchar_t>(std::towlower(ch));
     return text;
-  }
-
-  static int HexValue(wchar_t c) {
-    if (c >= L'0' && c <= L'9') return c - L'0';
-    if (c >= L'a' && c <= L'f') return 10 + (c - L'a');
-    if (c >= L'A' && c <= L'F') return 10 + (c - L'A');
-    return -1;
   }
 
   static bool SplitUrl(const std::wstring& url, std::wstring* scheme,

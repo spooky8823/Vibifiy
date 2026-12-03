@@ -53,6 +53,12 @@ constexpr COLORREF kGearHoverFill = RGB(52, 52, 58);
 constexpr int kNavIconSize = 22;     // back / home / forward PNGs
 constexpr int kReloadIconSize = 16;  // refresh.png is 16x16: draw it 1:1
 constexpr int kMoreIconSize = 22;    // three-dots PNG
+// Container chip (dot + name + chevron) left of the three dots.
+constexpr int kChipHeight = 30;
+constexpr int kChipPad = 12;
+constexpr int kChipDot = 11;
+constexpr int kChipMaxText = 110;
+constexpr int kChipGap = 6;
 constexpr int kMenuWidth = 170;
 constexpr int kMenuItemHeight = 36;
 constexpr UINT kMenuSettingsId = 2001;
@@ -594,7 +600,8 @@ POINT SearchEngine::ButtonCenter(int index, const RECT& client) const {
         return POINT{kNavCenters[index], client.bottom / 2};
     }
     if (index == 5) {
-        return POINT{client.right - kGearAreaWidth - kIndicatorWidth / 2 - 2,
+        return POINT{client.right - kGearAreaWidth - ChipSpace() -
+                         kIndicatorWidth / 2 - 2,
                      client.bottom / 2};
     }
     const RECT gear = GearRect(client);
@@ -643,7 +650,77 @@ void SearchEngine::StepHover() {
 }
 
 int SearchEngine::RightReserve() const {
-    return dlVisible_ ? kIndicatorWidth : 0;
+    return (dlVisible_ ? kIndicatorWidth : 0) + ChipSpace();
+}
+
+int SearchEngine::ChipSpace() const {
+    return chipWidth_ > 0 ? chipWidth_ + kChipGap : 0;
+}
+
+RECT SearchEngine::ChipRect(const RECT& client) const {
+    const int right = client.right - kGearAreaWidth;
+    const int top = (client.bottom - kChipHeight) / 2;
+    return RECT{right - chipWidth_, top, right, top + kChipHeight};
+}
+
+bool SearchEngine::PointInChip(int x, int y) const {
+    if (!hwnd_ || chipWidth_ <= 0) return false;
+    RECT client{};
+    GetClientRect(hwnd_, &client);
+    const RECT chip = ChipRect(client);
+    const POINT point{x, y};
+    return PtInRect(&chip, point) != FALSE;
+}
+
+void SearchEngine::SetIsolationChip(const std::wstring& label, COLORREF color) {
+    chipLabel_ = label;
+    chipColor_ = color;
+    int textWidth = static_cast<int>(label.size()) * 8;  // before a window exists
+    if (hwnd_) {
+        if (HDC dc = GetDC(hwnd_)) {
+            HGDIOBJ oldFont = SelectObject(dc, font_);
+            SIZE extent{};
+            if (GetTextExtentPoint32W(dc, label.c_str(),
+                                      static_cast<int>(label.size()), &extent)) {
+                textWidth = extent.cx;
+            }
+            SelectObject(dc, oldFont);
+            ReleaseDC(hwnd_, dc);
+        }
+    }
+    // pad + dot + gap + text + gap + chevron + pad
+    chipWidth_ = kChipPad + kChipDot + 8 + std::min(textWidth, kChipMaxText) +
+                 10 + 10 + kChipPad;
+    if (hwnd_) {
+        LayoutControls();  // the address pill gives up / takes back the room
+        InvalidateRect(hwnd_, nullptr, TRUE);
+    }
+}
+
+void SearchEngine::SetChipMenu(IsolatedMenuProvider provider,
+                               IsolatedChoiceCallback onChoice) {
+    chipProvider_ = std::move(provider);
+    onChipChoice_ = std::move(onChoice);
+}
+
+void SearchEngine::ShowChipMenu() {
+    if (!hwnd_ || !chipProvider_) return;
+    const std::vector<IsolatedMenuEntry> entries = chipProvider_();
+    if (entries.empty()) return;
+
+    RECT client{};
+    GetClientRect(hwnd_, &client);
+    const RECT chip = ChipRect(client);
+    POINT anchor{chip.right, chip.bottom + 4};
+    ClientToScreen(hwnd_, &anchor);
+
+    chipOpen_ = true;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    const int chosen = ShowIsolatedMenu(entries, &anchor, /*alignRight=*/true);
+    chipOpen_ = false;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+
+    if (chosen >= 0 && onChipChoice_) onChipChoice_(chosen);
 }
 
 void SearchEngine::SetOnDownloadIndicator(SettingsCallback callback) {
@@ -797,6 +874,53 @@ void SearchEngine::Paint(HDC hdc) {
         }
     }
 
+    // Container chip: dot + name + chevron.
+    if (chipWidth_ > 0) {
+        const RECT chip = ChipRect(client);
+        const bool lit = chipHot_ || chipOpen_;
+        HBRUSH chipBrush = CreateSolidBrush(lit ? kGearHoverFill : kPillColor);
+        HPEN chipPen = CreatePen(PS_SOLID, 1, kPillBorder);
+        HGDIOBJ oldBrush = SelectObject(hdc, chipBrush);
+        HGDIOBJ oldPen = SelectObject(hdc, chipPen);
+        RoundRect(hdc, chip.left, chip.top, chip.right, chip.bottom,
+                  kChipHeight, kChipHeight);
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(chipBrush);
+        DeleteObject(chipPen);
+
+        const int midY = (chip.top + chip.bottom) / 2;
+        const int dotX = chip.left + kChipPad + kChipDot / 2;
+        HBRUSH dotBrush = CreateSolidBrush(chipColor_);
+        HPEN noPen = static_cast<HPEN>(GetStockObject(NULL_PEN));
+        oldBrush = SelectObject(hdc, dotBrush);
+        oldPen = SelectObject(hdc, noPen);
+        Ellipse(hdc, dotX - kChipDot / 2, midY - kChipDot / 2,
+                dotX + kChipDot / 2 + 1, midY + kChipDot / 2 + 1);
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(dotBrush);
+
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, kTextColor);
+        HGDIOBJ oldFont = SelectObject(hdc, font_);
+        RECT textRect{chip.left + kChipPad + kChipDot + 8, chip.top,
+                      chip.right - kChipPad - 20, chip.bottom};
+        DrawTextW(hdc, chipLabel_.c_str(), -1, &textRect,
+                  DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX |
+                  DT_END_ELLIPSIS);
+        SelectObject(hdc, oldFont);
+
+        HPEN arrowPen = CreatePen(PS_SOLID, 2, kTextColor);
+        oldPen = SelectObject(hdc, arrowPen);
+        const int arrowX = chip.right - kChipPad - 5;
+        MoveToEx(hdc, arrowX - 4, midY - 2, nullptr);
+        LineTo(hdc, arrowX, midY + 2);
+        LineTo(hdc, arrowX + 5, midY - 3);
+        SelectObject(hdc, oldPen);
+        DeleteObject(arrowPen);
+    }
+
     const RECT gear = GearRect(client);
 
     // "More" button: three dots (3dots.png) that open a small menu.
@@ -913,7 +1037,7 @@ void SearchEngine::ShowMoreMenu() {
 
 int SearchEngine::ShowIsolatedMenu(
     const std::vector<IsolatedMenuEntry>& entries,
-    const POINT* screenAnchor) {
+    const POINT* screenAnchor, bool alignRight) {
 
     if (!hwnd_ || entries.empty()) return -1;
 
@@ -943,6 +1067,7 @@ int SearchEngine::ShowIsolatedMenu(
     UINT alignment = TPM_LEFTALIGN;
     if (screenAnchor) {
         anchor = *screenAnchor;
+        if (alignRight) alignment = TPM_RIGHTALIGN;
     } else {
         RECT client{};
         GetClientRect(hwnd_, &client);
@@ -1094,7 +1219,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                         static_cast<int>(entry->label.size()), &extent);
                     SelectObject(measureDC, oldFont);
                     ReleaseDC(hwnd, measureDC);
-                    const int wanted = 44 + extent.cx + 24;
+                    const int wanted = 44 + extent.cx + 24 + 22;  // + room for the tick
                     item->itemWidth = static_cast<UINT>(
                         std::min(360, std::max(static_cast<int>(kMenuWidth),
                                                wanted)));
@@ -1164,6 +1289,16 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                       DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX |
                       DT_END_ELLIPSIS);
             SelectObject(item->hDC, oldFont);
+            if (entry->checked) {  // the container in use right now
+                HPEN tick = CreatePen(PS_SOLID, 2, kTextColor);
+                HGDIOBJ oldTick = SelectObject(item->hDC, tick);
+                const int tickX = item->rcItem.right - 20;
+                MoveToEx(item->hDC, tickX - 5, midY, nullptr);
+                LineTo(item->hDC, tickX - 1, midY + 4);
+                LineTo(item->hDC, tickX + 6, midY - 4);
+                SelectObject(item->hDC, oldTick);
+                DeleteObject(tick);
+            }
             return TRUE;
         }
 
@@ -1222,6 +1357,11 @@ LRESULT CALLBACK SearchEngine::WindowProc(
         const int x = static_cast<short>(LOWORD(lParam));
         const int y = static_cast<short>(HIWORD(lParam));
 
+        if (self->PointInChip(x, y)) {
+            self->ShowChipMenu();
+            return 0;
+        }
+
         const int button = self->HitButton(x, y);
         if (button >= 0) {
             self->pressed_ = button;
@@ -1248,6 +1388,15 @@ LRESULT CALLBACK SearchEngine::WindowProc(
     }
 
     case WM_MOUSEMOVE: {
+        {
+            const bool overChip = self->PointInChip(
+                static_cast<short>(LOWORD(lParam)),
+                static_cast<short>(HIWORD(lParam)));
+            if (overChip != self->chipHot_) {
+                self->chipHot_ = overChip;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+        }
         self->SetHot(self->HitButton(
             static_cast<short>(LOWORD(lParam)),
             static_cast<short>(HIWORD(lParam))));
@@ -1268,6 +1417,10 @@ LRESULT CALLBACK SearchEngine::WindowProc(
 
     case WM_MOUSELEAVE:
         self->trackingMouse_ = false;
+        if (self->chipHot_) {
+            self->chipHot_ = false;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
 
         self->pressed_ = -1;
         self->SetHot(-1);

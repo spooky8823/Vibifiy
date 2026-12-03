@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //
 // Tests for the isolated-container store (c++/isolated_containers.h): address
-// parsing, the new tab page's request encoding, containers and their
+// parsing, containers and their
 // websites, persistence, migration from the old per-site sessions, deletion and
 // the guards against untrusted input.
 
@@ -104,20 +104,6 @@ void TestAddressParsing() {
          "normalize: keeps an existing scheme");
 }
 
-void TestRequestDecoding() {
-  Expect(IsolatedContainers::PercentDecode(
-             L"https%3A%2F%2Fa.com%2Fp%3Fq%3D1%26r%3D2") ==
-             L"https://a.com/p?q=1&r=2",
-         "decode: encodeURIComponent output");
-  Expect(IsolatedContainers::PercentDecode(L"https%3A%2F%2Fa.com%2F%C3%A9") ==
-             std::wstring(L"https://a.com/") + wchar_t(0xE9),
-         "decode: UTF-8 sequences");
-  Expect(IsolatedContainers::PercentDecode(L"100%") == L"100%",
-         "decode: trailing % is kept");
-  Expect(IsolatedContainers::PercentDecode(L"%zz") == L"%zz",
-         "decode: bad escape is kept");
-}
-
 void TestIds() {
   Expect(IsolatedContainers::ValidId("p0123456789"), "id: valid");
   Expect(!IsolatedContainers::ValidId("../../etc"), "id: path traversal");
@@ -126,7 +112,7 @@ void TestIds() {
   Expect(!IsolatedContainers::ValidId("p12/34567"), "id: separator");
 }
 
-void TestNamesAndRequests() {
+void TestNames() {
   Expect((IsolatedContainers::SanitizeName(L"  Work\t\n  Account  ")) ==
              L"Work Account",
          "name: trims and collapses whitespace");
@@ -134,21 +120,6 @@ void TestNamesAndRequests() {
          "name: blank becomes empty");
   Expect(IsolatedContainers::SanitizeName(std::wstring(100, L'x')).size() == 40,
          "name: cut to 40 characters");
-  Expect(IsolatedContainers::ActionOf(L"vibrium://isolated/rename?id=p1&name=x") ==
-             L"rename",
-         "request: action name");
-  Expect(IsolatedContainers::ActionOf(L"vibrium://isolated/NEW#x") == L"new",
-         "request: action is case-insensitive and stops at #");
-  Expect(IsolatedContainers::ActionOf(L"https://evil.example/rename").empty(),
-         "request: other addresses have no action");
-  const auto query = IsolatedContainers::ParseQuery(
-      L"vibrium://isolated/new?u=https%3A%2F%2Fa.com%2F%3Fx%3D1%26y%3D2"
-      L"&name=Work%20%26%20Home&flag");
-  Expect(query.at(L"u") == L"https://a.com/?x=1&y=2" &&
-             query.at(L"name") == L"Work & Home" && query.at(L"flag").empty(),
-         "request: query values are decoded");
-  Expect(IsolatedContainers::ParseQuery(L"vibrium://isolated/sync").empty(),
-         "request: no query");
 }
 
 namespace fs = std::filesystem;
@@ -411,9 +382,8 @@ void TestMigration() {
 int main() {
   TestProfileStorage();
   TestAddressParsing();
-  TestRequestDecoding();
   TestIds();
-  TestNamesAndRequests();
+  TestNames();
   TestContainers();
   TestCookieDomains();
   TestLimits();

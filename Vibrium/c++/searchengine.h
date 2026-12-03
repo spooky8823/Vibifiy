@@ -54,6 +54,7 @@ public:
         Kind kind = Kind::kInfo;
         std::wstring label;
         COLORREF color = RGB(245, 245, 247);  // dot colour / glyph colour
+        bool checked = false;  // draws a tick: the container in use right now
     };
 
     // The "Isolation" row of the three-dots menu expands to a submenu. `provider`
@@ -67,8 +68,18 @@ public:
     // Shows an Isolation menu (same look as the three-dots menu) at
     // `screenAnchor`, or under the three-dots button when null. Returns the
     // index of the chosen entry, or -1 if the menu was dismissed.
+    // `alignRight` makes the menu's right edge line up with `screenAnchor`.
     int ShowIsolatedMenu(const std::vector<IsolatedMenuEntry>& entries,
-                         const POINT* screenAnchor);
+                         const POINT* screenAnchor, bool alignRight = false);
+
+    // The container chip at the right end of the toolbar (left of the three
+    // dots): a coloured dot and the name of the container in use, which opens
+    // a dropdown when clicked. Until SetIsolationChip is called there is no chip.
+    void SetIsolationChip(const std::wstring& label, COLORREF color);
+    // `provider` supplies the dropdown's rows each time it opens; `onChoice`
+    // gets the index of the picked row (after the dropdown closed).
+    void SetChipMenu(IsolatedMenuProvider provider,
+                     IsolatedChoiceCallback onChoice);
     void SetOnNavigation(NavigationCallback callback);
 
     // Download icon with a mini progress bar between the address pill and the
@@ -104,6 +115,19 @@ private:
     RECT GearRect(const RECT& client) const;
     int RightReserve() const;
     bool PointInGear(int x, int y) const;
+
+    // Container chip.
+    RECT ChipRect(const RECT& client) const;
+    int ChipSpace() const;  // chip width plus the gap before the next button
+    bool PointInChip(int x, int y) const;
+    void ShowChipMenu();
+    std::wstring chipLabel_;
+    COLORREF chipColor_ = RGB(150, 150, 158);
+    int chipWidth_ = 0;       // 0 = no chip
+    bool chipHot_ = false;
+    bool chipOpen_ = false;
+    IsolatedMenuProvider chipProvider_;
+    IsolatedChoiceCallback onChipChoice_;
 
     HWND parent_ = nullptr;
     HWND hwnd_ = nullptr;

@@ -33,7 +33,11 @@ std::wstring ToLower(std::wstring value) {
 
 // "Isolated: Work" for a login saved inside the container with this id.
 std::wstring ScopeLabel(const std::wstring& scope) {
-  const std::string id(scope.begin(), scope.end());  // ids are plain ASCII
+  std::string id;  // container ids are plain ASCII
+  for (wchar_t ch : scope) {
+    if (ch > 0x7f) return L"Isolated";
+    id.push_back(static_cast<char>(ch));
+  }
   if (const IsolatedContainer* container = IsolatedContainers::Get().Find(id)) {
     return L"Isolated: " + container->name;
   }
