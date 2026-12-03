@@ -2164,6 +2164,30 @@ public:
         return;
     }
 
+    // Verify CEF used the exact request context selected for this tab.
+    // Never let a context fallback expose another profile's cookies.
+    CefRefPtr<CefRequestContext> expectedContext =
+        RequestContextForContainer(tab->containerId);
+    CefRefPtr<CefRequestContext> actualContext =
+        browser->GetHost()->GetRequestContext();
+    if (!expectedContext || !actualContext ||
+        !expectedContext->IsSame(actualContext)) {
+        OutputDebugStringW(
+            L"Vibrium: blocked a tab because its CEF request context did "
+            L"not match the selected isolation container.\\n");
+        tab->browserCreating = false;
+        tab->closingBrowser = true;
+        browser->GetHost()->CloseBrowser(true);
+        MessageBoxW(
+            hwnd_,
+            L"Vibrium blocked this tab because Chromium did not use the "
+            L"selected account's isolated storage. Your other sessions "
+            L"were not changed.",
+            L"Isolation safety check",
+            MB_OK | MB_ICONERROR);
+        return;
+    }
+
     tab->browser = browser;
     tab->browserCreating = false;
 
@@ -3935,6 +3959,8 @@ int WINAPI wWinMain(
     vibrium::IsolatedContainers::Get().Initialize(profileStorage.Root());
 
     CefSettings settings;
+    // Explicitly define the common parent of Normal and isolated cache paths.
+    CefString(&settings.root_cache_path) = profileStorage.Root().wstring();
     CefString(&settings.cache_path) = profileStorage.CefRoot().wstring();
     // DEVELOPMENT ONLY: a release build must run sandboxed (see
     // c++/adblock/README.md, "Sandbox").
