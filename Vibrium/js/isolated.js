@@ -110,7 +110,8 @@
         color: /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color : '#2dd4bf'
       };
     });
-    renderIsolationPicker(state && typeof state.selected === 'string' ? state.selected : '');
+    // null = the browser did not say; '' = Normal; otherwise a container id.
+    renderIsolationPicker(state && typeof state.selected === 'string' ? state.selected : null);
     decorate();
     if (card && view) {
       var holding = containersFor(view.url);
@@ -155,7 +156,9 @@
   function renderIsolationPicker(selected) {
     var picker = document.getElementById('isolationSelect');
     if (!picker) return;
-    var wanted = selected || picker.value || 'normal';
+    // The browser's answer wins, including '' (Normal). Only when it said
+    // nothing do we keep whatever the dropdown already shows.
+    var wanted = selected === null ? (picker.value || 'normal') : (selected || 'normal');
     picker.textContent = '';
     function option(value, label) {
       var item = document.createElement('option');
@@ -168,8 +171,8 @@
     containers.forEach(function (container) {
       option(container.id, container.name);
     });
-    picker.value = wanted === '' ? 'normal' : wanted;
-    if (picker.value !== wanted && wanted !== 'normal') picker.value = 'normal';
+    picker.value = wanted;
+    if (picker.value !== wanted) picker.value = 'normal'; // container was removed
     if (!picker.dataset.bound) {
       picker.dataset.bound = '1';
       picker.addEventListener('change', function () {

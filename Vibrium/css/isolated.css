@@ -122,8 +122,8 @@
 /* Isolation selector: aligned with the new-tab search engine control. */
 .iso-picker-wrap {
   position: fixed;
-  top: 22px;
-  right: 24px;
+  top: 24px;
+  right: 76px; /* sits left of the 40px theme button at right:20px */
   z-index: 1000;
   display: flex;
   align-items: center;
@@ -138,6 +138,6 @@
   max-width: 220px;
 }
 @media (max-width: 600px) {
-  .iso-picker-wrap { top: 12px; right: 12px; }
+  .iso-picker-wrap { top: 24px; right: 70px; }
   .iso-picker-label { display: none; }
 }
