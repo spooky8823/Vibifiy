@@ -3971,6 +3971,9 @@ int WINAPI wWinMain(
     // Explicitly define the common parent of Normal and isolated cache paths.
     CefString(&settings.root_cache_path) = profileStorage.Root().wstring();
     CefString(&settings.cache_path) = profileStorage.CefRoot().wstring();
+    // Keep session cookies in the normal/global profile too. The isolated
+    // request contexts opt in separately via CefRequestContextSettings.
+    settings.persist_session_cookies = true;
     // DEVELOPMENT ONLY: a release build must run sandboxed (see
     // c++/adblock/README.md, "Sandbox").
     settings.no_sandbox = true;
