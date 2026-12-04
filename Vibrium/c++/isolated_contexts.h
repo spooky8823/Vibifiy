@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "include/cef_app.h"
 #include "include/cef_cookie.h"
 #include "include/cef_request_context.h"
 #include "include/cef_request_context_handler.h"
@@ -168,6 +169,52 @@ inline void WithCookieManager(
 }
 
 }  // namespace isolation_internal
+
+// ---- Making sign-ins durable -------------------------------------------------
+// Chromium writes cookies to disk lazily (on a timer of about 30 seconds, or
+// when the store shuts down cleanly). A sign-in made shortly before the browser
+// is closed could therefore be lost, which looks like "the container forgot my
+// account after a restart". These helpers commit the cookie stores explicitly.
+
+// Commits one context's cookies to disk. `done` runs once on the UI thread
+// (immediately when the store cannot be reached).
+inline void FlushContextCookies(CefRefPtr<CefRequestContext> context,
+                                std::function<void()> done) {
+  CefRefPtr<CefCookieManager> manager =
+      context ? context->GetCookieManager(nullptr) : nullptr;
+  if (!manager ||
+      !manager->FlushStore(new isolation_internal::FnCompletion(done))) {
+    done();
+  }
+}
+
+// Fire and forget: commit the cookies of a container that is in use.
+inline void FlushContainerStore(const std::string& id) {
+  const auto found = IsolatedContexts().find(id);
+  if (found != IsolatedContexts().end()) {
+    FlushContextCookies(found->second, []() {});
+  }
+}
+
+// Call once at exit, after the browsers have closed and before the contexts are
+// released: commits the normal profile and every open container, and keeps
+// CEF running (up to `timeoutMs`) until the writes have finished.
+inline void FlushAllCookieStores(int timeoutMs) {
+  std::vector<CefRefPtr<CefRequestContext>> all;
+  all.push_back(CefRequestContext::GetGlobalContext());
+  for (const auto& entry : IsolatedContexts()) all.push_back(entry.second);
+
+  auto pending = std::make_shared<int>(static_cast<int>(all.size()));
+  for (const auto& context : all) {
+    FlushContextCookies(context, [pending]() { --*pending; });
+  }
+  const ULONGLONG start = GetTickCount64();
+  while (*pending > 0 &&
+         GetTickCount64() - start < static_cast<ULONGLONG>(timeoutMs)) {
+    CefDoMessageLoopWork();
+    Sleep(10);
+  }
+}
 
 // ---- Cookie operations -----------------------------------------------------
 // `done` is always called once, on the UI thread, possibly after the caller's

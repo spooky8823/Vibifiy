@@ -143,3 +143,25 @@ test('isolated tabs use persistent, per-container cache paths and browser contex
   assert.match(native, /Isolation safety check/);
   assert.doesNotMatch(contexts, /IsUniqueIsolatedContext/);
 });
+
+test('container sign-ins are committed to disk, and what is on disk is logged', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..', '..');
+  const main = fs.readFileSync(path.join(root, 'c++', 'main.cc'), 'utf8');
+  const contexts = fs.readFileSync(path.join(root, 'c++', 'isolated_contexts.h'), 'utf8');
+  // Cookies are written lazily by Chromium; closing soon after a sign-in must not lose it.
+  assert.match(contexts, /FlushStore\(/);
+  assert.match(contexts, /inline void FlushAllCookieStores\(int timeoutMs\)/);
+  assert.match(contexts, /CefDoMessageLoopWork\(\)/, 'exit waits for the writes to finish');
+  const exit = main.indexOf('FlushAllCookieStores(4000)');
+  assert.ok(exit > 0, 'exit flushes every store');
+  assert.ok(exit < main.indexOf('vibrium::ReleaseIsolatedContexts();', exit),
+    'the flush happens before the contexts are released');
+  assert.ok(exit < main.indexOf('CefShutdown();', exit), 'and before CefShutdown');
+  // A container's cookies are also committed when a page in it finishes loading.
+  assert.match(main, /FlushContainerStore\(loadedTab->containerId\)/);
+  // Start-up and exit both record what is on disk (app/isolation.log).
+  assert.match(main, /WriteDiagnostics\("startup"\)/);
+  assert.match(main, /WriteDiagnostics\("exit"\)/);
+});

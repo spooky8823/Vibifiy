@@ -265,6 +265,117 @@ void TestContainers() {
   fs::remove_all(marker);
 }
 
+// "Does a container come back with the same storage after a restart?" The
+// folder is derived from the container's permanent id only: never from its
+// name, its position in the list or what else exists.
+void TestStorageMapping() {
+  const fs::path dir = FreshDir("mapping");
+  IsolatedContainers& store = IsolatedContainers::Get();
+  store.Initialize(dir);
+  const IsolatedContainer a = store.Create(L"Work");
+  const IsolatedContainer b = store.Create(L"Personal");
+  const IsolatedContainer c = store.Create(L"Shop");
+  const std::wstring dirA = store.DataDir(a.id);
+  const std::wstring dirC = store.DataDir(c.id);
+  Expect(dirA != store.DataDir(b.id) && dirA != dirC &&
+             store.DataDir(b.id) != dirC,
+         "mapping: every container has its own folder");
+  Expect(fs::path(dirA).filename() == "isolated-" + a.id &&
+             fs::path(dirA).parent_path() == dir,
+         "mapping: folder is isolated-<id>, a direct child of the profile root");
+
+  // Changing the list around must not move anybody's storage.
+  Expect(store.Rename(a.id, L"Renamed") && store.Remove(b.id) &&
+             store.AddSite(c.id, L"chatgpt.com"),
+         "mapping: rename / remove / add website succeed");
+  Expect(store.DataDir(a.id) == dirA && store.DataDir(c.id) == dirC,
+         "mapping: renaming or removing others never changes a folder");
+
+  for (int restart = 0; restart < 3; ++restart) {
+    store.Initialize(dir);
+    Expect(store.All().size() == 2 && store.All()[0].id == a.id &&
+               store.All()[1].id == c.id,
+           "mapping: same ids, in order, after a restart");
+    Expect(store.Find(a.id)->name == L"Renamed" &&
+               store.DataDir(a.id) == dirA && store.DataDir(c.id) == dirC,
+           "mapping: same id -> same folder after a restart");
+  }
+
+  // A removed container's id is never handed to a new one, so a new account can
+  // never inherit an old container's sign-ins.
+  fs::create_directories(dir / ("isolated-" + b.id));  // leftover, e.g. locked
+  bool reused = false;
+  for (int i = 0; i < 200; ++i) {
+    const IsolatedContainer extra = store.Create(L"Extra");
+    if (extra.id.empty()) break;
+    if (extra.id == b.id || extra.id == a.id || extra.id == c.id) reused = true;
+    store.Remove(extra.id);
+  }
+  Expect(!reused, "mapping: ids are never reused");
+  fs::remove_all(dir);
+}
+
+// The diagnostics report is what tells "never reached the disk" from "was on
+// disk but not used" when a container loses its sign-in.
+void TestDiagnostics() {
+  const fs::path dir = FreshDir("diag");
+  IsolatedContainers& store = IsolatedContainers::Get();
+  store.Initialize(dir);
+  const IsolatedContainer saved = store.Create(L"Has data");
+  const IsolatedContainer empty = store.Create(L"No data");
+  fs::create_directories(dir / ("isolated-" + saved.id) / "Network");
+  {
+    std::ofstream cookies(dir / ("isolated-" + saved.id) / "Network" / "Cookies",
+                          std::ios::binary);
+    cookies << "0123456789";
+  }
+  store.WriteDiagnostics("test-phase");
+
+  std::ifstream in(dir / "app" / "isolation.log", std::ios::binary);
+  const std::string log((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+  Expect(log.find("test-phase") != std::string::npos &&
+             log.find("profile=") != std::string::npos,
+         "diagnostics: phase and profile are recorded");
+  const size_t savedAt = log.find(saved.id);
+  const size_t emptyAt = log.find(empty.id);
+  Expect(savedAt != std::string::npos && emptyAt != std::string::npos,
+         "diagnostics: every container is listed");
+  Expect(log.find("exists=yes  files=1  bytes=10  cookies=yes", savedAt) !=
+             std::string::npos,
+         "diagnostics: a stored cookie database is reported with its size");
+  Expect(log.find("exists=no  files=0  bytes=0  cookies=no", emptyAt) !=
+             std::string::npos,
+         "diagnostics: a container with nothing on disk says so");
+
+  // Appends, and starts over instead of growing without limit.
+  store.WriteDiagnostics("second");
+  std::ifstream again(dir / "app" / "isolation.log", std::ios::binary);
+  const std::string twice((std::istreambuf_iterator<char>(again)),
+                          std::istreambuf_iterator<char>());
+  Expect(twice.find("test-phase") != std::string::npos &&
+             twice.find("second") != std::string::npos,
+         "diagnostics: entries are appended");
+  {
+    std::ofstream big(dir / "app" / "isolation.log", std::ios::binary);
+    big << std::string(70000, 'x');
+  }
+  store.WriteDiagnostics("after-reset");
+  Expect(fs::file_size(dir / "app" / "isolation.log") < 4096,
+         "diagnostics: the file restarts once it passes 64 KB");
+
+  // A profile folder with non-ASCII characters must not break it.
+  const fs::path unicode = FreshDir("diag_unicode") / u8"profil\u00e9_\u65e5\u672c";
+  fs::create_directories(unicode);
+  store.Initialize(unicode);
+  store.Create(L"Unicode");
+  store.WriteDiagnostics("unicode");
+  Expect(fs::exists(unicode / "app" / "isolation.log"),
+         "diagnostics: works in a profile folder with non-ASCII characters");
+  fs::remove_all(dir);
+  fs::remove_all(unicode.parent_path());
+}
+
 void TestCookieDomains() {
   using C = IsolatedContainers;
   Expect(C::DomainCoversHost(L".instagram.com", L"instagram.com") &&
@@ -385,6 +496,8 @@ int main() {
   TestIds();
   TestNames();
   TestContainers();
+  TestStorageMapping();
+  TestDiagnostics();
   TestCookieDomains();
   TestLimits();
   TestMigration();

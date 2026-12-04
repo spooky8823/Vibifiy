@@ -34,6 +34,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -79,6 +80,55 @@ class IsolatedContainers {
   }
 
   const std::vector<IsolatedContainer>& All() const { return containers_; }
+
+  // Appends a short report to <profile>/app/isolation.log: for every container
+  // its id, name, storage folder, whether the folder exists and how much data
+  // is in it (files, bytes, and whether a "Cookies" database is there). Written
+  // at start-up (before CEF touches the folders) and at exit (after the cookie
+  // stores were flushed), so a lost sign-in can be traced to "never reached
+  // the disk" or "was on disk but not used". The file restarts at 64 KB.
+  void WriteDiagnostics(const std::string& phase) const {
+    if (profileDir_.empty()) return;
+    std::error_code ec;
+    const std::filesystem::path log =
+        ProfileStorage(profileDir_).App() / L"isolation.log";
+    std::filesystem::create_directories(log.parent_path(), ec);
+    if (std::filesystem::exists(log, ec) &&
+        std::filesystem::file_size(log, ec) > 65536) {
+      std::filesystem::remove(log, ec);
+    }
+    std::ofstream out(log, std::ios::app | std::ios::binary);
+    if (!out) return;
+    out << "[" << static_cast<long long>(std::time(nullptr)) << "] " << phase
+        << "  profile=" << ToUtf8(profileDir_.wstring()) << "\n";
+    for (const IsolatedContainer& container : containers_) {
+      const std::filesystem::path dir = DataPath(container.id);
+      size_t files = 0;
+      uintmax_t bytes = 0;
+      bool cookies = false;
+      const bool exists = std::filesystem::is_directory(dir, ec);
+      if (exists) {
+        size_t seen = 0;
+        for (std::filesystem::recursive_directory_iterator
+                 it(dir, std::filesystem::directory_options::
+                             skip_permission_denied, ec),
+             end;
+             !ec && it != end && seen < 20000; it.increment(ec), ++seen) {
+          std::error_code entryError;
+          if (!it->is_regular_file(entryError)) continue;
+          ++files;
+          bytes += it->file_size(entryError);
+          if (it->path().filename() == L"Cookies") cookies = true;
+        }
+      }
+      out << "  " << container.id << "  name=\""
+          << ToUtf8(Clean(container.name)) << "\"  sites="
+          << container.sites.size() << "  dir=" << ToUtf8(dir.wstring())
+          << "  exists=" << (exists ? "yes" : "no") << "  files=" << files
+          << "  bytes=" << bytes << "  cookies=" << (cookies ? "yes" : "no")
+          << "\n";
+    }
+  }
 
   const IsolatedContainer* Find(const std::string& id) const {
     for (const IsolatedContainer& container : containers_) {

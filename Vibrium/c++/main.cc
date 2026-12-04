@@ -2466,6 +2466,14 @@ public:
             }
         }
 
+        // Sign-ins happen while pages load: commit this container's cookies to
+        // disk now instead of waiting for Chromium's ~30 second timer.
+        if (const TabRecord* loadedTab = FindTab(tabId)) {
+            if (!loadedTab->containerId.empty()) {
+                FlushContainerStore(loadedTab->containerId);
+            }
+        }
+
         if (tabId != GetActiveTabId() || !searchBar_) return;
         TabRecord* tab = GetActiveTab();
         PushIsolatedContainersToTab(tabId);
@@ -3955,6 +3963,9 @@ int WINAPI wWinMain(
     // Isolated containers live in folders under the profile (CEF's root cache
     // path). Finish any pending deletions before CEF can lock their files.
     vibrium::IsolatedContainers::Get().Initialize(profileStorage.Root());
+    // What is on disk for every container right now, before CEF opens it
+    // (see <profile>/app/isolation.log).
+    vibrium::IsolatedContainers::Get().WriteDiagnostics("startup");
 
     CefSettings settings;
     // Explicitly define the common parent of Normal and isolated cache paths.
@@ -4001,6 +4012,11 @@ int WINAPI wWinMain(
     }
 
     // All browsers have delivered OnBeforeClose before the message loop exits.
+    // Commit every sign-in to disk first: Chromium only writes cookies lazily,
+    // so an account signed in shortly before closing would be lost otherwise.
+    vibrium::FlushAllCookieStores(4000);
+    vibrium::IsolatedContainers::Get().WriteDiagnostics("exit");
+
     // Release router/request-handler refs before CefShutdown; releasing CEF
     // objects from static destructors after CefShutdown is unsafe.
     vibrium::ReleaseIsolatedContexts();
