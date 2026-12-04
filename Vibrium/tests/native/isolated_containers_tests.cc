@@ -82,7 +82,7 @@ void TestProfileStorage() {
          "profile storage: index lists component paths and last selection");
 
   const fs::path legacy = dir / "legacy" / "history.tsv";
-  const fs::path target = storage.HistoryFile();
+  const fs::path target = dir / "migration-check" / "history.tsv";
   fs::create_directories(legacy.parent_path());
   {
     std::ofstream out(legacy, std::ios::binary);
