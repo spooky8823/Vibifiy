@@ -75,6 +75,9 @@ class ProfileStorage final {
     MigrateLegacyFile(App() / "history.tsv", HistoryFile());
     MigrateLegacyFile(App() / "downloads.tsv", DownloadsFile());
     MigrateLegacyFile(App() / "passwords.vault", PasswordsFile());
+    MigrateLegacyFile(root_ / "passwords.vault", PasswordsFile());
+    MigrateLegacyFile(root_ / "theme.ini", ThemeFile());
+    MigrateLegacyFile(App() / "appearance" / "theme.ini", ThemeFile());
     const auto options = std::filesystem::copy_options::recursive |
                          std::filesystem::copy_options::copy_symlinks |
                          std::filesystem::copy_options::overwrite_existing;
@@ -116,7 +119,11 @@ class ProfileStorage final {
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out << "VIBRIUM_PROFILE_INDEX 1\n"
-        << "profile=" << root_.filename().u8string() << "\n"
+        << "profile=";
+    const auto profileName = root_.filename().u8string();
+    out.write(reinterpret_cast<const char*>(profileName.data()),
+              static_cast<std::streamsize>(profileName.size()));
+    out << "\n"
         << "normal=normal\n"
         << "isolated_storage=isolated-<container-id>\n"
         << "isolated_manifest=app/isolated_containers.tsv\n"
