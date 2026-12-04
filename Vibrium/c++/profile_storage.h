@@ -20,17 +20,17 @@ class ProfileStorage final {
 
   const std::filesystem::path& Root() const { return root_; }
   std::filesystem::path CefRoot() const { return root_; }
-  std::filesystem::path App() const { return root_ / L"app"; }
-  std::filesystem::path Appearance() const { return App() / L"appearance"; }
+  std::filesystem::path App() const { return root_ / "app"; }
+  std::filesystem::path Appearance() const { return App() / "appearance"; }
   std::filesystem::path ThemeFile() const {
-    return Appearance() / L"theme.ini";
+    return Appearance() / "theme.ini";
   }
   std::filesystem::path NewTabState() const {
-    return App() / L"newtab.json";
+    return App() / "newtab.json";
   }
-  std::filesystem::path HistoryFile() const { return App() / L"history.tsv"; }
-  std::filesystem::path DownloadsFile() const { return App() / L"downloads.tsv"; }
-  std::filesystem::path PasswordsFile() const { return App() / L"passwords.vault"; }
+  std::filesystem::path HistoryFile() const { return App() / "history.tsv"; }
+  std::filesystem::path DownloadsFile() const { return App() / "downloads.tsv"; }
+  std::filesystem::path PasswordsFile() const { return App() / "passwords.vault"; }
 
   // Preserve legacy data by copying it once. The old location is deliberately
   // left intact until the user has had a chance to verify the selected profile.
@@ -46,17 +46,17 @@ class ProfileStorage final {
   }
   // Isolated containers and the websites each one holds.
   std::filesystem::path ContainerManifest() const {
-    return App() / L"isolated_containers.tsv";
+    return App() / "isolated_containers.tsv";
   }
   // The old one-session-per-site list; only read, to migrate it.
   std::filesystem::path SessionManifest() const {
-    return App() / L"isolated_sessions.tsv";
+    return App() / "isolated_sessions.tsv";
   }
   std::filesystem::path DeletedSessions() const {
-    return App() / L"isolated_deleted.txt";
+    return App() / "isolated_deleted.txt";
   }
   std::filesystem::path IsolatedData(const std::string& id) const {
-    return root_ / (L"isolated-" + std::wstring(id.begin(), id.end()));
+    return root_ / ("isolated-" + id);
   }
 
  private:
