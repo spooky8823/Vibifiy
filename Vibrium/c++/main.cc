@@ -1115,6 +1115,9 @@ struct TabRecord {
 
 class MainWindow {
 public:
+    explicit MainWindow(std::string initialContainer = {})
+        : currentContainer_(std::move(initialContainer)) {}
+
     ~MainWindow() {
         if (windowIconSmall_) DestroyIcon(windowIconSmall_);
         if (windowIconLarge_ && windowIconLarge_ != windowIconSmall_) DestroyIcon(windowIconLarge_);
@@ -1482,7 +1485,12 @@ public:
     void InstallIsolationHooks() {
         IsolationHooks& hooks = GetIsolationHooks();
         hooks.closeTabs = [this](const std::string& id) { CloseContainerTabs(id); };
-        hooks.changed = [this]() { UpdateIsolationChip(); RefreshIsolatedContainersPages(); };
+        hooks.changed = [this]() {
+            PersistContainerSelection();
+            ProfileStorage(Theme::profileDirectory).WriteIndex(currentContainer_);
+            UpdateIsolationChip();
+            RefreshIsolatedContainersPages();
+        };
         hooks.openSite = [this](const std::string& id, const std::wstring& host) {
             OpenInContainer(id, L"https://" + host);
         };
@@ -1620,6 +1628,10 @@ public:
                    : std::string();
     }
 
+    void PersistContainerSelection() const {
+        ProfileStorage(Theme::profileDirectory).WriteIndex(currentContainer_);
+    }
+
     void UpdateIsolationChip() {
         if (!searchBar_) return;
         currentContainer_ = ValidCurrentContainer();  // it may have been removed
@@ -1640,7 +1652,10 @@ public:
     // belong to no container, so the chip keeps showing what it showed.
     void SyncContainerFromActiveTab() {
         const TabRecord* tab = GetActiveTab();
-        if (tab && !tab->internalPage) currentContainer_ = tab->containerId;
+        if (tab && !tab->internalPage) {
+            currentContainer_ = tab->containerId;
+            PersistContainerSelection();
+        }
         UpdateIsolationChip();
         const TabRecord* active = GetActiveTab();
         if (active && !active->internalPage && IsNewTabPageUrl(active->url))
@@ -1721,11 +1736,13 @@ public:
                            IsNewTabPageUrl(active->url);
         if (blank && active->containerId == id) {
             currentContainer_ = id;
+            PersistContainerSelection();
             UpdateIsolationChip();
             return;
         }
         const int replaceTabId = blank ? active->id : -1;  // `active` dies below
         currentContainer_ = id;
+        PersistContainerSelection();
         CreateTab(GetNewTabUrl(), L"New Tab", kPageNone, true, id);
         if (replaceTabId >= 0 && hwnd_) {
             PostMessageW(hwnd_, kCloseTabMessage,
@@ -3946,11 +3963,20 @@ int WINAPI wWinMain(
         return 1;
     }
 
-    // Resolve every profile-owned path from one canonical object.
     const vibrium::ProfileStorage profileStorage(profilePath);
-    std::filesystem::create_directories(profileStorage.App(), profilePathError);
-    if (profilePathError) {
-        MessageBoxW(nullptr, L"Could not prepare the selected profile data folder.",
+    std::filesystem::path backupPath;
+    if (!profileStorage.BackupProfile(&backupPath)) {
+        MessageBoxW(nullptr,
+                    L"Vibrium could not create the required profile backup. "
+                    L"The profile was left untouched and the browser will not start.",
+                    L"Vibrium Profile Backup", MB_OK | MB_ICONERROR);
+        CloseHandle(instanceMutex);
+        return 1;
+    }
+    if (!profileStorage.PrepareLayout()) {
+        MessageBoxW(nullptr,
+                    L"Vibrium could not prepare the profile layout. "
+                    L"Your original profile data and its backup have been preserved.",
                     L"Vibrium Profiles", MB_OK | MB_ICONERROR);
         CloseHandle(instanceMutex);
         return 1;
@@ -3963,12 +3989,19 @@ int WINAPI wWinMain(
     // Isolated containers live in folders under the profile (CEF's root cache
     // path). Finish any pending deletions before CEF can lock their files.
     vibrium::IsolatedContainers::Get().Initialize(profileStorage.Root());
-    // What is on disk for every container right now, before CEF opens it
-    // (see <profile>/app/isolation.log).
+    std::string initialContainer = profileStorage.ReadSelectedContainer();
+    if (!vibrium::IsolatedContainers::Get().Find(initialContainer))
+        initialContainer.clear();
+    if (!profileStorage.WriteIndex(initialContainer)) {
+        MessageBoxW(nullptr, L"Vibrium could not write profile-index.txt.",
+                    L"Vibrium Profiles", MB_OK | MB_ICONERROR);
+        CloseHandle(instanceMutex);
+        return 1;
+    }
     vibrium::IsolatedContainers::Get().WriteDiagnostics("startup");
 
     CefSettings settings;
-    // Explicitly define the common parent of Normal and isolated cache paths.
+    // Normal and isolated CEF cache paths are direct children of the root.
     CefString(&settings.root_cache_path) = profileStorage.Root().wstring();
     CefString(&settings.cache_path) = profileStorage.CefRoot().wstring();
     // Keep session cookies in the normal/global profile too. The isolated
@@ -3995,7 +4028,7 @@ int WINAPI wWinMain(
     {
         // Destroy the window and its TabRecord/BrowserClient references before
         // tearing down the process-wide CEF services.
-        vibrium::MainWindow mainWindow;
+        vibrium::MainWindow mainWindow(initialContainer);
 
         if (!mainWindow.Create(instance)) {
             vibrium::ReleaseIsolatedContexts();

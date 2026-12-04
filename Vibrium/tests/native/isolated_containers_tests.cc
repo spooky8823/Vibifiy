@@ -35,23 +35,51 @@ void Expect(bool condition, const char* description) {
 
 void TestProfileStorage() {
   namespace fs = std::filesystem;
-  const fs::path dir = fs::temp_directory_path() /
-                       ("vibrium_profile_storage_" + std::to_string(getpid()));
-  fs::remove_all(dir);
+  const fs::path base = fs::temp_directory_path() /
+                        ("vibrium_profile_storage_" + std::to_string(getpid()));
+  const fs::path dir = base / "profiles" / "TestProfile";
+  fs::remove_all(base);
+  fs::create_directories(dir);
   const vibrium::ProfileStorage storage(dir);
 
-  Expect(storage.CefRoot() == dir && storage.Root() == dir,
-         "profile storage: Chromium keeps the profile root");
-  Expect(storage.NewTabState() == dir / "app" / "newtab.json" &&
-             storage.ThemeFile() == dir / "app" / "appearance" / "theme.ini" &&
-             storage.HistoryFile() == dir / "app" / "history.tsv" &&
-             storage.DownloadsFile() == dir / "app" / "downloads.tsv" &&
-             storage.PasswordsFile() == dir / "app" / "passwords.vault",
-         "profile storage: Vibrium-owned files share the app directory");
+  Expect(storage.CefRoot() == dir / "normal" && storage.Root() == dir,
+         "profile storage: normal CEF data has its own direct-child folder");
+  Expect(storage.NewTabState() == dir / "newtab" / "newtab.json" &&
+             storage.ThemeFile() == dir / "theme" / "theme.ini" &&
+             storage.HistoryFile() == dir / "history" / "history.tsv" &&
+             storage.DownloadsFile() == dir / "downloads" / "downloads.tsv" &&
+             storage.PasswordsFile() == dir / "passwords" / "passwords.vault",
+         "profile storage: browser components have dedicated folders");
   Expect(storage.IsolatedData("p0123456789").parent_path() == dir,
          "profile storage: isolated CEF stores remain direct profile children");
   Expect(storage.ContainerManifest() == dir / "app" / "isolated_containers.tsv",
-         "profile storage: containers have their own manifest in app/");
+         "profile storage: container manifest has a stable indexed location");
+
+  fs::create_directories(dir / "Cookies");
+  { std::ofstream old(dir / "Cookies" / "marker"); old << "normal-data"; }
+  fs::create_directories(storage.App());
+  { std::ofstream old(storage.App() / "history.tsv"); old << "old-history"; }
+  fs::create_directories(storage.IsolatedData("p0123456789"));
+  { std::ofstream old(storage.IsolatedData("p0123456789") / "marker"); old << "isolated"; }
+  fs::path backup;
+  Expect(storage.BackupProfile(&backup) && fs::exists(backup / "Cookies" / "marker"),
+         "profile storage: a complete snapshot is created before migration");
+  Expect(storage.PrepareLayout() &&
+             fs::exists(storage.Normal() / "Cookies" / "marker") &&
+             !fs::exists(dir / "Cookies") &&
+             fs::exists(storage.IsolatedData("p0123456789") / "marker") &&
+             fs::exists(storage.HistoryFile()),
+         "profile storage: legacy normal data migrates without moving isolated stores");
+  Expect(storage.WriteIndex("p0123456789") &&
+             storage.ReadSelectedContainer() == "p0123456789",
+         "profile storage: selected container survives an index reload");
+  std::ifstream index(storage.IndexFile(), std::ios::binary);
+  const std::string indexText((std::istreambuf_iterator<char>(index)),
+                              std::istreambuf_iterator<char>());
+  Expect(indexText.find("normal=normal") != std::string::npos &&
+             indexText.find("history=history/history.tsv") != std::string::npos &&
+             indexText.find("selected_container=p0123456789") != std::string::npos,
+         "profile storage: index lists component paths and last selection");
 
   const fs::path legacy = dir / "legacy" / "history.tsv";
   const fs::path target = storage.HistoryFile();
@@ -77,7 +105,7 @@ void TestProfileStorage() {
                                   std::istreambuf_iterator<char>());
   Expect(retainedValue == "newer-profile-history",
          "profile storage: migration never overwrites current profile data");
-  fs::remove_all(dir);
+  fs::remove_all(base);
 }
 
 void TestAddressParsing() {
