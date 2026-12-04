@@ -39,6 +39,17 @@ test('the new-tab page owns the isolation selector and its browser bridge', () =
   assert.match(native, /Only the built-in new-tab page may change the window's default container/);
 });
 
+test('new-tab shortcuts do not show isolation count badges or hover cards', () => {
+  const picker = read('js', 'isolated.js');
+  const pickerCss = read('css', 'isolated.css');
+  assert.doesNotMatch(picker, /iso-chip|iso-card|SHOW_DELAY|mouseover|renderView|openFor:/);
+  assert.doesNotMatch(pickerCss, /\.iso-chip|\.iso-card/);
+  assert.match(picker, /function renderIsolationPicker\(/,
+    'the compact Isolation dropdown remains available');
+  assert.match(picker, /send\('select'/);
+  assert.match(html, /id="isolationSelect"/);
+});
+
 test('the isolation picker is not drawn in the native toolbar', () => {
   assert.doesNotMatch(native, /searchBar_->SetChipMenu\(/);
   assert.doesNotMatch(native, /searchBar_->SetIsolationChip\(/);
