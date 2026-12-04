@@ -143,6 +143,16 @@ test('nothing user-facing or internal is still called Parallel', () => {
 });
 
  
+test('normal and isolated profiles persist session cookies and flush only after cookie storage is ready', () => {
+  assert.match(native, /settings\.persist_session_cookies\s*=\s*true/);
+  const contexts = read('c++', 'isolated_contexts.h');
+  assert.match(contexts, /settings\.persist_session_cookies\s*=\s*true/);
+  assert.match(contexts, /context->GetCookieManager\(new isolation_internal::FnCompletion/,
+    'wait for the request-context cookie store to initialize before flushing');
+  assert.match(contexts, /manager->FlushStore\(/);
+  assert.match(contexts, /FlushAllCookieStores\(int timeoutMs\)/);
+});
+
 test('isolated tabs use persistent, per-container cache paths and browser context identity is checked', () => {
   const contexts = read('c++', 'isolated_contexts.h');
   assert.match(contexts, /RequestContextForContainer/);
