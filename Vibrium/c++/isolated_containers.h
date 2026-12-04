@@ -91,7 +91,7 @@ class IsolatedContainers {
     if (profileDir_.empty()) return;
     std::error_code ec;
     const std::filesystem::path log =
-        ProfileStorage(profileDir_).App() / L"isolation.log";
+        ProfileStorage(profileDir_).App() / "isolation.log";
     std::filesystem::create_directories(log.parent_path(), ec);
     if (std::filesystem::exists(log, ec) &&
         std::filesystem::file_size(log, ec) > 65536) {
@@ -100,7 +100,7 @@ class IsolatedContainers {
     std::ofstream out(log, std::ios::app | std::ios::binary);
     if (!out) return;
     out << "[" << static_cast<long long>(std::time(nullptr)) << "] " << phase
-        << "  profile=" << ToUtf8(profileDir_.wstring()) << "\n";
+        << "  profile=" << PathToUtf8(profileDir_) << "\n";
     for (const IsolatedContainer& container : containers_) {
       const std::filesystem::path dir = DataPath(container.id);
       size_t files = 0;
@@ -118,12 +118,12 @@ class IsolatedContainers {
           if (!it->is_regular_file(entryError)) continue;
           ++files;
           bytes += it->file_size(entryError);
-          if (it->path().filename() == L"Cookies") cookies = true;
+          if (it->path().filename() == "Cookies") cookies = true;
         }
       }
       out << "  " << container.id << "  name=\""
           << ToUtf8(Clean(container.name)) << "\"  sites="
-          << container.sites.size() << "  dir=" << ToUtf8(dir.wstring())
+          << container.sites.size() << "  dir=" << PathToUtf8(dir)
           << "  exists=" << (exists ? "yes" : "no") << "  files=" << files
           << "  bytes=" << bytes << "  cookies=" << (cookies ? "yes" : "no")
           << "\n";
@@ -288,7 +288,7 @@ class IsolatedContainers {
   // profile: the container is isolated but nothing it stores ever reaches the
   // disk.
   std::wstring DataDir(const std::string& id) const {
-    return ProfileStorage(profileDir_).IsolatedData(id).wstring();
+    return PathToWide(ProfileStorage(profileDir_).IsolatedData(id));
   }
 
   // True when a cookie set for `cookieDomain` ("instagram.com",
@@ -446,6 +446,24 @@ class IsolatedContainers {
       }
     }
     return out;
+#endif
+  }
+
+  // std::filesystem::path uses native narrow UTF-8 bytes on POSIX, but
+  // wide native paths on Windows. Avoid locale-dependent path conversions.
+  static std::string PathToUtf8(const std::filesystem::path& path) {
+#ifdef _WIN32
+    return ToUtf8(path.wstring());
+#else
+    return path.string();
+#endif
+  }
+
+  static std::wstring PathToWide(const std::filesystem::path& path) {
+#ifdef _WIN32
+    return path.wstring();
+#else
+    return FromUtf8(path.string());
 #endif
   }
 
@@ -623,7 +641,8 @@ class IsolatedContainers {
     if (ec) return false;
 
     const std::filesystem::path target = ListPath();
-    const std::filesystem::path temp = target.wstring() + L".tmp";
+    std::filesystem::path temp = target;
+    temp += ".tmp";
     {
       std::ofstream out(temp, std::ios::binary | std::ios::trunc);
       if (!out) return false;
@@ -711,7 +730,8 @@ class IsolatedContainers {
       containers_.resize(before);  // keep the legacy file; try again next run
       return;
     }
-    const std::filesystem::path done = legacy.wstring() + L".migrated";
+    std::filesystem::path done = legacy;
+    done += ".migrated";
     ec.clear();
     std::filesystem::remove(done, ec);
     ec.clear();
@@ -724,7 +744,7 @@ class IsolatedContainers {
   // empty leftovers.
   void MigrateLegacyDataFolders() {
     std::error_code ec;
-    for (const wchar_t* legacyRoot : {L"isolated", L"parallel"}) {
+    for (const char* legacyRoot : {"isolated", "parallel"}) {
       const std::filesystem::path root = profileDir_ / legacyRoot;
       if (!std::filesystem::is_directory(root, ec)) continue;
       for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
@@ -746,11 +766,11 @@ class IsolatedContainers {
     std::error_code ec;
     std::filesystem::create_directories(ProfileStorage(profileDir_).App(), ec);
     if (ec) return;
-    const std::pair<const wchar_t*, std::filesystem::path> moves[] = {
-        {L"isolated_sessions.tsv", LegacySessionsPath()},
-        {L"parallel_sessions.tsv", LegacySessionsPath()},
-        {L"isolated_deleted.txt", DeletedListPath()},
-        {L"parallel_deleted.txt", DeletedListPath()}};
+    const std::pair<const char*, std::filesystem::path> moves[] = {
+        {"isolated_sessions.tsv", LegacySessionsPath()},
+        {"parallel_sessions.tsv", LegacySessionsPath()},
+        {"isolated_deleted.txt", DeletedListPath()},
+        {"parallel_deleted.txt", DeletedListPath()}}
     for (const auto& move : moves) {
       const std::filesystem::path legacy = profileDir_ / move.first;
       ec.clear();
