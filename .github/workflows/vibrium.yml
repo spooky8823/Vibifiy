@@ -89,6 +89,9 @@ jobs:
     name: C++ wrapper tests (ASan/UBSan, TSan)
     runs-on: ubuntu-22.04
     timeout-minutes: 30
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
 
     steps:
       - name: Checkout repository
