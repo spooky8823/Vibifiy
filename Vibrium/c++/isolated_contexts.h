@@ -180,12 +180,31 @@ inline void WithCookieManager(
 // (immediately when the store cannot be reached).
 inline void FlushContextCookies(CefRefPtr<CefRequestContext> context,
                                 std::function<void()> done) {
-  CefRefPtr<CefCookieManager> manager =
-      context ? context->GetCookieManager(nullptr) : nullptr;
-  if (!manager ||
-      !manager->FlushStore(new isolation_internal::FnCompletion(done))) {
+  if (!context) {
     done();
+    return;
   }
+
+  // GetCookieManager(callback) signals when the backing store is initialized.
+  // Calling GetCookieManager(nullptr) first can return before initialization,
+  // which used to make FlushContainerStore/exit flushing silently do nothing.
+  auto completed = std::make_shared<bool>(false);
+  auto finish = [completed, done = std::move(done)]() mutable {
+    if (*completed) return;
+    *completed = true;
+    if (done) done();
+  };
+
+  context->GetCookieManager(new isolation_internal::FnCompletion(
+      [context, finish]() mutable {
+        CefRefPtr<CefCookieManager> manager =
+            context->GetCookieManager(nullptr);
+        if (!manager ||
+            !manager->FlushStore(
+                new isolation_internal::FnCompletion(finish))) {
+          finish();
+        }
+      }));
 }
 
 // Fire and forget: commit the cookies of a container that is in use.
