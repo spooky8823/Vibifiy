@@ -470,9 +470,11 @@ void TestMigration() {
 }  // namespace
 
 int main() {
-  // std::filesystem converts wide paths using the active C++ locale. The CI
-  // runner uses UTF-8 paths, so make that encoding explicit for these tests.
-  std::locale::global(std::locale(""));
+  // std::filesystem keeps its own conversion locale. Set it explicitly:
+  // the Ubuntu CI runner uses UTF-8 paths, including the Unicode-path test.
+  const std::locale utf8("C.UTF-8");
+  std::locale::global(utf8);
+  std::filesystem::path::imbue(utf8);
   TestProfileStorage();
   TestAddressParsing();
   TestIds();
