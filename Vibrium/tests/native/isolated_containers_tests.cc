@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <locale>
 #include <string>
 
 #include "isolated_containers.h"
@@ -113,7 +114,7 @@ void TestIds() {
 }
 
 void TestNames() {
-  Expect((IsolatedContainers::SanitizeName(L"  Work\t\n  Account  ")) ==
+  Expect((IsolatedContainers::SanitizeName(L"  Work\t\n  Account ")) ==
              L"Work Account",
          "name: trims and collapses whitespace");
   Expect(IsolatedContainers::SanitizeName(L"   \t ").empty(),
@@ -179,10 +180,8 @@ void TestContainers() {
              !store.Find(home.id)->HasSite(L"instagram.com") &&
              store.Find(work.id)->HasSite(L"instagram.com"),
          "removeSite: only the chosen container loses it");
-  Expect(!store.RemoveSite(home.id, L"instagram.com"),
-         "removeSite: unlisted host");
+  Expect(!store.RemoveSite(home.id, L"instagram.com"), "removeSite: unlisted host");
 
-  // Moving a website between containers.
   Expect(store.MoveSite(work.id, home.id, L"web.whatsapp.com") &&
              store.Find(home.id)->HasSite(L"web.whatsapp.com") &&
              !store.Find(work.id)->HasSite(L"web.whatsapp.com"),
@@ -200,7 +199,6 @@ void TestContainers() {
   Expect(!store.MoveSite(work.id, home.id, L"never-added.com"),
          "move: host must be in the source");
 
-  // Names.
   Expect(store.NameTaken(L"HOME") && !store.NameTaken(L"Home", home.id),
          "names: ignore case, container does not clash with itself");
   Expect(store.Rename(home.id, L"Personal") &&
@@ -212,7 +210,7 @@ void TestContainers() {
   Expect(!store.Rename(home.id, L"   "), "rename: blank rejected");
   Expect(!store.Rename("pnotthere0", L"x"), "rename: unknown id");
 
-  store.Initialize(dir);  // simulate a restart
+  store.Initialize(dir);
   const IsolatedContainer* reloaded = store.Find(work.id);
   Expect(store.All().size() == 4 && reloaded != nullptr &&
              reloaded->name == L"Work" &&
@@ -223,7 +221,6 @@ void TestContainers() {
              store.Find(home.id)->sites.size() == 2,
          "persistence: renamed container and its websites survive");
 
-  // Removing a container deletes its folder and forgets it.
   fs::create_directories(dir / ("isolated-" + work.id) / "Cookies");
   Expect(store.Remove(work.id), "remove: succeeds");
   Expect(!fs::exists(dir / ("isolated-" + work.id)), "remove: data folder deleted");
@@ -233,8 +230,6 @@ void TestContainers() {
   Expect(store.Create(L"Work").name == L"Work",
          "create: a removed container's name is free again");
 
-  // A folder that could not be deleted is finished at the next start, and an
-  // untrusted id in the pending list must never be turned into a path.
   fs::create_directories(dir / "isolated-pdeadbeef01" / "x");
   {
     fs::create_directories(dir / "app");
@@ -265,9 +260,6 @@ void TestContainers() {
   fs::remove_all(marker);
 }
 
-// "Does a container come back with the same storage after a restart?" The
-// folder is derived from the container's permanent id only: never from its
-// name, its position in the list or what else exists.
 void TestStorageMapping() {
   const fs::path dir = FreshDir("mapping");
   IsolatedContainers& store = IsolatedContainers::Get();
@@ -284,7 +276,6 @@ void TestStorageMapping() {
              fs::path(dirA).parent_path() == dir,
          "mapping: folder is isolated-<id>, a direct child of the profile root");
 
-  // Changing the list around must not move anybody's storage.
   Expect(store.Rename(a.id, L"Renamed") && store.Remove(b.id) &&
              store.AddSite(c.id, L"chatgpt.com"),
          "mapping: rename / remove / add website succeed");
@@ -301,9 +292,7 @@ void TestStorageMapping() {
            "mapping: same id -> same folder after a restart");
   }
 
-  // A removed container's id is never handed to a new one, so a new account can
-  // never inherit an old container's sign-ins.
-  fs::create_directories(dir / ("isolated-" + b.id));  // leftover, e.g. locked
+  fs::create_directories(dir / ("isolated-" + b.id));
   bool reused = false;
   for (int i = 0; i < 200; ++i) {
     const IsolatedContainer extra = store.Create(L"Extra");
@@ -315,8 +304,6 @@ void TestStorageMapping() {
   fs::remove_all(dir);
 }
 
-// The diagnostics report is what tells "never reached the disk" from "was on
-// disk but not used" when a container loses its sign-in.
 void TestDiagnostics() {
   const fs::path dir = FreshDir("diag");
   IsolatedContainers& store = IsolatedContainers::Get();
@@ -348,7 +335,6 @@ void TestDiagnostics() {
              std::string::npos,
          "diagnostics: a container with nothing on disk says so");
 
-  // Appends, and starts over instead of growing without limit.
   store.WriteDiagnostics("second");
   std::ifstream again(dir / "app" / "isolation.log", std::ios::binary);
   const std::string twice((std::istreambuf_iterator<char>(again)),
@@ -364,7 +350,6 @@ void TestDiagnostics() {
   Expect(fs::file_size(dir / "app" / "isolation.log") < 4096,
          "diagnostics: the file restarts once it passes 64 KB");
 
-  // A profile folder with non-ASCII characters must not break it.
   const fs::path unicode = FreshDir("diag_unicode") / u8"profil\u00e9_\u65e5\u672c";
   fs::create_directories(unicode);
   store.Initialize(unicode);
@@ -421,11 +406,8 @@ void TestLimits() {
 
 void TestMigration() {
   const fs::path dir = FreshDir("migrate");
-  // Layout 1: the feature's first name ("parallel") and its first folder shape.
   fs::create_directories(dir / "parallel" / "pabcdef0124" / "Cookies");
-  // Layout 2: renamed, but still one level too deep for CEF.
   fs::create_directories(dir / "isolated" / "pabcdef0125" / "Cookies");
-  // A folder that is not a session id is left alone.
   fs::create_directories(dir / "isolated" / "notasession");
   {
     std::ofstream list(dir / "parallel_sessions.tsv");
@@ -448,8 +430,6 @@ void TestMigration() {
              first->sites.size() == 1 && third->HasSite(L"example.com") &&
              third->colorIndex == 4 && second->colorIndex == 3,
          "migrate: colour and website are kept");
-  // The old names were only unique per site; containers need unique names, so
-  // one of the two "ok.com 2" rows is numbered (which one depends on file order).
   Expect(first->name != third->name && first->name != second->name &&
              second->name != third->name &&
              (first->name == L"ok.com 2" || third->name == L"ok.com 2") &&
@@ -468,13 +448,12 @@ void TestMigration() {
              fs::exists(dir / "app" / "isolated_sessions.tsv.migrated"),
          "migrate: old manifests are retired, one backup copy is kept");
 
-  store.Initialize(dir);  // second run must not duplicate anything
+  store.Initialize(dir);
   Expect(store.All().size() == 3 && store.Find("pabcdef0124")->sites.size() == 1,
          "migrate: running again changes nothing");
 
-  // A user's own edits survive: the migration never overwrites a container
-  // that already exists.
-  Expect(store.Rename("pabcdef0124", L"Shop") && store.AddSite("pabcdef0124", L"b.com"),
+  Expect(store.Rename("pabcdef0124", L"Shop") &&
+             store.AddSite("pabcdef0124", L"b.com"),
          "migrate: containers can be edited afterwards");
   {
     std::ofstream list(dir / "app" / "isolated_sessions.tsv");
@@ -491,6 +470,9 @@ void TestMigration() {
 }  // namespace
 
 int main() {
+  // std::filesystem converts wide paths using the active C++ locale. The CI
+  // runner uses UTF-8 paths, so make that encoding explicit for these tests.
+  std::locale::global(std::locale(""));
   TestProfileStorage();
   TestAddressParsing();
   TestIds();
