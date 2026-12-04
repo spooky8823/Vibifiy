@@ -770,7 +770,7 @@ class IsolatedContainers {
         {"isolated_sessions.tsv", LegacySessionsPath()},
         {"parallel_sessions.tsv", LegacySessionsPath()},
         {"isolated_deleted.txt", DeletedListPath()},
-        {"parallel_deleted.txt", DeletedListPath()}}
+        {"parallel_deleted.txt", DeletedListPath()}};
     for (const auto& move : moves) {
       const std::filesystem::path legacy = profileDir_ / move.first;
       ec.clear();
