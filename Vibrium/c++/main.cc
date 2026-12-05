@@ -2145,7 +2145,7 @@ public:
         if (!problem.empty() && !normalProblemShown) {
             normalProblemShown = true;
             LogDiagnostic("NORMAL-PROFILE", "problem on tab: " +
-                std::string(problem.begin(), problem.end()));
+                IsolatedContainers::ToUtf8(problem));
             MessageBoxW(hwnd_,
                         (L"Vibrium could not load the Normal profile.\n\n" +
                          problem).c_str(),
@@ -4004,7 +4004,7 @@ int WINAPI wWinMain(
             vibrium::NormalStorageProblemOnDisk(profileStorage.Root());
         if (!problem.empty()) {
             vibrium::LogDiagnostic("NORMAL-PROFILE", "problem at startup: " +
-                std::string(problem.begin(), problem.end()));
+                vibrium::IsolatedContainers::ToUtf8(problem));
             MessageBoxW(nullptr,
                         (L"Vibrium could not find the Normal profile's saved data.\n\n" +
                          problem +

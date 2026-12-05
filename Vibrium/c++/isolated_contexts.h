@@ -42,16 +42,47 @@ inline std::map<std::string, CefRefPtr<CefRequestContext>>& IsolatedContexts() {
   return *contexts;
 }
 
+// The Normal profile's context, bound EXPLICITLY to <profile>/Default.
+// CefRequestContext::GetGlobalContext() is not safe for this: with the Chrome
+// runtime it follows Chromium's "last used profile", which after a Windows
+// restart can be an isolated-<id> container, so Normal tabs then showed that
+// container's accounts. A context created with cache_path = <profile>/Default
+// always resolves to the Default profile, whatever was used last.
+inline CefRefPtr<CefRequestContext> NormalRequestContext() {
+  auto& contexts = IsolatedContexts();
+  const auto found = contexts.find(std::string());  // "" = Normal
+  if (found != contexts.end()) return found->second;
+
+  const std::wstring normalDir = IsolatedContainers::Get().NormalDataDir();
+  CefRefPtr<CefRequestContext> context;
+  if (!normalDir.empty()) {
+    CefRequestContextSettings settings;
+    CefString(&settings.cache_path) = normalDir;
+    settings.persist_session_cookies = true;
+    context = CefRequestContext::CreateContext(settings, nullptr);
+  }
+  if (context) {
+    LogDiagnostic("CEF-CONTEXT", "created explicit Normal context cache_path=" +
+        IsolatedContainers::ToUtf8(normalDir));
+    contexts[std::string()] = context;
+    return context;
+  }
+  LogDiagnostic("CEF-CONTEXT",
+      "FAILED to create explicit Normal context; NOT falling back to the "
+      "global context (it may belong to a container)");
+  return nullptr;
+}
+
 // The context for a tab. An empty id is the profile's own storage. Each
 // non-empty container id maps to a distinct, persistent cache directory that
 // is a direct child of CefSettings.root_cache_path.
 inline CefRefPtr<CefRequestContext> RequestContextForContainer(
     const std::string& id) {
   if (id.empty()) {
-    CefRefPtr<CefRequestContext> global = CefRequestContext::GetGlobalContext();
-    LogDiagnostic("CEF-CONTEXT", std::string("resolve normal/global context=") +
-        (global ? "available" : "NULL"));
-    return global;
+    CefRefPtr<CefRequestContext> normal = NormalRequestContext();
+    LogDiagnostic("CEF-CONTEXT", std::string("resolve normal context=") +
+        (normal ? "available" : "NULL"));
+    return normal;
   }
   if (!IsolatedContainers::ValidId(id)) {
     LogDiagnostic("CEF-CONTEXT", "reject invalid context id=" + id);
@@ -382,7 +413,7 @@ inline void FlushContextCookies(CefRefPtr<CefRequestContext> context,
 // container that is in use.
 inline void FlushContainerStore(const std::string& id) {
   if (id.empty()) {
-    FlushContextCookies(CefRequestContext::GetGlobalContext(), []() {}, "normal");
+    FlushContextCookies(NormalRequestContext(), []() {}, "normal");
     return;
   }
   const auto found = IsolatedContexts().find(id);
@@ -397,9 +428,11 @@ inline void FlushContainerStore(const std::string& id) {
 // Returns a counter that reaches 0 once every write has finished.
 inline std::shared_ptr<int> StartFlushAllCookieStores() {
   std::vector<std::pair<std::string, CefRefPtr<CefRequestContext>>> all;
-  all.emplace_back("normal", CefRequestContext::GetGlobalContext());
-  for (const auto& entry : IsolatedContexts())
+  all.emplace_back("normal", NormalRequestContext());
+  for (const auto& entry : IsolatedContexts()) {
+    if (entry.first.empty()) continue;  // Normal: added above
     all.emplace_back("isolated:" + entry.first, entry.second);
+  }
   LogDiagnostic("COOKIE", "flush all stores count=" + std::to_string(all.size()));
   auto pending = std::make_shared<int>(static_cast<int>(all.size()));
   for (const auto& entry : all) {

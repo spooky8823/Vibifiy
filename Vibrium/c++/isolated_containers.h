@@ -287,6 +287,10 @@ class IsolatedContainers {
   // profile at path ..." and CEF silently falls back to an in-memory incognito
   // profile: the container is isolated but nothing it stores ever reaches the
   // disk.
+  // <profile>/Default: the Normal profile's folder (owned by CEF).
+  std::wstring NormalDataDir() const {
+    return PathToWide(ProfileStorage(profileDir_).Normal());
+  }
   std::wstring DataDir(const std::string& id) const {
     return PathToWide(ProfileStorage(profileDir_).IsolatedData(id));
   }
