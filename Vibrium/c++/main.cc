@@ -48,6 +48,7 @@
 #include "include/cef_life_span_handler.h"
 #include "include/cef_request_context.h"
 
+#include "diagnostics.h"
 #include "profile_picker.h"
 #include "profile_storage.h"
 #include "profile_settings.h"
@@ -70,6 +71,8 @@
 #include "adblock/request_policy.h"
 #include "adblock/scriptlet_engine.h"
 #include <cwctype>
+#include <cstdio>
+#include <iostream>
 #include "selftest.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_image.h"
@@ -220,6 +223,9 @@ public:
         const CefString& process_type,
         CefRefPtr<CefCommandLine> command_line) override {
         if (!process_type.empty() || !command_line) return;
+        command_line->AppendSwitchWithValue("enable-logging", "stderr");
+        command_line->AppendSwitchWithValue("v", "1");
+        LogDiagnostic("CEF", "Chromium stderr logging enabled (verbosity=1)");
 
         const bool lowMemory =
             CurrentMemoryProfile() == MemoryProfile::kLowMemory;
@@ -1629,7 +1635,16 @@ public:
     }
 
     void PersistContainerSelection() const {
-        ProfileStorage(Theme::profileDirectory).WriteIndex(currentContainer_);
+        const ProfileStorage storage(Theme::profileDirectory);
+        const IsolatedContainer* selected = IsolatedContainers::Get().Find(currentContainer_);
+        const std::string name = selected ? IsolatedContainers::ToUtf8(selected->name) : "Normal";
+        const std::string path = currentContainer_.empty()
+            ? storage.Normal().string()
+            : IsolatedContainers::Get().DataDir(currentContainer_).string();
+        const bool written = storage.WriteIndex(currentContainer_);
+        LogDiagnostic("CONTEXT", "persist name=" + name + " id=" +
+            (currentContainer_.empty() ? std::string("<normal>") : currentContainer_) +
+            " storage=" + path + " index_write=" + (written ? "ok" : "FAILED"));
     }
 
     void UpdateIsolationChip() {
@@ -1731,6 +1746,9 @@ public:
     // Other tabs, and the containers they run in, are never disturbed.
     void SwitchContainer(const std::string& id) {
         if (closeRequested_) return;
+        LogDiagnostic("CONTEXT", "switch from=" +
+            (currentContainer_.empty() ? std::string("<normal>") : currentContainer_) +
+            " to=" + (id.empty() ? std::string("<normal>") : id));
         const TabRecord* active = GetActiveTab();
         const bool blank = active && !active->internalPage &&
                            IsNewTabPageUrl(active->url);
@@ -2118,6 +2136,13 @@ public:
         // the accounts): leave the tab blank and say so.
         CefRefPtr<CefRequestContext> requestContext =
             RequestContextForContainer(tab.containerId);
+        const std::string storagePath = tab.containerId.empty()
+            ? ProfileStorage(Theme::profileDirectory).Normal().string()
+            : IsolatedContainers::Get().DataDir(tab.containerId).string();
+        LogDiagnostic("BROWSER", "create tab=" + std::to_string(tab.id) +
+            " context=" + (tab.containerId.empty() ? std::string("<normal>") : tab.containerId) +
+            " storage=" + storagePath + " request_context=" +
+            (requestContext ? "available" : "NULL"));
         if (!requestContext) {
             MessageBoxW(
                 hwnd_,
@@ -2187,8 +2212,14 @@ public:
         RequestContextForContainer(tab->containerId);
     CefRefPtr<CefRequestContext> actualContext =
         browser->GetHost()->GetRequestContext();
-    if (!expectedContext || !actualContext ||
-        !expectedContext->IsSame(actualContext)) {
+    const bool contextMatches = expectedContext && actualContext &&
+        expectedContext->IsSame(actualContext);
+    LogDiagnostic("BROWSER", "created browser=" + std::to_string(browser->GetIdentifier()) +
+        " tab=" + std::to_string(tabId) + " expected_context=" +
+        (tab->containerId.empty() ? std::string("<normal>") : tab->containerId) +
+        " actual_context=" + (actualContext ? "present" : "NULL") +
+        " context_match=" + (contextMatches ? "yes" : "NO"));
+    if (!contextMatches) {
         OutputDebugStringW(
             L"Vibrium: browser request context did not match its tab.\\n");
         tab->browserCreating = false;
@@ -3881,6 +3912,16 @@ int WINAPI wWinMain(
     PWSTR,
     int) {
 
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);
+        FILE* stream = nullptr;
+        _wfreopen_s(&stream, L"CONOUT$", L"w", stdout);
+        _wfreopen_s(&stream, L"CONOUT$", L"w", stderr);
+        std::ios::sync_with_stdio(true);
+        vibrium::LogDiagnostic("PROCESS", "attached to launching terminal");
+    }
+
     CefMainArgs mainArgs(instance);
 
     CefRefPtr<vibrium::VibriumApp> app =
@@ -3969,6 +4010,7 @@ int WINAPI wWinMain(
 
     const vibrium::ProfileStorage profileStorage(profilePath);
     std::filesystem::path backupPath;
+    vibrium::LogDiagnostic("PROFILE", "selected profile=" + profileStorage.Root().string());
     if (!profileStorage.BackupProfile(&backupPath)) {
         MessageBoxW(nullptr,
                     L"Vibrium could not create the required profile backup. "
@@ -3977,6 +4019,7 @@ int WINAPI wWinMain(
         CloseHandle(instanceMutex);
         return 1;
     }
+    vibrium::LogDiagnostic("PROFILE", "startup backup=" + backupPath.string());
     if (!profileStorage.PrepareLayout()) {
         MessageBoxW(nullptr,
                     L"Vibrium could not prepare the profile layout. "
@@ -3996,6 +4039,10 @@ int WINAPI wWinMain(
     std::string initialContainer = profileStorage.ReadSelectedContainer();
     if (!vibrium::IsolatedContainers::Get().Find(initialContainer))
         initialContainer.clear();
+    vibrium::LogDiagnostic("CONTEXT", "startup selected=" +
+        (initialContainer.empty() ? std::string("<normal>") : initialContainer) +
+        " storage=" + (initialContainer.empty() ? profileStorage.Normal().string()
+            : vibrium::IsolatedContainers::Get().DataDir(initialContainer).string()));
     if (!profileStorage.WriteIndex(initialContainer)) {
         MessageBoxW(nullptr, L"Vibrium could not write profile-index.txt.",
                     L"Vibrium Profiles", MB_OK | MB_ICONERROR);
@@ -4015,14 +4062,19 @@ int WINAPI wWinMain(
     // c++/adblock/README.md, "Sandbox").
     settings.no_sandbox = true;
     settings.multi_threaded_message_loop = false;
+    settings.log_severity = LOGSEVERITY_INFO;
+    vibrium::LogDiagnostic("CEF", "initialize root_cache=" + profileStorage.Root().string() +
+        " normal_cache=" + profileStorage.CefRoot().string() + " persist_session_cookies=true");
 
     if (!CefInitialize(
             mainArgs,
             settings,
             app,
             nullptr)) {
+        vibrium::LogDiagnostic("CEF", "CefInitialize FAILED");
         return 1;
     }
+    vibrium::LogDiagnostic("CEF", "CefInitialize succeeded");
 
     vibrium::SelfTest::Get().Configure(CefCommandLine::GetGlobalCommandLine());
     vibrium::AdblockService::Get().Initialize(
@@ -4043,7 +4095,9 @@ int WINAPI wWinMain(
             return 1;
         }
 
+        vibrium::LogDiagnostic("PROCESS", "entering CEF message loop; terminal remains attached");
         CefRunMessageLoop();
+        vibrium::LogDiagnostic("PROCESS", "CEF message loop returned; shutting down");
         appExitCode = vibrium::SelfTest::Get().exit_code();
 
         // Must run while GDI+ is alive (it is shut down by ~MainWindow below).
@@ -4054,7 +4108,9 @@ int WINAPI wWinMain(
     // All browsers have delivered OnBeforeClose before the message loop exits.
     // Commit every sign-in to disk first: Chromium only writes cookies lazily,
     // so an account signed in shortly before closing would be lost otherwise.
-    vibrium::FlushAllCookieStores(4000);
+    vibrium::LogDiagnostic("COOKIE", "shutdown: flushing normal and instantiated isolated stores");
+    vibrium::FlushAllCookieStores(10000);
+    vibrium::LogDiagnostic("COOKIE", "shutdown: flush phase finished");
     vibrium::IsolatedContainers::Get().WriteDiagnostics("exit");
 
     // Release router/request-handler refs before CefShutdown; releasing CEF

@@ -22,6 +22,7 @@
 #include "include/cef_request_context_handler.h"
 #include "include/cef_task.h"
 #include "isolated_containers.h"
+#include "diagnostics.h"
 
 namespace vibrium {
 
@@ -43,12 +44,22 @@ inline std::map<std::string, CefRefPtr<CefRequestContext>>& IsolatedContexts() {
 // is a direct child of CefSettings.root_cache_path.
 inline CefRefPtr<CefRequestContext> RequestContextForContainer(
     const std::string& id) {
-  if (id.empty()) return CefRequestContext::GetGlobalContext();
-  if (!IsolatedContainers::ValidId(id)) return nullptr;
-
+  if (id.empty()) {
+    CefRefPtr<CefRequestContext> global = CefRequestContext::GetGlobalContext();
+    LogDiagnostic("CEF-CONTEXT", std::string("resolve normal/global context=") +
+        (global ? "available" : "NULL"));
+    return global;
+  }
+  if (!IsolatedContainers::ValidId(id)) {
+    LogDiagnostic("CEF-CONTEXT", "reject invalid context id=" + id);
+    return nullptr;
+  }
   auto& contexts = IsolatedContexts();
   auto found = contexts.find(id);
-  if (found != contexts.end()) return found->second;
+  if (found != contexts.end()) {
+    LogDiagnostic("CEF-CONTEXT", "reuse in-process context id=" + id);
+    return found->second;
+  }
 
   CefRequestContextSettings settings;
   const std::filesystem::path cachePath =
@@ -57,9 +68,16 @@ inline CefRefPtr<CefRequestContext> RequestContextForContainer(
   // Preserve session cookies (including cookies without an expiry date).
   settings.persist_session_cookies = true;
 
+  LogDiagnostic("CEF-CONTEXT", "create isolated id=" + id +
+      " cache_path=" + cachePath.string() + " persist_session_cookies=true");
   CefRefPtr<CefRequestContext> context =
       CefRequestContext::CreateContext(settings, nullptr);
-  if (context) contexts[id] = context;
+  if (context) {
+    contexts[id] = context;
+    LogDiagnostic("CEF-CONTEXT", "created isolated context id=" + id);
+  } else {
+    LogDiagnostic("CEF-CONTEXT", "FAILED to create isolated context id=" + id);
+  }
   return context;
 }
 inline void ReleaseIsolatedContext(const std::string& id) {
@@ -179,11 +197,14 @@ inline void WithCookieManager(
 // Commits one context's cookies to disk. `done` runs once on the UI thread
 // (immediately when the store cannot be reached).
 inline void FlushContextCookies(CefRefPtr<CefRequestContext> context,
-                                std::function<void()> done) {
+                                std::function<void()> done,
+                                const std::string& label = "unknown") {
   if (!context) {
+    LogDiagnostic("COOKIE", "flush skipped; context NULL label=" + label);
     done();
     return;
   }
+  LogDiagnostic("COOKIE", "flush begin label=" + label);
 
   // GetCookieManager(callback) signals when the backing store is initialized.
   // Calling GetCookieManager(nullptr) first can return before initialization,
@@ -196,12 +217,23 @@ inline void FlushContextCookies(CefRefPtr<CefRequestContext> context,
   };
 
   context->GetCookieManager(new isolation_internal::FnCompletion(
-      [context, finish]() mutable {
-        CefRefPtr<CefCookieManager> manager =
-            context->GetCookieManager(nullptr);
-        if (!manager ||
-            !manager->FlushStore(
-                new isolation_internal::FnCompletion(finish))) {
+      [context, finish, label]() mutable {
+        LogDiagnostic("COOKIE", "cookie manager initialized label=" + label);
+        CefRefPtr<CefCookieManager> manager = context->GetCookieManager(nullptr);
+        if (!manager) {
+          LogDiagnostic("COOKIE", "flush FAILED; cookie manager NULL label=" + label);
+          finish();
+          return;
+        }
+        const bool accepted = manager->FlushStore(
+            new isolation_internal::FnCompletion([finish, label]() mutable {
+              LogDiagnostic("COOKIE", "flush callback completed label=" + label);
+              finish();
+            }));
+        LogDiagnostic("COOKIE", "FlushStore accepted=" +
+            std::string(accepted ? "true" : "false") + " label=" + label);
+        if (!accepted) {
+          LogDiagnostic("COOKIE", "flush FAILED; request rejected label=" + label);
           finish();
         }
       }));
@@ -211,7 +243,9 @@ inline void FlushContextCookies(CefRefPtr<CefRequestContext> context,
 inline void FlushContainerStore(const std::string& id) {
   const auto found = IsolatedContexts().find(id);
   if (found != IsolatedContexts().end()) {
-    FlushContextCookies(found->second, []() {});
+    FlushContextCookies(found->second, []() {}, "isolated:" + id);
+  } else {
+    LogDiagnostic("COOKIE", "flush skipped; context not instantiated id=" + id);
   }
 }
 
@@ -219,13 +253,14 @@ inline void FlushContainerStore(const std::string& id) {
 // released: commits the normal profile and every open container, and keeps
 // CEF running (up to `timeoutMs`) until the writes have finished.
 inline void FlushAllCookieStores(int timeoutMs) {
-  std::vector<CefRefPtr<CefRequestContext>> all;
-  all.push_back(CefRequestContext::GetGlobalContext());
-  for (const auto& entry : IsolatedContexts()) all.push_back(entry.second);
-
+  std::vector<std::pair<std::string, CefRefPtr<CefRequestContext>>> all;
+  all.emplace_back("normal", CefRequestContext::GetGlobalContext());
+  for (const auto& entry : IsolatedContexts())
+    all.emplace_back("isolated:" + entry.first, entry.second);
+  LogDiagnostic("COOKIE", "flush all stores count=" + std::to_string(all.size()));
   auto pending = std::make_shared<int>(static_cast<int>(all.size()));
-  for (const auto& context : all) {
-    FlushContextCookies(context, [pending]() { --*pending; });
+  for (const auto& entry : all) {
+    FlushContextCookies(entry.second, [pending]() { --*pending; }, entry.first);
   }
   const ULONGLONG start = GetTickCount64();
   while (*pending > 0 &&
@@ -233,6 +268,8 @@ inline void FlushAllCookieStores(int timeoutMs) {
     CefDoMessageLoopWork();
     Sleep(10);
   }
+  LogDiagnostic("COOKIE", "flush all finished pending=" +
+      std::to_string(*pending) + " timeout_ms=" + std::to_string(timeoutMs));
 }
 
 // ---- Cookie operations -----------------------------------------------------
