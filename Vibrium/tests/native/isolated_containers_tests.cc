@@ -72,6 +72,30 @@ void TestProfileStorage() {
              fs::exists(backup / "Default" / "Local Storage" / "leveldb" / "marker"),
          "profile storage: a complete snapshot is created before migration");
 
+  // Regression: the startup snapshot must never block startup or balloon.
+  // Caches and Chromium's locked files are skipped; old snapshots are pruned.
+  {
+    const fs::path bbase = base / "backup-check";
+    const vibrium::ProfileStorage big(bbase / "profiles" / "P");
+    fs::create_directories(big.Normal() / "Code Cache");
+    fs::create_directories(big.Normal() / "Network");
+    { std::ofstream f(big.Normal() / "Code Cache" / "blob"); f << "cache"; }
+    { std::ofstream f(big.Normal() / "Network" / "Cookies"); f << "cookies"; }
+    { std::ofstream f(bbase / "profiles" / "P" / "lockfile"); f << "locked"; }
+    fs::path snap;
+    int skipped = -1;
+    Expect(big.BackupProfile(&snap, &skipped) && skipped == 0 &&
+               fs::exists(snap / "Default" / "Network" / "Cookies") &&
+               !fs::exists(snap / "Default" / "Code Cache") &&
+               !fs::exists(snap / "lockfile"),
+           "profile storage: snapshot keeps cookies, skips caches and locked files");
+    for (int i = 0; i < 9; ++i) big.BackupProfile();
+    int count = 0;
+    for (const auto& e : fs::directory_iterator(snap.parent_path())) { (void)e; ++count; }
+    Expect(count == vibrium::ProfileStorage::kKeepSnapshots,
+           "profile storage: only the newest snapshots are kept");
+  }
+
   // Regression: several complete restarts must leave every CEF-owned root
   // entry exactly where CEF put it. Moving "Local State" regenerates the
   // cookie-encryption key (all logins lost in Normal AND isolated containers);

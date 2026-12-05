@@ -239,8 +239,13 @@ inline void FlushContextCookies(CefRefPtr<CefRequestContext> context,
       }));
 }
 
-// Fire and forget: commit the cookies of a container that is in use.
+// Fire and forget: commit the cookies of the Normal profile (empty id) or of a
+// container that is in use.
 inline void FlushContainerStore(const std::string& id) {
+  if (id.empty()) {
+    FlushContextCookies(CefRequestContext::GetGlobalContext(), []() {}, "normal");
+    return;
+  }
   const auto found = IsolatedContexts().find(id);
   if (found != IsolatedContexts().end()) {
     FlushContextCookies(found->second, []() {}, "isolated:" + id);
@@ -249,10 +254,9 @@ inline void FlushContainerStore(const std::string& id) {
   }
 }
 
-// Call once at exit, after the browsers have closed and before the contexts are
-// released: commits the normal profile and every open container, and keeps
-// CEF running (up to `timeoutMs`) until the writes have finished.
-inline void FlushAllCookieStores(int timeoutMs) {
+// Starts committing the normal profile and every instantiated container.
+// Returns a counter that reaches 0 once every write has finished.
+inline std::shared_ptr<int> StartFlushAllCookieStores() {
   std::vector<std::pair<std::string, CefRefPtr<CefRequestContext>>> all;
   all.emplace_back("normal", CefRequestContext::GetGlobalContext());
   for (const auto& entry : IsolatedContexts())
@@ -262,6 +266,14 @@ inline void FlushAllCookieStores(int timeoutMs) {
   for (const auto& entry : all) {
     FlushContextCookies(entry.second, [pending]() { --*pending; }, entry.first);
   }
+  return pending;
+}
+
+// Call once at exit, after the browsers have closed and before the contexts are
+// released: commits the normal profile and every open container, and keeps
+// CEF running (up to `timeoutMs`) until the writes have finished.
+inline void FlushAllCookieStores(int timeoutMs) {
+  auto pending = StartFlushAllCookieStores();
   const ULONGLONG start = GetTickCount64();
   while (*pending > 0 &&
          GetTickCount64() - start < static_cast<ULONGLONG>(timeoutMs)) {
@@ -270,6 +282,27 @@ inline void FlushAllCookieStores(int timeoutMs) {
   }
   LogDiagnostic("COOKIE", "flush all finished pending=" +
       std::to_string(*pending) + " timeout_ms=" + std::to_string(timeoutMs));
+}
+
+// Windows sign-out / shutdown / restart does NOT send WM_CLOSE: the process is
+// terminated right after WM_ENDSESSION, so the exit flush above never runs.
+// This commits every store from inside the running message loop, dispatching
+// window messages (which is what drives CEF while CefRunMessageLoop is active)
+// for at most `timeoutMs`.
+inline void FlushAllCookieStoresForSessionEnd(int timeoutMs) {
+  auto pending = StartFlushAllCookieStores();
+  const ULONGLONG start = GetTickCount64();
+  while (*pending > 0 &&
+         GetTickCount64() - start < static_cast<ULONGLONG>(timeoutMs)) {
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+    Sleep(5);
+  }
+  LogDiagnostic("COOKIE", "session-end flush finished pending=" +
+      std::to_string(*pending));
 }
 
 // ---- Cookie operations -----------------------------------------------------

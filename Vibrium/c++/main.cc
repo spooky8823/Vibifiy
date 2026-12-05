@@ -2429,9 +2429,8 @@ public:
         // Sign-ins happen while pages load: commit this container's cookies to
         // disk now instead of waiting for Chromium's ~30 second timer.
         if (const TabRecord* loadedTab = FindTab(tabId)) {
-            if (!loadedTab->containerId.empty()) {
-                FlushContainerStore(loadedTab->containerId);
-            }
+            // Empty id = the Normal profile, which needs the same treatment.
+            FlushContainerStore(loadedTab->containerId);
         }
 
         if (tabId != GetActiveTabId() || !searchBar_) return;
@@ -3246,6 +3245,26 @@ private:
             self->RequestClose();
             return 0;
 
+        // Windows sign-out / shutdown / restart: no WM_CLOSE follows, and the
+        // process is terminated soon after WM_ENDSESSION. Commit cookies and
+        // history now, otherwise a sign-in is lost on a laptop restart.
+        case WM_QUERYENDSESSION:
+            ShutdownBlockReasonCreate(hwnd, L"Saving your browser data");
+            return TRUE;
+
+        case WM_ENDSESSION:
+            if (wParam) {
+                static bool sessionEndFlushed = false;
+                if (!sessionEndFlushed) {
+                    sessionEndFlushed = true;
+                    LogDiagnostic("COOKIE", "WM_ENDSESSION: flushing stores");
+                    HistoryStore::Get().Flush();
+                    FlushAllCookieStoresForSessionEnd(4000);
+                }
+            }
+            ShutdownBlockReasonDestroy(hwnd);
+            return 0;
+
         // Defer final window destruction until the current CEF callback has
         // returned. Destroying the parent HWND from OnBeforeClose can re-enter
         // CEF's native window teardown while it is still dispatching callbacks.
@@ -3919,15 +3938,16 @@ int WINAPI wWinMain(
     const vibrium::ProfileStorage profileStorage(profilePath);
     std::filesystem::path backupPath;
     vibrium::LogDiagnostic("PROFILE", "selected profile=" + profileStorage.Root().string());
-    if (!profileStorage.BackupProfile(&backupPath)) {
-        MessageBoxW(nullptr,
-                    L"Vibrium could not create the required profile backup. "
-                    L"The profile was left untouched and the browser will not start.",
-                    L"Vibrium Profile Backup", MB_OK | MB_ICONERROR);
-        CloseHandle(instanceMutex);
-        return 1;
+    // The snapshot is a best-effort safety net. A locked or unreadable file
+    // (for example while a previous Vibrium process is still shutting down)
+    // must never stop the browser from opening the profile.
+    int backupSkipped = 0;
+    if (!profileStorage.BackupProfile(&backupPath, &backupSkipped)) {
+        vibrium::LogDiagnostic("PROFILE", "startup backup FAILED; continuing without a snapshot");
+    } else {
+        vibrium::LogDiagnostic("PROFILE", "startup backup=" + backupPath.string() +
+            " skipped_files=" + std::to_string(backupSkipped));
     }
-    vibrium::LogDiagnostic("PROFILE", "startup backup=" + backupPath.string());
     if (!profileStorage.PrepareLayout()) {
         MessageBoxW(nullptr,
                     L"Vibrium could not prepare the profile layout. "

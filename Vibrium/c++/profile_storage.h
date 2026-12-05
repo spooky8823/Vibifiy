@@ -60,23 +60,86 @@ class ProfileStorage final {
   std::filesystem::path PasswordsFile() const { return root_ / "passwords" / "passwords.vault"; }
   std::filesystem::path IndexFile() const { return root_ / "profile-index.txt"; }
 
-  bool BackupProfile(std::filesystem::path* created = nullptr) const {
+  // Best-effort safety snapshot of the profile's own data, taken at startup.
+  //
+  // It must never be able to stop the browser from starting, and it must stay
+  // small: regenerable caches and files Chromium keeps open and locked while
+  // any Vibrium process is alive (lockfile, singleton files) are skipped, one
+  // unreadable file does not fail the snapshot, and only the newest
+  // kKeepSnapshots snapshots are kept. Returns false only when the snapshot
+  // folder itself could not be created. `skipped` receives the number of
+  // files that could not be copied.
+  static constexpr int kKeepSnapshots = 5;
+
+  bool BackupProfile(std::filesystem::path* created = nullptr,
+                     int* skipped = nullptr) const {
+    namespace fs = std::filesystem;
     std::error_code ec;
-    if (!std::filesystem::is_directory(root_, ec) || ec) return false;
+    if (skipped) *skipped = 0;
+    if (!fs::is_directory(root_, ec) || ec) return false;
     const auto parent = root_.parent_path().parent_path() /
                         "backup" / "profiles" / root_.filename();
-    std::filesystem::create_directories(parent, ec);
+    fs::create_directories(parent, ec);
     if (ec) return false;
-    const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+    long long stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    const auto snapshot = parent / ("snapshot-" + std::to_string(stamp));
-    std::filesystem::copy(root_, snapshot,
-        std::filesystem::copy_options::recursive |
-        std::filesystem::copy_options::copy_symlinks, ec);
-    if (ec) {
-      std::error_code cleanup;
-      std::filesystem::remove_all(snapshot, cleanup);
+    fs::path snapshot = parent / ("snapshot-" + std::to_string(stamp));
+    while (fs::exists(snapshot, ec))
+      snapshot = parent / ("snapshot-" + std::to_string(++stamp));
+    fs::create_directories(snapshot, ec);
+    if (ec) return false;
+
+    static const char* const kSkipNames[] = {
+        "Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache",
+        "GraphiteDawnCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
+        "Crashpad", "CacheStorage", "ScriptCache", "component_crx_cache",
+        "lockfile", "SingletonLock", "SingletonCookie", "SingletonSocket",
+        "LOCK"};
+    auto skippedName = [](const fs::path& name) {
+      const std::string n = name.string();
+      for (const char* skip : kSkipNames)
+        if (n == skip) return true;
       return false;
+    };
+
+    int failures = 0;
+    fs::recursive_directory_iterator it(
+        root_, fs::directory_options::skip_permission_denied, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+      const fs::path rel = fs::relative(it->path(), root_, ec);
+      if (ec) { ++failures; ec.clear(); continue; }
+      if (skippedName(it->path().filename())) {
+        if (it->is_directory(ec)) it.disable_recursion_pending();
+        continue;
+      }
+      std::error_code entryError;
+      if (it->is_directory(entryError)) {
+        fs::create_directories(snapshot / rel, entryError);
+      } else if (it->is_regular_file(entryError)) {
+        fs::create_directories((snapshot / rel).parent_path(), entryError);
+        fs::copy_file(it->path(), snapshot / rel,
+                      fs::copy_options::skip_existing, entryError);
+      }
+      if (entryError) ++failures;
+    }
+    if (ec) ++failures;  // iteration itself failed part-way: keep what we have
+    if (skipped) *skipped = failures;
+
+    // Keep only the newest snapshots.
+    std::vector<std::pair<long long, fs::path>> snapshots;
+    std::error_code listError;
+    for (fs::directory_iterator d(parent, listError), e; !listError && d != e;
+         d.increment(listError)) {
+      const std::string name = d->path().filename().string();
+      if (name.rfind("snapshot-", 0) != 0) continue;
+      try { snapshots.emplace_back(std::stoll(name.substr(9)), d->path()); }
+      catch (...) {}
+    }
+    std::sort(snapshots.begin(), snapshots.end());
+    while (static_cast<int>(snapshots.size()) > kKeepSnapshots) {
+      std::error_code removeError;
+      fs::remove_all(snapshots.front().second, removeError);
+      snapshots.erase(snapshots.begin());
     }
     if (created) *created = snapshot;
     return true;

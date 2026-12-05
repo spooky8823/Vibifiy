@@ -212,3 +212,22 @@ test('only the CEF browser process attaches to the launching terminal', () => {
   assert.ok(execute >= 0 && subprocessReturn > execute && attach > subprocessReturn,
     'CEF subprocesses return before the browser process attaches to the console');
 });
+
+const contextsSource = read('c++', 'isolated_contexts.h');
+
+test('a Windows sign-out, shutdown or restart flushes cookies before the process is killed', () => {
+  assert.match(native, /case WM_QUERYENDSESSION:[\s\S]*?return TRUE;/,
+    'the session-end query must be answered so Windows waits for the flush');
+  const handler = native.match(/case WM_ENDSESSION:[\s\S]*?return 0;/);
+  assert.ok(handler, 'WM_ENDSESSION is handled (WM_CLOSE is never sent on shutdown)');
+  assert.match(handler[0], /FlushAllCookieStoresForSessionEnd\(/,
+    'every cookie store is committed while the message loop is still running');
+  assert.match(contextsSource, /inline void FlushAllCookieStoresForSessionEnd[\s\S]*?PeekMessageW[\s\S]*?DispatchMessageW/,
+    'the wait keeps dispatching messages so CEF can finish the writes');
+});
+
+test('the Normal profile cookies are committed after page loads like containers are', () => {
+  assert.match(native, /Empty id = the Normal profile[\s\S]*?FlushContainerStore\(loadedTab->containerId\)/);
+  assert.match(contextsSource, /inline void FlushContainerStore\(const std::string& id\) \{\s*if \(id\.empty\(\)\) \{\s*FlushContextCookies\(CefRequestContext::GetGlobalContext\(\)/,
+    'an empty container id flushes the global (Normal) context');
+});
