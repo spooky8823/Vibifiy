@@ -585,7 +585,8 @@ class AuthPopup final : public CefClient,
                         public CefLifeSpanHandler,
                         public CefDisplayHandler {
 public:
-    explicit AuthPopup(HWND mainWindow) : main_(mainWindow) {}
+    explicit AuthPopup(HWND mainWindow, std::string containerId)
+        : main_(mainWindow), containerId_(std::move(containerId)) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -666,7 +667,7 @@ public:
         CefRefPtr<CefDictionaryValue>& extra_info,
         bool* no_javascript_access) override {
         // Anything the sign-in window itself opens goes to a tab.
-        auto* request = new OpenTabRequest{target_url.ToWString(), true};
+        auto* request = new OpenTabRequest{target_url.ToWString(), true, containerId_};
         if (!PostMessageW(main_, kOpenTabMessage, 0,
                           reinterpret_cast<LPARAM>(request))) {
             delete request;
@@ -816,6 +817,7 @@ private:
     }
 
     HWND main_ = nullptr;
+    std::string containerId_;
     HWND frame_ = nullptr;
     CefRefPtr<CefBrowser> browser_;
     std::wstring host_;
@@ -3676,7 +3678,8 @@ bool BrowserClient::OnBeforePopup(
     // Vibrium-branded window instead of CEF's default one.
     if (target_disposition != CEF_WOD_NEW_BACKGROUND_TAB &&
         IsAuthPopupUrl(popupUrl)) {
-        CefRefPtr<AuthPopup> popup = new AuthPopup(owner_->hwnd_);
+        CefRefPtr<AuthPopup> popup =
+            new AuthPopup(owner_->hwnd_, containerId_);
         const int width = popupFeatures.widthSet ? popupFeatures.width : 0;
         const int height = popupFeatures.heightSet ? popupFeatures.height : 0;
         if (popup->CreateFrame(width, height)) {

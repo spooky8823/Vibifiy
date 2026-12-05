@@ -187,3 +187,8 @@ test('container sign-ins are committed to disk, and what is on disk is logged', 
   assert.match(main, /WriteDiagnostics\("startup"\)/);
   assert.match(main, /WriteDiagnostics\("exit"\)/);
 });
+test('sign-in popup follow-up tabs retain the originating isolated container', () => {
+  assert.match(native, /explicit AuthPopup\(HWND mainWindow, std::string containerId\)/);
+  assert.match(native, /new AuthPopup\(owner_->hwnd_, containerId_\)/);
+  assert.match(native, /new OpenTabRequest\{target_url\.ToWString\(\), true, containerId_\}/);
+});
