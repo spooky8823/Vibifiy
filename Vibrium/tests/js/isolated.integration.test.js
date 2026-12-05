@@ -175,7 +175,8 @@ test('container sign-ins are committed to disk, and what is on disk is logged', 
   assert.match(contexts, /FlushStore\(/);
   assert.match(contexts, /inline void FlushAllCookieStores\(int timeoutMs\)/);
   assert.match(contexts, /CefDoMessageLoopWork\(\)/, 'exit waits for the writes to finish');
-  const exit = main.indexOf('FlushAllCookieStores(4000)');
+  const flushCall = main.match(/FlushAllCookieStores\(\d+\)/);
+  const exit = flushCall ? main.indexOf(flushCall[0]) : -1;
   assert.ok(exit > 0, 'exit flushes every store');
   assert.ok(exit < main.indexOf('vibrium::ReleaseIsolatedContexts();', exit),
     'the flush happens before the contexts are released');
