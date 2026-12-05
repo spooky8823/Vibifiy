@@ -3224,7 +3224,11 @@ private:
         case WM_COPYDATA: {
             const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
             if (!data || data->dwData != kNewWindowCopyData) break;
-            auto window = std::make_unique<MainWindow>();
+            // A new native window belongs to the same browser profile and
+            // should start in the isolation context selected by the window
+            // that requested it. Otherwise its first tab silently falls back
+            // to Normal even though the user is working in an isolated context.
+            auto window = std::make_unique<MainWindow>(self->currentContainer_);
             if (window->Create(self->instance_)) {
                 gSecondaryWindows.push_back(std::move(window));
                 SetForegroundWindow(gSecondaryWindows.back()->hwnd_);
