@@ -3936,18 +3936,7 @@ int WINAPI wWinMain(
     }
 
     const vibrium::ProfileStorage profileStorage(profilePath);
-    std::filesystem::path backupPath;
     vibrium::LogDiagnostic("PROFILE", "selected profile=" + profileStorage.Root().string());
-    // The snapshot is a best-effort safety net. A locked or unreadable file
-    // (for example while a previous Vibrium process is still shutting down)
-    // must never stop the browser from opening the profile.
-    int backupSkipped = 0;
-    if (!profileStorage.BackupProfile(&backupPath, &backupSkipped)) {
-        vibrium::LogDiagnostic("PROFILE", "startup backup FAILED; continuing without a snapshot");
-    } else {
-        vibrium::LogDiagnostic("PROFILE", "startup backup=" + backupPath.string() +
-            " skipped_files=" + std::to_string(backupSkipped));
-    }
     if (!profileStorage.PrepareLayout()) {
         MessageBoxW(nullptr,
                     L"Vibrium could not prepare the profile layout. "
