@@ -3291,10 +3291,6 @@ private:
                 AdblockService::Get().RemoveQueryHandler(
                     self->passwordHandler_.get());
             }
-            if (self->profileSettingsHandler_) {
-                AdblockService::Get().RemoveQueryHandler(
-                    self->profileSettingsHandler_.get());
-            }
             HistoryStore::Get().Flush();
             if (self->countedWindow_) {
                 self->countedWindow_ = false;
