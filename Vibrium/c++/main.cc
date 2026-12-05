@@ -51,7 +51,6 @@
 #include "diagnostics.h"
 #include "profile_picker.h"
 #include "profile_storage.h"
-#include "profile_settings.h"
 #include "tabbar.h"
 #include "searchengine.h"
 #include "settings_page.h"
@@ -203,12 +202,6 @@ public:
     // Full path of the ad-block policy file (on/off switches, allowlist), so
     // a renderer can follow changes made on the settings page.
     static constexpr char kPolicyFileSwitch[] = "vibrium-policy-file";
-    static constexpr char kProfileSettingsSwitch[] = "vibrium-profile-settings";
-
-    void SetProfileSettingsPath(const std::filesystem::path& path) {
-        profileSettingsPath_ = path.wstring();
-    }
-
     CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override {
         return this;
     }
@@ -294,11 +287,6 @@ public:
     // Browser process: runs for every child process just before it launches.
     void OnBeforeChildProcessLaunch(
         CefRefPtr<CefCommandLine> command_line) override {
-        if (!profileSettingsPath_.empty()) {
-            command_line->AppendSwitchWithValue(
-                kProfileSettingsSwitch, profileSettingsPath_);
-        }
-
         CefRefPtr<CefCommandLine> own = CefCommandLine::GetGlobalCommandLine();
         if (own && own->HasSwitch("disable-scriptlets")) {
             return;
@@ -343,7 +331,6 @@ public:
         if (rendererRouter_) {
             rendererRouter_->OnContextCreated(browser, frame, context);
         }
-        InjectProfileStorage(frame, context);
     }
 
     void OnContextReleased(
@@ -366,78 +353,6 @@ public:
     }
 
 private:
-    static std::string EscapeJavaScriptString(const std::string& value) {
-        std::string escaped;
-        for (unsigned char ch : value) {
-            switch (ch) {
-                case '\\': escaped += "\\\\"; break;
-                case '"': escaped += "\\\""; break;
-                case '\n': escaped += "\\n"; break;
-                case '\r': escaped += "\\r"; break;
-                case '\t': escaped += "\\t"; break;
-                default:
-                    if (ch < 0x20) {
-                        static constexpr char hex[] = "0123456789abcdef";
-                        escaped += "\\u00";
-                        escaped += hex[ch >> 4];
-                        escaped += hex[ch & 15];
-                    } else escaped += static_cast<char>(ch);
-            }
-        }
-        return escaped;
-    }
-
-    void InjectProfileStorage(CefRefPtr<CefFrame> frame,
-                              CefRefPtr<CefV8Context> context) {
-        if (!frame || !frame->IsMain() || !context) return;
-        std::string url = frame->GetURL().ToString();
-        std::string lower = url;
-        for (char& ch : lower) if (ch >= 'A' && ch <= 'Z') ch += 32;
-        if (lower.rfind("file:///", 0) != 0 ||
-            lower.find("/html/newtab.html") == std::string::npos) return;
-
-        CefRefPtr<CefCommandLine> cmd = CefCommandLine::GetGlobalCommandLine();
-        if (!cmd || !cmd->HasSwitch(kProfileSettingsSwitch)) return;
-        const std::filesystem::path file =
-            cmd->GetSwitchValue(kProfileSettingsSwitch).ToWString();
-        std::error_code settingsError;
-        const bool hasSavedState =
-            std::filesystem::exists(file, settingsError) && !settingsError;
-
-        std::string saved = "{}";
-        std::ifstream in(file, std::ios::binary);
-        if (in) {
-            std::string candidate((std::istreambuf_iterator<char>(in)),
-                                  std::istreambuf_iterator<char>());
-            if (candidate.size() <= 24 * 1024 * 1024) saved = std::move(candidate);
-        }
-
-        const std::string script =
-            "(function(){let data={};const hasSavedState=" +
-            std::string(hasSavedState ? "true" : "false") +
-            ";try{const p=JSON.parse(\"" +
-            EscapeJavaScriptString(saved) +
-            "\");if(p&&typeof p==='object'&&!Array.isArray(p))data=p;}catch(e){}"
-            "data=Object.assign(Object.create(null),data);"
-            "let migratedValues=Object.create(null);if(!hasSavedState)try{const old=window.localStorage;"
-            "for(let i=0;old&&i<old.length;i++){const k=old.key(i);"
-            "if(!Object.prototype.hasOwnProperty.call(data,k)){data[k]=old.getItem(k);migratedValues[k]=old.getItem(k);}}}catch(e){}"
-            "const persist=operation=>{try{window.cefQuery({request:'vibrium-storage:'+JSON.stringify(operation),"
-            "onSuccess:()=>{},onFailure:(c,m)=>console.error('Profile save failed:',m)});}"
-            "catch(e){console.error('Profile save failed:',e);}};"
-            "const api={getItem:k=>Object.prototype.hasOwnProperty.call(data,String(k))?String(data[String(k)]):null,"
-            "setItem:(k,v)=>{k=String(k);v=String(v);data[k]=v;persist({op:'set',key:k,value:v});},"
-            "removeItem:k=>{k=String(k);delete data[k];persist({op:'remove',key:k});},"
-            "clear:()=>{for(const k of Object.keys(data))delete data[k];persist({op:'clear'});},"
-            "key:i=>Object.keys(data)[Number(i)]??null,get length(){return Object.keys(data).length;}};"
-            "try{Object.defineProperty(window,'localStorage',{configurable:true,enumerable:true,value:api});}"
-            "catch(e){console.error('Could not install profile storage:',e);return;}"
-            "if(Object.keys(migratedValues).length)persist({op:'merge',values:migratedValues});})();";
-        CefRefPtr<CefV8Value> result;
-        CefRefPtr<CefV8Exception> exception;
-        context->Eval(script, url, 0, result, exception);
-    }
-
     // Runs the ad-blocking scriptlets for `frame` (for example, the ones that
     // strip ads from YouTube's player data) in the page's own JavaScript
     // context. OnContextCreated fires when the context is created, before any
@@ -518,7 +433,6 @@ private:
     }
 
     CefRefPtr<CefMessageRouterRendererSide> rendererRouter_;
-    std::wstring profileSettingsPath_;
     std::unique_ptr<vibrium::ScriptletProvider> scriptlets_;
     bool scriptletsUnavailable_ = false;
     vibrium::AdblockPolicy policy_;  // read-only copy, renderer process
@@ -1370,10 +1284,6 @@ public:
             [this](int browserId) { return ScopeForBrowser(browserId); },
             [this](int browserId) { return OwnsBrowser(browserId); });
         AdblockService::Get().AddQueryHandler(passwordHandler_.get());
-        profileSettingsHandler_ = std::make_unique<ProfileSettingsQueryHandler>(
-            ProfileStorage(Theme::profileDirectory).NewTabState(),
-            [this](int browserId) { return OwnsBrowser(browserId); });
-        AdblockService::Get().AddQueryHandler(profileSettingsHandler_.get());
         RepositionPasswordBubble();
 
         // Vibrium's own download panel (top-right, black with accent border).
@@ -3474,7 +3384,6 @@ private:
     std::unique_ptr<PasswordsPage> passwordsPage_;
     std::unique_ptr<SavePasswordBubble> passwordBubble_;
     std::unique_ptr<PasswordQueryHandler> passwordHandler_;
-    std::unique_ptr<ProfileSettingsQueryHandler> profileSettingsHandler_;
 
     struct PendingLogin {
         bool active = false;
@@ -4034,7 +3943,6 @@ int WINAPI wWinMain(
 
     // Appearance preferences belong to the selected browser profile.
     vibrium::Theme::SetProfileDirectory(profileStorage.Root());
-    app->SetProfileSettingsPath(profileStorage.NewTabState());
 
     // Isolated containers live in folders under the profile (CEF's root cache
     // path). Finish any pending deletions before CEF can lock their files.

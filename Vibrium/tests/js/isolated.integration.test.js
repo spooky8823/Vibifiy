@@ -193,6 +193,18 @@ test('sign-in popup follow-up tabs retain the originating isolated container', (
   assert.match(native, /new OpenTabRequest\{target_url\.ToWString\(\), true, containerId_\}/);
 });
 
+
+test('CEF owns localStorage in every request context; Vibrium does not replace it with profile-global storage', () => {
+  assert.doesNotMatch(native, /InjectProfileStorage|EscapeJavaScriptString|vibrium-storage:/,
+    'the renderer must not replace the browser storage API');
+  assert.doesNotMatch(native, /ProfileSettingsQueryHandler|kProfileSettingsSwitch|SetProfileSettingsPath/,
+    'new-tab localStorage must not be routed to one profile-wide JSON file');
+  assert.doesNotMatch(native, /Object\\.defineProperty\\(window,\\s*['"]localStorage['"]/,
+    'CEF native localStorage remains the active Storage implementation');
+  assert.match(native, /CefBrowserHost::CreateBrowser\\([\\s\\S]*?requestContext\\)/,
+    'every normal tab is created with its resolved native request context');
+});
+
 test('only the CEF browser process attaches to the launching terminal', () => {
   const execute = native.indexOf('const int subprocessExit =');
   const subprocessReturn = native.indexOf('if (subprocessExit >= 0)');
