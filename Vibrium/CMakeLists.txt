@@ -110,6 +110,7 @@ add_executable(vibrium WIN32
     c++/downloads.cc
     c++/downloads.h
     c++/passwords.cc
+    c++/newtab_state.h
     c++/passwords.h
     c++/browsermenu.cc
     c++/browsermenu.h

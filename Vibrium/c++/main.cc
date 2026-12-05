@@ -65,6 +65,7 @@
 #include "isolated_containers.h"
 #include "isolated_contexts.h"
 #include "isolation_hooks.h"
+#include "newtab_state.h"
 #include "name_prompt.h"
 #include "adblock/adblock_service.h"
 #include "adblock/request_policy.h"
@@ -1284,6 +1285,13 @@ public:
             [this](int browserId) { return ScopeForBrowser(browserId); },
             [this](int browserId) { return OwnsBrowser(browserId); });
         AdblockService::Get().AddQueryHandler(passwordHandler_.get());
+
+        // One copy of the new-tab page's settings for Normal and every container.
+        newTabStateHandler_ = std::make_unique<NewTabStateQueryHandler>(
+            []() { return Theme::profileDirectory; },
+            [this](int browserId) { return ScopeForBrowser(browserId); },
+            [this](int browserId) { return OwnsBrowser(browserId); });
+        AdblockService::Get().AddQueryHandler(newTabStateHandler_.get());
         RepositionPasswordBubble();
 
         // Vibrium's own download panel (top-right, black with accent border).
@@ -3339,6 +3347,10 @@ private:
                 AdblockService::Get().RemoveQueryHandler(
                     self->passwordHandler_.get());
             }
+            if (self->newTabStateHandler_) {
+                AdblockService::Get().RemoveQueryHandler(
+                    self->newTabStateHandler_.get());
+            }
             HistoryStore::Get().Flush();
             if (self->countedWindow_) {
                 self->countedWindow_ = false;
@@ -3428,6 +3440,7 @@ private:
     std::unique_ptr<PasswordsPage> passwordsPage_;
     std::unique_ptr<SavePasswordBubble> passwordBubble_;
     std::unique_ptr<PasswordQueryHandler> passwordHandler_;
+    std::unique_ptr<NewTabStateQueryHandler> newTabStateHandler_;
 
     struct PendingLogin {
         bool active = false;
