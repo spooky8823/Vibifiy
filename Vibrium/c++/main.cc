@@ -2131,6 +2131,28 @@ public:
         (tab->containerId.empty() ? std::string("<normal>") : tab->containerId) +
         " actual_context=" + (actualContext ? "present" : "NULL") +
         " context_match=" + (contextMatches ? "yes" : "NO"));
+    LogActualContextPath(
+        "tab=" + std::to_string(tabId) + " (" +
+            (tab->containerId.empty() ? std::string("<normal>") : tab->containerId) + ")",
+        actualContext,
+        tab->containerId.empty()
+            ? IsolatedContainers::ToUtf8(ProfileStorage(Theme::profileDirectory).Normal().wstring())
+            : IsolatedContainers::ToUtf8(IsolatedContainers::Get().DataDir(tab->containerId)));
+    if (tab->containerId.empty()) {
+        static bool normalProblemShown = false;
+        const std::wstring problem = NormalContextProblem(
+            ProfileStorage(Theme::profileDirectory).Root(), actualContext);
+        if (!problem.empty() && !normalProblemShown) {
+            normalProblemShown = true;
+            LogDiagnostic("NORMAL-PROFILE", "problem on tab: " +
+                std::string(problem.begin(), problem.end()));
+            MessageBoxW(hwnd_,
+                        (L"Vibrium could not load the Normal profile.\n\n" +
+                         problem).c_str(),
+                        L"Vibrium - Normal profile problem",
+                        MB_OK | MB_ICONERROR);
+        }
+    }
     if (!contextMatches) {
         OutputDebugStringW(
             L"Vibrium: browser request context did not match its tab.\\n");
@@ -3250,6 +3272,13 @@ private:
         // history now, otherwise a sign-in is lost on a laptop restart.
         case WM_QUERYENDSESSION:
             ShutdownBlockReasonCreate(hwnd, L"Saving your browser data");
+            // Start committing the cookie stores NOW (fire and forget). Once
+            // WM_ENDSESSION arrives Windows may terminate the process at any
+            // moment, so the flush must already be under way. It is harmless
+            // if the user cancels the shutdown.
+            LogDiagnostic("COOKIE", "WM_QUERYENDSESSION: starting early flush");
+            HistoryStore::Get().Flush();
+            StartFlushAllCookieStores();
             return TRUE;
 
         case WM_ENDSESSION:
@@ -3259,7 +3288,7 @@ private:
                     sessionEndFlushed = true;
                     LogDiagnostic("COOKIE", "WM_ENDSESSION: flushing stores");
                     HistoryStore::Get().Flush();
-                    FlushAllCookieStoresForSessionEnd(4000);
+                    FlushAllCookieStoresForSessionEnd(8000);
                 }
             }
             ShutdownBlockReasonDestroy(hwnd);
@@ -3967,6 +3996,27 @@ int WINAPI wWinMain(
     }
     vibrium::IsolatedContainers::Get().WriteDiagnostics("startup");
 
+    // Snapshot of every cookie database BEFORE Chromium opens them: after a
+    // reboot this shows what is really on disk.
+    vibrium::LogStorageState("startup(before CEF)", profileStorage.Root(), initialContainer);
+    {
+        const std::wstring problem =
+            vibrium::NormalStorageProblemOnDisk(profileStorage.Root());
+        if (!problem.empty()) {
+            vibrium::LogDiagnostic("NORMAL-PROFILE", "problem at startup: " +
+                std::string(problem.begin(), problem.end()));
+            MessageBoxW(nullptr,
+                        (L"Vibrium could not find the Normal profile's saved data.\n\n" +
+                         problem +
+                         L"\n\nContainers are not affected. The browser will "
+                         L"continue, but Normal may be signed out.").c_str(),
+                        L"Vibrium - Normal profile problem",
+                        MB_OK | MB_ICONWARNING);
+        } else {
+            vibrium::WriteNormalMarker(profileStorage.Root());
+        }
+    }
+
     CefSettings settings;
     // cache_path == root_cache_path: CEF stores the Normal profile in
     // <root>/Default and the installation-wide "Local State" (the cookie
@@ -4031,6 +4081,8 @@ int WINAPI wWinMain(
     vibrium::FlushAllCookieStores(10000);
     vibrium::LogDiagnostic("COOKIE", "shutdown: flush phase finished");
     vibrium::IsolatedContainers::Get().WriteDiagnostics("exit");
+    vibrium::LogStorageState("exit(after flush)", profileStorage.Root(), initialContainer);
+    vibrium::WriteNormalMarker(profileStorage.Root());
 
     // Release router/request-handler refs before CefShutdown; releasing CEF
     // objects from static destructors after CefShutdown is unsafe.

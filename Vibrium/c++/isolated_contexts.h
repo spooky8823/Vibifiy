@@ -9,6 +9,9 @@
 #ifndef VIBRIUM_ISOLATED_CONTEXTS_H_
 #define VIBRIUM_ISOLATED_CONTEXTS_H_
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -187,6 +190,142 @@ inline void WithCookieManager(
 }
 
 }  // namespace isolation_internal
+
+// ---- Storage diagnostics -----------------------------------------------------
+// Logs the size and modification time of every cookie database (and Local
+// State, which holds the cookie-encryption key) so that a log taken after a
+// reboot shows whether the Normal profile's cookies were actually lost on disk
+// ("size shrank / file is new") or whether they are there but not being used.
+inline void LogStorageState(const std::string& label,
+                            const std::filesystem::path& profileRoot,
+                            const std::string& selectedId) {
+  namespace fs = std::filesystem;
+  auto describe = [](const fs::path& file) {
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) return std::string("MISSING");
+    const auto size = fs::file_size(file, ec);
+    const auto time = fs::last_write_time(file, ec);
+    const long long stamp = static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::seconds>(
+            time.time_since_epoch()).count());
+    return std::to_string(size) + " bytes, mtime=" + std::to_string(stamp);
+  };
+  LogDiagnostic("STORAGE", label + " selected=" +
+      (selectedId.empty() ? std::string("<normal>") : selectedId));
+  LogDiagnostic("STORAGE", label + " Local State: " +
+      describe(profileRoot / "Local State"));
+  LogDiagnostic("STORAGE", label + " normal cookies: " +
+      describe(profileRoot / "Default" / "Network" / "Cookies"));
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(profileRoot, ec)) {
+    const std::string name = entry.path().filename().string();
+    if (name.rfind("isolated-", 0) != 0) continue;
+    LogDiagnostic("STORAGE", label + " " + name + " cookies: " +
+        describe(entry.path() / "Network" / "Cookies") + " | alt: " +
+        describe(entry.path() / "Default" / "Network" / "Cookies"));
+  }
+}
+
+// Logs where CEF says a browser's request context really keeps its data, so a
+// Normal tab that has silently ended up in a container's storage (or the other
+// way round) is visible in the log.
+inline void LogActualContextPath(const std::string& label,
+                                 CefRefPtr<CefRequestContext> context,
+                                 const std::string& expectedPath) {
+  if (!context) {
+    LogDiagnostic("CEF-CONTEXT", label + " actual cache path: <no context>");
+    return;
+  }
+  const std::string actual = context->GetCachePath().ToString();
+  LogDiagnostic("CEF-CONTEXT", label + " actual cache path=\"" + actual +
+      "\" expected=\"" + expectedPath + "\"");
+}
+
+// ---- Normal-profile health check ---------------------------------------------
+// The Normal profile must never silently turn into "empty" or "someone else's".
+// These helpers explain, in words, why Normal's data could not be found or
+// loaded, so the browser can show it to the user instead of showing another
+// account.
+inline std::filesystem::path NormalMarkerPath(const std::filesystem::path& root) {
+  return root / "app" / "normal_state.txt";
+}
+
+// Records that Normal had a cookie database. Written at a clean start/exit.
+inline void WriteNormalMarker(const std::filesystem::path& root) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path cookies = root / "Default" / "Network" / "Cookies";
+  if (!fs::is_regular_file(cookies, ec) || fs::file_size(cookies, ec) == 0) return;
+  fs::create_directories(root / "app", ec);
+  std::ofstream out(NormalMarkerPath(root), std::ios::binary | std::ios::trunc);
+  if (out) out << "normal_had_cookies=1\n";
+}
+
+// Files only (safe to call before CEF starts). Empty string = no problem.
+inline std::wstring NormalStorageProblemOnDisk(const std::filesystem::path& root) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  bool hadCookies = false;
+  {
+    std::ifstream in(NormalMarkerPath(root), std::ios::binary);
+    std::string line;
+    while (std::getline(in, line))
+      if (line.rfind("normal_had_cookies=1", 0) == 0) hadCookies = true;
+  }
+  if (!hadCookies) return L"";  // brand-new profile: nothing to lose yet
+
+  const fs::path normal = root / "Default";
+  const fs::path cookies = normal / "Network" / "Cookies";
+  std::wstring reason;
+  if (!fs::is_directory(normal, ec)) {
+    reason = L"The Normal profile folder is missing:\n" + normal.wstring() +
+             L"\n\nIt existed the last time the browser was closed properly. "
+             L"It was probably removed or not written to disk before Windows "
+             L"shut down.";
+  } else if (!fs::is_regular_file(cookies, ec)) {
+    reason = L"The Normal profile's cookie file is missing:\n" +
+             cookies.wstring() +
+             L"\n\nIt existed the last time the browser was closed properly, "
+             L"so the sign-ins stored in it are gone. This usually means "
+             L"Windows ended the browser before it finished saving.";
+  } else if (fs::file_size(cookies, ec) == 0) {
+    reason = L"The Normal profile's cookie file is empty:\n" +
+             cookies.wstring() +
+             L"\n\nIt was damaged, most likely because Windows ended the "
+             L"browser while it was writing.";
+  } else if (!fs::is_regular_file(root / "Local State", ec)) {
+    reason = L"Chromium's \"Local State\" file (it holds the key that "
+             L"decrypts saved sign-ins) is missing:\n" +
+             (root / "Local State").wstring() +
+             L"\n\nWithout it the Normal profile's cookies cannot be read.";
+  }
+  return reason;
+}
+
+// Asks CEF where a tab's context really stores data. If a Normal tab is using
+// a container's folder, returns the explanation. Empty string = looks fine.
+inline std::wstring NormalContextProblem(
+    const std::filesystem::path& root,
+    CefRefPtr<CefRequestContext> actual) {
+  if (!actual) return L"The Normal profile's storage context could not be created.";
+  const std::string path = actual->GetCachePath().ToString();
+  if (path.empty()) {
+    return L"The Normal profile is running in temporary memory only "
+           L"(CEF reported no storage folder), so nothing it holds will be "
+           L"remembered.";
+  }
+  std::string lowered = std::filesystem::path(path).lexically_normal().string();
+  std::string prefix = (root / "isolated-").lexically_normal().string();
+  for (char& c : lowered) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  for (char& c : prefix) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  if (lowered.rfind(prefix, 0) == 0) {
+    return L"The Normal profile is using an isolated container's storage "
+           L"instead of its own:\n" +
+           std::filesystem::path(path).wstring() +
+           L"\n\nThat is why another account is showing in Normal.";
+  }
+  return L"";
+}
 
 // ---- Making sign-ins durable -------------------------------------------------
 // Chromium writes cookies to disk lazily (on a timer of about 30 seconds, or
