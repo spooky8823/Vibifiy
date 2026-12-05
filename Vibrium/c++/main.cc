@@ -1640,7 +1640,7 @@ public:
         const std::string name = selected ? IsolatedContainers::ToUtf8(selected->name) : "Normal";
         const std::string path = currentContainer_.empty()
             ? storage.Normal().string()
-            : IsolatedContainers::ToUtf8(IsolatedContainers::Get().DataDir(currentContainer_).wstring());
+            : IsolatedContainers::ToUtf8(IsolatedContainers::Get().DataDir(currentContainer_));
         const bool written = storage.WriteIndex(currentContainer_);
         LogDiagnostic("CONTEXT", "persist name=" + name + " id=" +
             (currentContainer_.empty() ? std::string("<normal>") : currentContainer_) +
@@ -2138,7 +2138,7 @@ public:
             RequestContextForContainer(tab.containerId);
         const std::string storagePath = tab.containerId.empty()
             ? IsolatedContainers::ToUtf8(ProfileStorage(Theme::profileDirectory).Normal().wstring())
-            : IsolatedContainers::Get().DataDir(tab.containerId).string();
+            : IsolatedContainers::ToUtf8(IsolatedContainers::Get().DataDir(tab.containerId));
         LogDiagnostic("BROWSER", "create tab=" + std::to_string(tab.id) +
             " context=" + (tab.containerId.empty() ? std::string("<normal>") : tab.containerId) +
             " storage=" + storagePath + " request_context=" +
@@ -4042,7 +4042,7 @@ int WINAPI wWinMain(
     vibrium::LogDiagnostic("CONTEXT", "startup selected=" +
         (initialContainer.empty() ? std::string("<normal>") : initialContainer) +
         " storage=" + (initialContainer.empty() ? vibrium::IsolatedContainers::ToUtf8(profileStorage.Normal().wstring())
-            : vibrium::IsolatedContainers::ToUtf8(vibrium::IsolatedContainers::Get().DataDir(initialContainer).wstring())));
+            : vibrium::IsolatedContainers::ToUtf8(vibrium::IsolatedContainers::Get().DataDir(initialContainer))));
     if (!profileStorage.WriteIndex(initialContainer)) {
         MessageBoxW(nullptr, L"Vibrium could not write profile-index.txt.",
                     L"Vibrium Profiles", MB_OK | MB_ICONERROR);
