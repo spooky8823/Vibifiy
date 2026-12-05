@@ -1640,7 +1640,7 @@ public:
         const std::string name = selected ? IsolatedContainers::ToUtf8(selected->name) : "Normal";
         const std::string path = currentContainer_.empty()
             ? storage.Normal().string()
-            : IsolatedContainers::Get().DataDir(currentContainer_).string();
+            : IsolatedContainers::ToUtf8(IsolatedContainers::Get().DataDir(currentContainer_).wstring());
         const bool written = storage.WriteIndex(currentContainer_);
         LogDiagnostic("CONTEXT", "persist name=" + name + " id=" +
             (currentContainer_.empty() ? std::string("<normal>") : currentContainer_) +
@@ -2137,7 +2137,7 @@ public:
         CefRefPtr<CefRequestContext> requestContext =
             RequestContextForContainer(tab.containerId);
         const std::string storagePath = tab.containerId.empty()
-            ? ProfileStorage(Theme::profileDirectory).Normal().string()
+            ? IsolatedContainers::ToUtf8(ProfileStorage(Theme::profileDirectory).Normal().wstring())
             : IsolatedContainers::Get().DataDir(tab.containerId).string();
         LogDiagnostic("BROWSER", "create tab=" + std::to_string(tab.id) +
             " context=" + (tab.containerId.empty() ? std::string("<normal>") : tab.containerId) +
@@ -4041,8 +4041,8 @@ int WINAPI wWinMain(
         initialContainer.clear();
     vibrium::LogDiagnostic("CONTEXT", "startup selected=" +
         (initialContainer.empty() ? std::string("<normal>") : initialContainer) +
-        " storage=" + (initialContainer.empty() ? profileStorage.Normal().string()
-            : vibrium::IsolatedContainers::Get().DataDir(initialContainer).string()));
+        " storage=" + (initialContainer.empty() ? vibrium::IsolatedContainers::ToUtf8(profileStorage.Normal().wstring())
+            : vibrium::IsolatedContainers::ToUtf8(vibrium::IsolatedContainers::Get().DataDir(initialContainer).wstring())));
     if (!profileStorage.WriteIndex(initialContainer)) {
         MessageBoxW(nullptr, L"Vibrium could not write profile-index.txt.",
                     L"Vibrium Profiles", MB_OK | MB_ICONERROR);
