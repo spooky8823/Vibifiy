@@ -228,6 +228,14 @@ test('a Windows sign-out, shutdown or restart flushes cookies before the process
 
 test('the Normal profile cookies are committed after page loads like containers are', () => {
   assert.match(native, /Empty id = the Normal profile[\s\S]*?FlushContainerStore\(loadedTab->containerId\)/);
-  assert.match(contextsSource, /inline void FlushContainerStore\(const std::string& id\) \{\s*if \(id\.empty\(\)\) \{\s*FlushContextCookies\(CefRequestContext::GetGlobalContext\(\)/,
-    'an empty container id flushes the global (Normal) context');
+  assert.match(contextsSource, /inline void FlushContainerStore\(const std::string& id\) \{\s*if \(id\.empty\(\)\) \{\s*FlushContextCookies\(NormalRequestContext\(\)/,
+    'an empty container id flushes the explicit Normal context');
+});
+
+test('Normal is bound explicitly to <profile>/Default, never to the global context', () => {
+  assert.match(contextsSource, /inline CefRefPtr<CefRequestContext> NormalRequestContext\(\)[\s\S]*?NormalDataDir\(\)[\s\S]*?CefRequestContext::CreateContext/,
+    'the Normal context is created with cache_path = <profile>/Default');
+  const withoutComments = contextsSource.replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(withoutComments, /GetGlobalContext/,
+    'GetGlobalContext() follows the last-used profile and can be a container after a restart');
 });
