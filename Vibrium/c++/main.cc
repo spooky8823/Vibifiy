@@ -3915,16 +3915,6 @@ int WINAPI wWinMain(
     PWSTR,
     int) {
 
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        SetConsoleOutputCP(CP_UTF8);
-        SetConsoleCP(CP_UTF8);
-        FILE* stream = nullptr;
-        _wfreopen_s(&stream, L"CONOUT$", L"w", stdout);
-        _wfreopen_s(&stream, L"CONOUT$", L"w", stderr);
-        std::ios::sync_with_stdio(true);
-        vibrium::LogDiagnostic("PROCESS", "attached to launching terminal");
-    }
-
     CefMainArgs mainArgs(instance);
 
     CefRefPtr<vibrium::VibriumApp> app =
@@ -3935,6 +3925,16 @@ int WINAPI wWinMain(
 
     if (subprocessExit >= 0) {
         return subprocessExit;
+    }
+
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        SetConsoleOutputCP(CP_UTF8);
+        SetConsoleCP(CP_UTF8);
+        FILE* stream = nullptr;
+        _wfreopen_s(&stream, L"CONOUT$", L"w", stdout);
+        _wfreopen_s(&stream, L"CONOUT$", L"w", stderr);
+        std::ios::sync_with_stdio(true);
+        vibrium::LogDiagnostic("PROCESS", "attached to launching terminal");
     }
 
     // A second desktop launch asks the existing Vibrium process to create a

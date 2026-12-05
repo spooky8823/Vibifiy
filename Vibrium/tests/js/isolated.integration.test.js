@@ -192,3 +192,11 @@ test('sign-in popup follow-up tabs retain the originating isolated container', (
   assert.match(native, /new AuthPopup\(owner_->hwnd_, containerId_\)/);
   assert.match(native, /new OpenTabRequest\{target_url\.ToWString\(\), true, containerId_\}/);
 });
+
+test('only the CEF browser process attaches to the launching terminal', () => {
+  const execute = native.indexOf('const int subprocessExit =');
+  const subprocessReturn = native.indexOf('if (subprocessExit >= 0)');
+  const attach = native.indexOf('if (AttachConsole(ATTACH_PARENT_PROCESS))');
+  assert.ok(execute >= 0 && subprocessReturn > execute && attach > subprocessReturn,
+    'CEF subprocesses return before the browser process attaches to the console');
+});
