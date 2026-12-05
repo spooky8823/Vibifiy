@@ -199,9 +199,9 @@ test('CEF owns localStorage in every request context; Vibrium does not replace i
     'the renderer must not replace the browser storage API');
   assert.doesNotMatch(native, /ProfileSettingsQueryHandler|kProfileSettingsSwitch|SetProfileSettingsPath/,
     'new-tab localStorage must not be routed to one profile-wide JSON file');
-  assert.doesNotMatch(native, /Object\\.defineProperty\\(window,\\s*['"]localStorage['"]/,
+  assert.doesNotMatch(native, /Object\.defineProperty\(window,\s*['"]localStorage['"]/,
     'CEF native localStorage remains the active Storage implementation');
-  assert.match(native, /CefBrowserHost::CreateBrowser\\([\\s\\S]*?requestContext\\)/,
+  assert.match(native, /CefBrowserHost::CreateBrowser\([\s\S]*?requestContext\)/,
     'every normal tab is created with its resolved native request context');
 });
 
