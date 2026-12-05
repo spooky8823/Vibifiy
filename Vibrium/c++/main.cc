@@ -3959,7 +3959,10 @@ int WINAPI wWinMain(
     vibrium::IsolatedContainers::Get().WriteDiagnostics("startup");
 
     CefSettings settings;
-    // Normal and isolated CEF cache paths are direct children of the root.
+    // cache_path == root_cache_path: CEF stores the Normal profile in
+    // <root>/Default and the installation-wide "Local State" (the cookie
+    // encryption key shared by every profile) in <root>. A child directory
+    // here would be ignored by CEF. Isolated containers are direct children.
     CefString(&settings.root_cache_path) = profileStorage.Root().wstring();
     CefString(&settings.cache_path) = profileStorage.CefRoot().wstring();
     // Keep session cookies in the normal/global profile too. The isolated

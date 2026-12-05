@@ -42,8 +42,10 @@ void TestProfileStorage() {
   fs::create_directories(dir);
   const vibrium::ProfileStorage storage(dir);
 
-  Expect(storage.CefRoot() == dir / "normal" && storage.Root() == dir,
-         "profile storage: normal CEF data has its own direct-child folder");
+  Expect(storage.CefRoot() == dir && storage.Root() == dir &&
+             storage.Normal() == dir / "Default" &&
+             storage.LocalState() == dir / "Local State",
+         "profile storage: CefSettings.cache_path is the root; Normal data is CEF's Default profile");
   Expect(storage.NewTabState() == dir / "newtab" / "newtab.json" &&
              storage.ThemeFile() == dir / "theme" / "theme.ini" &&
              storage.HistoryFile() == dir / "history" / "history.tsv" &&
@@ -55,28 +57,67 @@ void TestProfileStorage() {
   Expect(storage.ContainerManifest() == dir / "app" / "isolated_containers.tsv",
          "profile storage: container manifest has a stable indexed location");
 
-  fs::create_directories(dir / "Cookies");
-  { std::ofstream old(dir / "Cookies" / "marker"); old << "normal-data"; }
+  // Simulate what CEF leaves in the root after a run.
+  fs::create_directories(storage.Normal() / "Local Storage" / "leveldb");
+  { std::ofstream f(storage.Normal() / "Local Storage" / "leveldb" / "marker"); f << "shortcuts"; }
+  { std::ofstream f(storage.LocalState()); f << "os-crypt-key-1"; }
+  { std::ofstream f(dir / "lockfile"); f << "lock"; }
+  fs::create_directories(dir / "GrShaderCache");
   fs::create_directories(storage.App());
   { std::ofstream old(storage.App() / "history.tsv"); old << "old-history"; }
   fs::create_directories(storage.IsolatedData("p0123456789"));
   { std::ofstream old(storage.IsolatedData("p0123456789") / "marker"); old << "isolated"; }
   fs::path backup;
-  Expect(storage.BackupProfile(&backup) && fs::exists(backup / "Cookies" / "marker"),
+  Expect(storage.BackupProfile(&backup) &&
+             fs::exists(backup / "Default" / "Local Storage" / "leveldb" / "marker"),
          "profile storage: a complete snapshot is created before migration");
-  Expect(storage.PrepareLayout() &&
-             fs::exists(storage.Normal() / "Cookies" / "marker") &&
-             !fs::exists(dir / "Cookies") &&
-             fs::exists(storage.IsolatedData("p0123456789") / "marker") &&
+
+  // Regression: several complete restarts must leave every CEF-owned root
+  // entry exactly where CEF put it. Moving "Local State" regenerates the
+  // cookie-encryption key (all logins lost in Normal AND isolated containers);
+  // moving "Default" hands CEF an empty Normal profile (shortcuts lost).
+  bool layoutOk = true;
+  for (int restart = 0; restart < 3; ++restart) layoutOk = storage.PrepareLayout() && layoutOk;
+  auto slurp = [](const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+  Expect(layoutOk &&
+             slurp(storage.Normal() / "Local Storage" / "leveldb" / "marker") == "shortcuts" &&
+             slurp(storage.LocalState()) == "os-crypt-key-1" &&
+             fs::exists(dir / "lockfile") && fs::exists(dir / "GrShaderCache") &&
+             !fs::exists(storage.LegacyRelocated()),
+         "profile storage: restarts never move CEF's Default profile, Local State or caches");
+  Expect(fs::exists(storage.IsolatedData("p0123456789") / "marker") &&
              fs::exists(storage.HistoryFile()),
-         "profile storage: legacy normal data migrates without moving isolated stores");
+         "profile storage: legacy app files migrate without touching isolated stores");
+
+  // Recovery from builds that relocated CEF data into <root>/normal.
+  {
+    const fs::path rbase = base / "relocated";
+    const vibrium::ProfileStorage broken(rbase);
+    fs::create_directories(broken.LegacyRelocated() / "Default" / "Local Storage");
+    { std::ofstream f(broken.LegacyRelocated() / "Default" / "Local Storage" / "marker"); f << "old-shortcuts"; }
+    { std::ofstream f(broken.LegacyRelocated() / "Local State"); f << "old-key"; }
+    Expect(broken.PrepareLayout() &&
+               slurp(broken.Normal() / "Local Storage" / "marker") == "old-shortcuts" &&
+               slurp(broken.LocalState()) == "old-key" &&
+               fs::exists(broken.LegacyRelocated() / "Default" / "Local Storage" / "marker"),
+           "profile storage: relocated Normal profile and key are restored together, copy kept");
+    { std::ofstream f(broken.Normal() / "Local Storage" / "marker", std::ios::trunc); f << "newer"; }
+    { std::ofstream f(broken.LocalState(), std::ios::trunc); f << "newer-key"; }
+    Expect(broken.PrepareLayout() &&
+               slurp(broken.Normal() / "Local Storage" / "marker") == "newer" &&
+               slurp(broken.LocalState()) == "newer-key",
+           "profile storage: recovery never overwrites a current Normal profile or key");
+  }
   Expect(storage.WriteIndex("p0123456789") &&
              storage.ReadSelectedContainer() == "p0123456789",
          "profile storage: selected container survives an index reload");
   std::ifstream index(storage.IndexFile(), std::ios::binary);
   const std::string indexText((std::istreambuf_iterator<char>(index)),
                               std::istreambuf_iterator<char>());
-  Expect(indexText.find("normal=normal") != std::string::npos &&
+  Expect(indexText.find("normal=Default") != std::string::npos &&
              indexText.find("history=history/history.tsv") != std::string::npos &&
              indexText.find("selected_container=p0123456789") != std::string::npos,
          "profile storage: index lists component paths and last selection");

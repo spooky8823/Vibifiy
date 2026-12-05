@@ -24,14 +24,33 @@ namespace vibrium {
 // CEF's root cache directory must remain the profile root: isolated CEF
 // request-context directories must be direct children of that root. Vibrium's
 // own application files live in app/, separate from Chromium-managed files.
+//
+// IMPORTANT - what CEF owns inside the root (CefSettings.root_cache_path):
+//  * "Local State": installation-wide state, including the os_crypt key that
+//    encrypts EVERY profile's cookies (normal and isolated-*).
+//  * "Default": the global (Normal) request context's profile. CEF ignores any
+//    child directory passed as CefSettings.cache_path and always uses
+//    "Default", so Normal data cannot be relocated to e.g. "normal/".
+//  * lockfile, caches, crash data, ...
+// Vibrium must never move, copy-over or delete these. Doing so regenerates
+// the os_crypt key (all stored cookies become undecryptable) and/or hands
+// CEF an empty Normal profile on the next launch.
 class ProfileStorage final {
  public:
   explicit ProfileStorage(std::filesystem::path root)
       : root_(std::move(root)) {}
 
   const std::filesystem::path& Root() const { return root_; }
-  std::filesystem::path CefRoot() const { return Normal(); }
-  std::filesystem::path Normal() const { return root_ / "normal"; }
+  // CefSettings.cache_path. Equal to root_cache_path: CEF then stores the
+  // Normal profile in <root>/Default (see the note above).
+  std::filesystem::path CefRoot() const { return root_; }
+  // The Normal (global request context) profile directory. Owned by CEF.
+  std::filesystem::path Normal() const { return root_ / "Default"; }
+  // CEF's installation-wide state file (holds the cookie-encryption key).
+  std::filesystem::path LocalState() const { return root_ / "Local State"; }
+  // Directory created by Vibrium builds that wrongly relocated CEF data on
+  // every launch. Only ever read, to recover from it; never written.
+  std::filesystem::path LegacyRelocated() const { return root_ / "normal"; }
   std::filesystem::path App() const { return root_ / "app"; }
   std::filesystem::path Appearance() const { return root_ / "theme"; }
   std::filesystem::path ThemeFile() const { return Appearance() / "theme.ini"; }
@@ -65,7 +84,10 @@ class ProfileStorage final {
 
   bool PrepareLayout() const {
     std::error_code ec;
-    for (const auto& dir : {Normal(), App(), Appearance(), root_ / "newtab",
+    // Only Vibrium-owned folders are created here. CEF-owned entries in the
+    // root (Default, Local State, lockfile, caches, ...) are left strictly
+    // alone.
+    for (const auto& dir : {App(), Appearance(), root_ / "newtab",
                             root_ / "history", root_ / "downloads",
                             root_ / "passwords"}) {
       std::filesystem::create_directories(dir, ec);
@@ -78,25 +100,39 @@ class ProfileStorage final {
     MigrateLegacyFile(root_ / "passwords.vault", PasswordsFile());
     MigrateLegacyFile(root_ / "theme.ini", ThemeFile());
     MigrateLegacyFile(App() / "appearance" / "theme.ini", ThemeFile());
+    RecoverRelocatedNormalProfile();
+    return WriteIndex(ReadSelectedContainer());
+  }
+
+  // Earlier builds moved every unrecognised root entry (including CEF's
+  // "Default" profile and "Local State") into <root>/normal on each launch,
+  // so CEF started from an empty Normal profile with a new cookie key every
+  // time. Nothing is deleted here: if CEF has not yet created the entry, the
+  // relocated copy is restored next to its pair; if it already exists the
+  // relocated copy is left untouched (it is never merged or overwritten).
+  // Returns true when something was restored.
+  bool RecoverRelocatedNormalProfile() const {
+    std::error_code ec;
+    const auto relocated = LegacyRelocated();
+    if (!std::filesystem::is_directory(relocated, ec) || ec) return false;
+    bool restored = false;
     const auto options = std::filesystem::copy_options::recursive |
                          std::filesystem::copy_options::copy_symlinks |
-                         std::filesystem::copy_options::overwrite_existing;
-    for (std::filesystem::directory_iterator it(root_, ec), end;
-         !ec && it != end; it.increment(ec)) {
-      const std::string name = it->path().filename().string();
-      if (name == "normal" || name == "app" || name == "isolated" ||
-          name == "profile-index.txt" || name.rfind("isolated-", 0) == 0 ||
-          name == "newtab" || name == "history" || name == "downloads" ||
-          name == "passwords" || name == "theme") continue;
-      std::error_code copyError;
-      std::filesystem::copy(it->path(), Normal() / it->path().filename(),
-                            options, copyError);
-      if (copyError) return false;
-      std::filesystem::remove_all(it->path(), copyError);
-      if (copyError) return false;
+                         std::filesystem::copy_options::skip_existing;
+    // Restore the profile and its key together; either one alone would leave
+    // cookies undecryptable.
+    const bool haveProfile = std::filesystem::exists(Normal(), ec);
+    const bool haveState = std::filesystem::exists(LocalState(), ec);
+    if (!haveProfile && std::filesystem::is_directory(relocated / "Default", ec)) {
+      std::filesystem::copy(relocated / "Default", Normal(), options, ec);
+      restored = !ec;
     }
-    if (ec) return false;
-    return WriteIndex(ReadSelectedContainer());
+    if (!haveState && std::filesystem::is_regular_file(relocated / "Local State", ec)) {
+      std::filesystem::copy_file(relocated / "Local State", LocalState(),
+                                 std::filesystem::copy_options::skip_existing, ec);
+      restored = restored || !ec;
+    }
+    return restored;
   }
 
   std::string ReadSelectedContainer() const {
@@ -124,7 +160,7 @@ class ProfileStorage final {
     out.write(reinterpret_cast<const char*>(profileName.data()),
               static_cast<std::streamsize>(profileName.size()));
     out << "\n"
-        << "normal=normal\n"
+        << "normal=Default\n"
         << "isolated_storage=isolated-<container-id>\n"
         << "isolated_manifest=app/isolated_containers.tsv\n"
         << "newtab=newtab/newtab.json\n"
