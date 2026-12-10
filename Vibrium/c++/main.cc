@@ -744,6 +744,24 @@ private:
 // Per-tab browser client
 // ------------------------------------------------------------
 
+// True when both addresses have the same scheme and host (port included).
+bool SameSiteForIcon(const std::wstring& a, const std::wstring& b) {
+    auto siteOf = [](const std::wstring& url) {
+        const size_t sep = url.find(L"://");
+        if (sep == std::wstring::npos) return url;
+        size_t end = url.find_first_of(L"/?#", sep + 3);
+        if (end == std::wstring::npos) end = url.size();
+        std::wstring site = url.substr(0, end);
+        for (wchar_t& ch : site) {
+            if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch - L'A' + L'a');
+        }
+        return site;
+    };
+    // Local files have no host: a different file is a different page.
+    if (a.rfind(L"file:", 0) == 0 || b.rfind(L"file:", 0) == 0) return a == b;
+    return !a.empty() && siteOf(a) == siteOf(b);
+}
+
 class BrowserClient final
     : public CefClient,
       public CefLifeSpanHandler,
@@ -853,6 +871,14 @@ public:
         CefRefPtr<CefBrowser> browser,
         const std::vector<CefString>& icon_urls) override;
 
+    // Downloads the page's icon candidates one after the other until one
+    // decodes (see FaviconDownloadCallback). `serial` identifies the page that
+    // asked: an answer for an older page is dropped.
+    void LoadFavicon(CefRefPtr<CefBrowser> browser,
+                     std::vector<std::string> urls,
+                     size_t index,
+                     int serial);
+
     void OnFullscreenModeChange(
         CefRefPtr<CefBrowser> browser,
         bool fullscreen) override;
@@ -893,6 +919,10 @@ private:
     // The one browser this client was created for. Any other browser that
     // reaches this client (e.g. a popup) must never replace the tab's browser.
     int primaryBrowserId_ = 0;
+    // Favicons: bumped whenever a newer page/icon list replaces older requests.
+    int faviconSerial_ = 0;
+    // True once the current page has listed at least one icon of its own.
+    bool faviconUrlsSeen_ = false;
 
     IMPLEMENT_REFCOUNTING(BrowserClient);
 };
@@ -2510,6 +2540,7 @@ public:
             return;
         }
 
+        const std::wstring previousUrl = tab->url;
         tab->url = url;
 
         // A website visited inside a container is listed in it (shown in
@@ -2519,10 +2550,12 @@ public:
             IsolatedContainers::Get().AddSite(tab->containerId, url);
         }
 
-        // Clear the previous site's icon while the new page is loading.
-        // A fresh favicon callback will replace the fallback when available.
+        // Clear the previous site's icon while a page of ANOTHER site loads.
+        // Moving inside one site (single-page apps change the address without
+        // loading a new page) keeps its icon, because the page does not list
+        // its icons again. A fresh favicon callback replaces it when needed.
         const int tabIndex = FindTabIndex(tabId);
-        if (tabIndex >= 0 && tabBar_) {
+        if (tabIndex >= 0 && tabBar_ && !SameSiteForIcon(previousUrl, url)) {
             tabBar_->SetTabIconBitmap(tabIndex, nullptr);
         }
 
@@ -3484,136 +3517,160 @@ private:
 int gMainWindowCount = 0;
 std::vector<std::unique_ptr<MainWindow>> gSecondaryWindows;
 
-// Downloads and decodes a page-provided PNG favicon asynchronously.
-class FaviconRequestClient final : public CefURLRequestClient {
-public:
-    using Completion = std::function<void(HBITMAP)>;
+// ---- Favicons ---------------------------------------------------------------
+// Icons are fetched with CefBrowserHost::DownloadImage, so Chromium itself
+// decodes whatever the page declares in <link rel="icon">: PNG, ICO (all its
+// sizes), JPEG, GIF, WebP, and inline data: URLs. The download uses the tab's
+// own request context, so a container's icons come from that container.
 
-    explicit FaviconRequestClient(Completion completion)
+// BGRA pixels of `image` as a top-down 32-bit DIB section (premultiplied
+// alpha). Null when the image is empty or implausible.
+HBITMAP BitmapFromCefImage(CefRefPtr<CefImage> image) {
+    if (!image || image->IsEmpty()) return nullptr;
+    // Prefer the 2x version when the icon has one: the tab strip scales it
+    // down smoothly, which stays sharp on high-DPI screens.
+    const float scale = image->HasRepresentation(2.0f) ? 2.0f : 1.0f;
+    int width = 0;
+    int height = 0;
+    CefRefPtr<CefBinaryValue> pixels = image->GetAsBitmap(
+        scale, CEF_COLOR_TYPE_BGRA_8888, CEF_ALPHA_TYPE_PREMULTIPLIED,
+        width, height);
+    if (!pixels || width <= 0 || height <= 0 || width > 256 || height > 256) {
+        return nullptr;
+    }
+
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;  // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HBITMAP bitmap = CreateDIBSection(
+        screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screen);
+
+    const size_t byteCount =
+        static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+    if (!bitmap || !bits || pixels->GetSize() < byteCount ||
+        pixels->GetData(bits, byteCount, 0) != byteCount) {
+        if (bitmap) DeleteObject(bitmap);
+        return nullptr;
+    }
+    return bitmap;
+}
+
+class FaviconDownloadCallback final : public CefDownloadImageCallback {
+public:
+    using Completion = std::function<void(CefRefPtr<CefImage>)>;
+
+    explicit FaviconDownloadCallback(Completion completion)
         : completion_(std::move(completion)) {}
 
-    void Start(CefRefPtr<CefRequest> request) {
-        request_ = CefURLRequest::Create(request, this, nullptr);
-    }
-
-    void OnRequestComplete(CefRefPtr<CefURLRequest> request) override {
-        HBITMAP bitmap = nullptr;
-        if (request && request->GetRequestStatus() == UR_SUCCESS &&
-            !data_.empty()) {
-            CefRefPtr<CefImage> image = CefImage::CreateImage();
-            if (image && image->AddPNG(1.0f, data_.data(), data_.size())) {
-                int width = 0;
-                int height = 0;
-                CefRefPtr<CefBinaryValue> pixels = image->GetAsBitmap(
-                    1.0f,
-                    CEF_COLOR_TYPE_BGRA_8888,
-                    CEF_ALPHA_TYPE_PREMULTIPLIED,
-                    width,
-                    height);
-                if (pixels && width > 0 && height > 0 &&
-                    width <= 256 && height <= 256) {
-                    BITMAPINFO info{};
-                    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-                    info.bmiHeader.biWidth = width;
-                    info.bmiHeader.biHeight = -height;
-                    info.bmiHeader.biPlanes = 1;
-                    info.bmiHeader.biBitCount = 32;
-                    info.bmiHeader.biCompression = BI_RGB;
-
-                    void* bits = nullptr;
-                    HDC screen = GetDC(nullptr);
-                    bitmap = CreateDIBSection(
-                        screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-                    ReleaseDC(nullptr, screen);
-
-                    const size_t byteCount =
-                        static_cast<size_t>(width) *
-                        static_cast<size_t>(height) * 4;
-                    if (!bitmap || !bits ||
-                        pixels->GetSize() < byteCount ||
-                        pixels->GetData(bits, byteCount, 0) != byteCount) {
-                        if (bitmap) DeleteObject(bitmap);
-                        bitmap = nullptr;
-                    }
-                }
-            }
-        }
-
+    void OnDownloadImageFinished(const CefString& /*image_url*/,
+                                 int /*http_status_code*/,
+                                 CefRefPtr<CefImage> image) override {
         if (completion_) {
-            completion_(bitmap);
+            Completion done = std::move(completion_);
             completion_ = nullptr;
+            done(image);
         }
-        request_ = nullptr;
-    }
-
-    void OnUploadProgress(
-        CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
-
-    void OnDownloadProgress(
-        CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
-
-    void OnDownloadData(
-        CefRefPtr<CefURLRequest>,
-        const void* data,
-        size_t dataLength) override {
-        constexpr size_t kMaxFaviconBytes = 512 * 1024;
-        if (!data || dataLength == 0 ||
-            data_.size() + dataLength > kMaxFaviconBytes) {
-            return;
-        }
-        const auto* bytes = static_cast<const char*>(data);
-        data_.append(bytes, dataLength);
-    }
-
-    bool GetAuthCredentials(
-        bool,
-        const CefString&,
-        int,
-        const CefString&,
-        const CefString&,
-        CefRefPtr<CefAuthCallback>) override {
-        return false;
     }
 
 private:
-    std::string data_;
     Completion completion_;
-    CefRefPtr<CefURLRequest> request_;
-
-    IMPLEMENT_REFCOUNTING(FaviconRequestClient);
+    IMPLEMENT_REFCOUNTING(FaviconDownloadCallback);
 };
+
+// Icons worth asking Chromium for: web icons, inline data: images and local
+// files. Anything else (chrome:, javascript:, ...) is skipped.
+bool IsFetchableIconUrl(const std::string& url) {
+    auto startsWith = [&url](const char* prefix) {
+        const size_t n = std::char_traits<char>::length(prefix);
+        if (url.size() < n) return false;
+        for (size_t i = 0; i < n; ++i) {
+            const char c = url[i];
+            const char lower = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+            if (lower != prefix[i]) return false;
+        }
+        return true;
+    };
+    return startsWith("https://") || startsWith("http://") ||
+           startsWith("data:image/") || startsWith("file:///");
+}
+
+// "<scheme>://<host>/favicon.ico" for an http(s) page, else empty. Used only
+// when a page loaded without listing any icon.
+std::string DefaultFaviconUrl(const std::string& pageUrl) {
+    const size_t sep = pageUrl.find("://");
+    if (sep == std::string::npos) return std::string();
+    std::string scheme = pageUrl.substr(0, sep);
+    for (char& c : scheme) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (scheme != "http" && scheme != "https") return std::string();
+    const size_t start = sep + 3;
+    size_t end = pageUrl.find_first_of("/?#", start);
+    if (end == std::string::npos) end = pageUrl.size();
+    if (end <= start) return std::string();
+    return scheme + "://" + pageUrl.substr(start, end - start) + "/favicon.ico";
+}
 
 // ------------------------------------------------------------
 // CEF callbacks
 // ------------------------------------------------------------
 
 void BrowserClient::OnFaviconURLChange(
-    CefRefPtr<CefBrowser>,
+    CefRefPtr<CefBrowser> browser,
     const std::vector<CefString>& iconUrls) {
     if (iconUrls.empty()) {
         return;
     }
 
-    const std::wstring iconUrl = iconUrls.front().ToWString();
-    if (iconUrl.rfind(L"https://", 0) != 0 &&
-        iconUrl.rfind(L"http://", 0) != 0) {
-        return;
+    faviconUrlsSeen_ = true;
+    std::vector<std::string> urls;
+    urls.reserve(iconUrls.size());
+    for (const CefString& url : iconUrls) {
+        urls.push_back(url.ToString());
     }
+    LoadFavicon(browser, std::move(urls), 0, ++faviconSerial_);
+}
 
-    CefRefPtr<CefRequest> request = CefRequest::Create();
-    request->SetURL(iconUrls.front());
-    request->SetMethod("GET");
+void BrowserClient::LoadFavicon(CefRefPtr<CefBrowser> browser,
+                                std::vector<std::string> urls,
+                                size_t index,
+                                int serial) {
+    if (serial != faviconSerial_) return;  // a newer page replaced this request
+    while (index < urls.size() && !IsFetchableIconUrl(urls[index])) ++index;
+    if (index >= urls.size() || !browser || !browser->GetHost()) return;
 
-    CefRefPtr<FaviconRequestClient> client =
-        new FaviconRequestClient(
-            [owner = owner_, tabId = tabId_](HBITMAP bitmap) {
-                if (owner) {
-                    owner->OnFaviconReady(tabId, bitmap);
-                } else if (bitmap) {
+    CefRefPtr<BrowserClient> self(this);
+    const std::string url = urls[index];
+    // Cookies are not sent for favicons; icons up to 64 DIP are kept (a bigger
+    // icon with nothing smaller is scaled down to 64 by Chromium).
+    browser->GetHost()->DownloadImage(
+        url, /*is_favicon=*/true, /*max_image_size=*/64,
+        /*bypass_cache=*/false,
+        new FaviconDownloadCallback(
+            [self, browser, urls = std::move(urls), index,
+             serial](CefRefPtr<CefImage> image) mutable {
+                if (serial != self->faviconSerial_) return;
+                HBITMAP bitmap = BitmapFromCefImage(image);
+                if (!bitmap) {
+                    // This candidate could not be fetched or decoded: try the
+                    // page's next one.
+                    self->LoadFavicon(browser, std::move(urls), index + 1, serial);
+                    return;
+                }
+                if (self->owner_) {
+                    self->owner_->OnFaviconReady(self->tabId_, bitmap);
+                } else {
                     DeleteObject(bitmap);
                 }
-            });
-    client->Start(request);
+            }));
 }
 
 bool BrowserClient::OnBeforePopup(
@@ -3765,6 +3822,12 @@ void BrowserClient::OnLoadStart(
 
     AdblockService::Get().ApplyCosmeticFilters(frame);
 
+    // A new document starts its own favicon round: older answers are dropped.
+    if (frame && frame->IsMain()) {
+        ++faviconSerial_;
+        faviconUrlsSeen_ = false;
+    }
+
     // Password manager: watch sign-in forms on web pages (see passwords.h).
     if (frame && PasswordStore::Get().enabled() &&
         !PasswordStore::OriginOf(frame->GetURL().ToWString()).empty()) {
@@ -3779,6 +3842,14 @@ void BrowserClient::OnLoadEnd(
 
     if (frame && frame->IsMain()) {
         owner_->OnTabLoadEnd(tabId_);
+        // Like other browsers: a page that lists no icon gets /favicon.ico.
+        if (!faviconUrlsSeen_ && httpStatusCode > 0 && httpStatusCode < 400) {
+            const std::string fallback = DefaultFaviconUrl(frame->GetURL().ToString());
+            if (!fallback.empty()) {
+                LoadFavicon(browser, std::vector<std::string>{fallback}, 0,
+                            faviconSerial_);
+            }
+        }
     }
 }
 

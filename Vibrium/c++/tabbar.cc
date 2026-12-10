@@ -2,6 +2,7 @@
 
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <memory>
 #include <algorithm>
 using std::min;
 using std::max;
@@ -718,13 +719,28 @@ void TabBar::Paint(HDC hdc) {
         // Draw the site's actual favicon when CEF has supplied one.
         // Otherwise use the tab's initial as a compact fallback.
         if (tabs_[i].iconBitmap) {
-            Gdiplus::Bitmap favicon(tabs_[i].iconBitmap, nullptr);
-            if (favicon.GetLastStatus() == Gdiplus::Ok) {
+            // Bitmap(HBITMAP) throws the alpha channel away (transparent icons
+            // get a black box), so wrap the DIB's own premultiplied pixels.
+            DIBSECTION dib{};
+            std::unique_ptr<Gdiplus::Bitmap> favicon;
+            if (GetObjectW(tabs_[i].iconBitmap, sizeof(dib), &dib) == sizeof(dib) &&
+                dib.dsBm.bmBits && dib.dsBm.bmBitsPixel == 32 &&
+                dib.dsBmih.biHeight < 0) {
+                favicon = std::make_unique<Gdiplus::Bitmap>(
+                    dib.dsBm.bmWidth, dib.dsBm.bmHeight, dib.dsBm.bmWidthBytes,
+                    PixelFormat32bppPARGB,
+                    static_cast<BYTE*>(dib.dsBm.bmBits));
+            } else {
+                favicon = std::make_unique<Gdiplus::Bitmap>(
+                    tabs_[i].iconBitmap, nullptr);
+            }
+            if (favicon->GetLastStatus() == Gdiplus::Ok) {
                 Gdiplus::Graphics iconGraphics(hdc);
                 iconGraphics.SetInterpolationMode(
                     Gdiplus::InterpolationModeHighQualityBicubic);
+                iconGraphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
                 iconGraphics.DrawImage(
-                    &favicon, iconX, iconY, iconSize, iconSize);
+                    favicon.get(), iconX, iconY, iconSize, iconSize);
             }
         } else {
             Gdiplus::Graphics iconGraphics(hdc);
