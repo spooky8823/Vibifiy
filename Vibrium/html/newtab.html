@@ -112,7 +112,31 @@
     </select>
   </div>
   
-  <div class="apps-grid" id="appsGrid"></div>
+  <div class="apps-carousel">
+    <button
+      type="button"
+      class="apps-nav-btn apps-nav-prev"
+      id="appsPrevBtn"
+      onclick="prevAppsSlide()"
+      aria-label="Previous apps page"
+      disabled
+    ></button>
+
+    <div class="apps-viewport" id="appsViewport">
+      <div class="apps-slider" id="appsSlider">
+        <div class="apps-grid" id="appsGrid"></div>
+      </div>
+    </div>
+
+    <button
+      type="button"
+      class="apps-nav-btn apps-nav-next"
+      id="appsNextBtn"
+      onclick="nextAppsSlide()"
+      aria-label="Next apps page"
+      disabled
+    ></button>
+  </div>
 </div>
 
 <!-- Folder overlay -->
@@ -360,7 +384,7 @@
           class="background-close"
           onclick="closeBackgroundPicker()"
           title="Close">
-          &times;
+          ×
         </button>
       </div>
 

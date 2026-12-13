@@ -666,10 +666,58 @@ let dragIdx=null, dragOverIdx=null;
 // ── PENDING FOLDER REOPEN ──
 let pendingFolderIdx=null;
 
+// ── SLIDES ──
+const APPS_PER_SLIDE = 32; // 8 columns x 4 rows
+let currentAppsSlide = 0;
+
+function getTotalSlides(totalTiles) {
+  return Math.max(1, Math.ceil(totalTiles / APPS_PER_SLIDE));
+}
+
+function updateAppsSlideButtons(totalSlides) {
+  const prevBtn = document.getElementById('appsPrevBtn');
+  const nextBtn = document.getElementById('appsNextBtn');
+  const slider = document.getElementById('appsSlider');
+
+  if (currentAppsSlide < 0) currentAppsSlide = 0;
+  if (currentAppsSlide > totalSlides - 1) currentAppsSlide = totalSlides - 1;
+
+  if (slider) {
+    slider.style.transform = `translateX(-${currentAppsSlide * 100}%)`;
+  }
+  if (prevBtn) {
+    prevBtn.disabled = currentAppsSlide <= 0;
+  }
+  if (nextBtn) {
+    nextBtn.disabled = currentAppsSlide >= totalSlides - 1;
+  }
+}
+
+function prevAppsSlide() {
+  if (currentAppsSlide > 0) {
+    currentAppsSlide--;
+    const slider = document.getElementById('appsSlider');
+    const totalSlides = slider ? Math.max(1, slider.children.length) : 1;
+    updateAppsSlideButtons(totalSlides);
+  }
+}
+
+function nextAppsSlide() {
+  const slider = document.getElementById('appsSlider');
+  const totalSlides = slider ? Math.max(1, slider.children.length) : 1;
+  if (currentAppsSlide < totalSlides - 1) {
+    currentAppsSlide++;
+    updateAppsSlideButtons(totalSlides);
+  }
+}
+
 // ── RENDER ──
 function render(){
-  const grid=document.getElementById('appsGrid');
-  grid.innerHTML='';
+  const slider = document.getElementById('appsSlider');
+  if (!slider) return;
+  slider.innerHTML = '';
+
+  const tiles = [];
 
   apps.forEach((app,i)=>{
     const el=document.createElement('div');
@@ -763,14 +811,25 @@ function render(){
     el.addEventListener('dragleave',()=>el.classList.remove('drag-over'));
     el.addEventListener('drop',e=>{e.preventDefault();el.classList.remove('drag-over');if(dragIdx!==null&&dragIdx!==i)mergeOrMove(dragIdx,i);});
 
-    grid.appendChild(el);
+    tiles.push(el);
   });
 
   // Add button
   const addWrap=document.createElement('div');addWrap.className='app-add-wrap';
   addWrap.innerHTML='<div class="app-add">+</div><span class="app-nm">Add</span>';
   addWrap.addEventListener('click',openAddModal);
-  grid.appendChild(addWrap);
+  tiles.push(addWrap);
+
+  const totalSlides = getTotalSlides(tiles.length);
+  for (let s = 0; s < totalSlides; s++) {
+    const slide = document.createElement('div');
+    slide.className = 'apps-slide';
+    const chunk = tiles.slice(s * APPS_PER_SLIDE, (s + 1) * APPS_PER_SLIDE);
+    chunk.forEach(tile => slide.appendChild(tile));
+    slider.appendChild(slide);
+  }
+
+  updateAppsSlideButtons(totalSlides);
 
   // Reopen folder if pending
   if(pendingFolderIdx!==null && apps[pendingFolderIdx] && apps[pendingFolderIdx].folder){
