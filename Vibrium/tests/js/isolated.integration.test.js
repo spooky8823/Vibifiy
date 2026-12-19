@@ -105,8 +105,10 @@ test('the three-dots menu has an "Isolation" row that expands to the containers'
 test('Settings has an Isolation page with every container action', () => {
   assert.match(settingsPage, /IsolationSection/);
   assert.match(settingsPage, /L"isolated\.png"/);
-  for (const label of ['New isolated container', 'Rename', 'Clear cookies', 'Delete\\u2026',
-                       'Remove', 'Move\\u2026', 'Add website']) {
+  // Actions are icon buttons now; their names are the hover tooltips.
+  for (const label of ['New container', 'Rename container', 'Clear cookies',
+                       'Delete data\\u2026', 'Remove container', 'Remove website',
+                       'Move\\u2026', 'Add website', 'View cookies', 'Delete cookie']) {
     assert.ok(isolation.includes(label), 'button: ' + label);
   }
   // Delete and Move let the user choose what is affected.
