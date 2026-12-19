@@ -1,10 +1,12 @@
 // "Isolation" page (see settings_isolation.cc): the user's isolated containers.
 //
-// A container is a box with its own cookies and site data that holds any number
-// of websites. Each container is a card: Rename, Clear cookies, Delete (pick
-// what), Remove (everything). Each website in it can be opened, have its cookies
-// cleared, be moved to another (or a new) container with a choice of what moves,
-// be deleted from (pick what) or be removed completely.
+// Three views, all drawn as grids of square tiles with icon-only buttons
+// (hover an icon for its name):
+//   containers  one square card per container; click one to open it
+//   container   "Isolation:<name>": one square tile per website, container
+//               actions (rename, clear cookies, delete, remove) as icons
+//   cookies     the cookies one website holds in the container, each with a
+//               delete icon
 #ifndef VIBRIUM_SETTINGS_ISOLATION_H_
 #define VIBRIUM_SETTINGS_ISOLATION_H_
 
@@ -36,7 +38,10 @@ class IsolationSection final : public SettingsSection {
   void OnClick(int hitId) override;
 
  private:
+  enum class View { kContainers, kContainer, kCookies };
   enum class Type {
+    kOpenContainer,
+    kBack,
     kNewContainer,
     kRename,
     kClearAll,
@@ -44,41 +49,51 @@ class IsolationSection final : public SettingsSection {
     kRemoveAll,
     kAddSite,
     kOpenSite,
+    kViewCookies,
     kClearSite,
     kMoveSite,
     kDeleteSite,
     kRemoveSite,
+    kDeleteCookie,
+  };
+  // Icons come from <exe>\icons; the three without a file there (plus, trash,
+  // cross) are drawn with GDI.
+  enum class Icon {
+    kBack, kRename, kCookies, kClear, kMove, kTrash, kRemove, kPlus,
   };
   struct Action {
     Type type = Type::kNewContainer;
     std::string id;     // container
     std::wstring host;  // website (empty for container-wide actions)
+    int index = -1;     // cookie index for kDeleteCookie
+    std::wstring tip;   // tooltip of icon buttons
   };
-  struct Button {
+  struct IconButton {
     RECT rect{};
-    std::wstring label;
+    Icon icon = Icon::kBack;
     int hit = 0;  // 0 = not clickable right now (scrolled out of view)
     bool danger = false;
-    bool primary = false;
   };
-  struct SiteRow {
-    RECT row{};
-    RECT text{};
-    std::wstring host;
-    int openHit = 0;
-    std::vector<Button> buttons;
+  enum class ItemKind {
+    kContainerTile, kNewContainerTile, kSiteTile, kAddSiteTile, kCookieRow,
+    kMessage,
   };
-  struct Card {
+  struct Item {
+    ItemKind kind = ItemKind::kMessage;
     RECT rect{};
-    RECT name{};
-    RECT sub{};
-    RECT dot{};
+    int hit = 0;  // the whole tile / row
     COLORREF color = 0;
-    std::wstring nameText;
-    std::wstring subText;
-    std::vector<Button> buttons;
-    std::vector<SiteRow> sites;
-    Button add;
+    std::wstring title;
+    std::wstring sub;
+    std::vector<IconButton> icons;
+  };
+  struct CookieRow {
+    std::wstring name;
+    std::wstring domain;
+    std::wstring path;
+    bool secure = false;
+    bool httpOnly = false;
+    bool session = true;
   };
 
   static constexpr int kTop = 100;      // where the scrolling area starts
@@ -88,9 +103,22 @@ class IsolationSection final : public SettingsSection {
   void Compute();
   std::wstring Signature() const;
   int AddHit(const RECT& rect, Type type, const std::string& id,
-             const std::wstring& host);
+             const std::wstring& host, const std::wstring& tip = L"",
+             int index = -1);
+  IconButton MakeIcon(const RECT& rect, Icon icon, Type type,
+                      const std::string& id, const std::wstring& host,
+                      const std::wstring& tip, bool danger = false,
+                      int index = -1);
   void ScrollBy(int delta);
   bool Thumb(RECT* out) const;
+
+  // Navigation.
+  void ShowContainers();
+  void ShowContainer(const std::string& id);
+  void ShowCookies(const std::string& id, const std::wstring& host);
+  void GoBack();
+  void LoadCookies();
+  void DeleteCookie(int index);
 
   // The things the buttons do.
   void NewContainer();
@@ -105,10 +133,18 @@ class IsolationSection final : public SettingsSection {
   void Changed();
 
   std::vector<Action> actions_;
-  std::vector<Card> cards_;
-  Button newButton_;
-  RECT emptyRect_{};
-  bool empty_ = false;
+  std::vector<Item> items_;
+  IconButton backButton_;
+
+  View view_ = View::kContainers;
+  std::string openId_;        // container shown in kContainer / kCookies
+  std::wstring openHost_;     // website shown in kCookies
+  std::wstring titleText_;
+  std::wstring subtitleText_;
+  std::vector<CookieRow> cookies_;
+  bool cookiesLoading_ = false;
+  bool cookiesFailed_ = false;
+  int cookieGeneration_ = 0;  // drops answers of a view that was left
 
   RECT clip_{};          // the scrolling area, client coordinates
   int scrollY_ = 0;

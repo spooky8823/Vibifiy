@@ -555,6 +555,84 @@ inline void TransferContainerCookies(
   });
 }
 
+// ---- Viewing and deleting single cookies -----------------------------------
+// What the Isolation page shows for one cookie. Values are deliberately not
+// copied out: they are sign-in secrets and nobody needs to read them here.
+struct ContainerCookie {
+  std::wstring name;
+  std::wstring domain;  // as stored, may start with '.'
+  std::wstring path;
+  bool secure = false;
+  bool httpOnly = false;
+  bool session = true;  // no expiry date: gone when the browser closes
+};
+
+// Lists the container's cookies of `host` (empty host = every cookie).
+inline void ListContainerCookies(
+    const std::string& id, const std::wstring& host,
+    std::function<void(bool ok, std::vector<ContainerCookie> cookies)> done) {
+  using namespace isolation_internal;
+  WithCookieManager(id, [host, done](CefRefPtr<CefCookieManager> manager) {
+    if (!manager) {
+      done(false, {});
+      return;
+    }
+    auto started = std::make_shared<bool>(false);
+    *started = manager->VisitAllCookies(new CookieSweep(
+        host, /*deletePicked=*/false,
+        [done, started](std::vector<CefCookie> picked, int) {
+          std::vector<ContainerCookie> out;
+          for (const CefCookie& cookie : picked) {
+            ContainerCookie info;
+            info.name = CefString(&cookie.name).ToWString();
+            info.domain = CefString(&cookie.domain).ToWString();
+            info.path = CefString(&cookie.path).ToWString();
+            info.secure = cookie.secure != 0;
+            info.httpOnly = cookie.httponly != 0;
+            info.session = !cookie.has_expires;
+            out.push_back(std::move(info));
+          }
+          done(*started, std::move(out));
+        }));
+  });
+}
+
+namespace isolation_internal {
+class FnDeleteCookies : public CefDeleteCookiesCallback {
+ public:
+  explicit FnDeleteCookies(std::function<void(int)> fn) : fn_(std::move(fn)) {}
+  void OnComplete(int numDeleted) override {
+    if (fn_) fn_(numDeleted);
+  }
+
+ private:
+  std::function<void(int)> fn_;
+  IMPLEMENT_REFCOUNTING(FnDeleteCookies);
+};
+}  // namespace isolation_internal
+
+// Deletes one cookie (matched by domain, path and name) from a container.
+inline void DeleteContainerCookie(const std::string& id,
+                                  const ContainerCookie& cookie,
+                                  std::function<void(bool ok)> done) {
+  using namespace isolation_internal;
+  WithCookieManager(id, [cookie, done](CefRefPtr<CefCookieManager> manager) {
+    std::wstring domain = cookie.domain;
+    while (!domain.empty() && domain.front() == L'.') domain.erase(0, 1);
+    if (!manager || domain.empty()) {
+      done(false);
+      return;
+    }
+    const std::wstring url =
+        L"https://" + domain + (cookie.path.empty() ? L"/" : cookie.path);
+    const bool accepted = manager->DeleteCookies(
+        url, cookie.name,
+        new FnDeleteCookies([done](int removed) { done(removed > 0); }));
+    if (!accepted) done(false);
+  });
+}
+
+
 }  // namespace vibrium
 
 #endif  // VIBRIUM_ISOLATED_CONTEXTS_H_

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "icon_util.h"
 #include "isolated_contexts.h"
 #include "isolation_hooks.h"
 #include "name_prompt.h"
@@ -15,14 +16,14 @@ using namespace settings;
 
 namespace {
 
-constexpr int kButtonHeight = 30;
-constexpr int kButtonGap = 8;
-constexpr int kHeaderHeight = 72;
-constexpr int kSiteRowHeight = 52;
-constexpr int kAddRowHeight = 58;
-constexpr int kCardGap = 18;
+constexpr int kTile = 176;          // containers and websites are squares
+constexpr int kTileGap = 18;
+constexpr int kToolbarButton = 38;  // icon buttons above the grid
+constexpr int kToolbarGap = 8;
+constexpr int kTileButton = 28;     // icon buttons inside a website tile
+constexpr int kTileButtonGap = 6;
+constexpr int kCookieRowHeight = 60;
 constexpr int kBottomReserve = 36;  // room for the Flash() footer
-constexpr int kStackedBelow = 780;  // narrower content: buttons go below text
 
 std::wstring Wide(const std::string& ascii) {
   return std::wstring(ascii.begin(), ascii.end());  // ids are plain ASCII
@@ -42,7 +43,14 @@ std::wstring Quote(const std::wstring& text) {
 // Showing the page
 // ---------------------------------------------------------------------------
 
-void IsolationSection::OnShow(bool /*page_opened*/) { Rebuild(); }
+void IsolationSection::OnShow(bool /*page_opened*/) {
+  view_ = View::kContainers;
+  openId_.clear();
+  openHost_.clear();
+  ++cookieGeneration_;
+  scrollY_ = 0;
+  Rebuild();
+}
 
 void IsolationSection::OnTick() {
   // Containers can also change from the three-dots menu while this page is
@@ -76,164 +84,329 @@ void IsolationSection::Layout(const RECT& area) {
 }
 
 int IsolationSection::AddHit(const RECT& rect, Type type,
-                             const std::string& id, const std::wstring& host) {
+                             const std::string& id, const std::wstring& host,
+                             const std::wstring& tip, int index) {
   RECT visible{};
   if (!IntersectRect(&visible, &rect, &clip_)) return 0;
   Action action;
   action.type = type;
   action.id = id;
   action.host = host;
+  action.index = index;
+  action.tip = tip;
   actions_.push_back(std::move(action));
   const int hit = kHitBase + static_cast<int>(actions_.size()) - 1;
   hits_.Add(visible, hit);
   return hit;
 }
 
-// Lays every card out for the current scroll position and registers the hit
-// areas of whatever is visible. Cheap enough to run on every scroll step.
+IsolationSection::IconButton IsolationSection::MakeIcon(
+    const RECT& rect, Icon icon, Type type, const std::string& id,
+    const std::wstring& host, const std::wstring& tip, bool danger,
+    int index) {
+  IconButton button;
+  button.rect = rect;
+  button.icon = icon;
+  button.danger = danger;
+  button.hit = AddHit(rect, type, id, host, tip, index);
+  return button;
+}
+
+// ---------------------------------------------------------------------------
+// Navigation
+// ---------------------------------------------------------------------------
+
+void IsolationSection::ShowContainers() {
+  view_ = View::kContainers;
+  openId_.clear();
+  openHost_.clear();
+  ++cookieGeneration_;
+  scrollY_ = 0;
+  Rebuild();
+}
+
+void IsolationSection::ShowContainer(const std::string& id) {
+  view_ = View::kContainer;
+  openId_ = id;
+  openHost_.clear();
+  ++cookieGeneration_;
+  scrollY_ = 0;
+  Rebuild();
+}
+
+void IsolationSection::ShowCookies(const std::string& id,
+                                   const std::wstring& host) {
+  view_ = View::kCookies;
+  openId_ = id;
+  openHost_ = host;
+  cookies_.clear();
+  scrollY_ = 0;
+  LoadCookies();
+  Rebuild();
+}
+
+void IsolationSection::GoBack() {
+  if (view_ == View::kCookies) {
+    ShowContainer(openId_);
+  } else if (view_ == View::kContainer) {
+    ShowContainers();
+  }
+}
+
+void IsolationSection::LoadCookies() {
+  cookiesLoading_ = cookies_.empty();
+  cookiesFailed_ = false;
+  const int generation = ++cookieGeneration_;
+  ListContainerCookies(
+      openId_, openHost_,
+      [this, generation](bool ok, std::vector<ContainerCookie> list) {
+        if (generation != cookieGeneration_ || view_ != View::kCookies) return;
+        cookiesLoading_ = false;
+        cookiesFailed_ = !ok;
+        cookies_.clear();
+        for (ContainerCookie& c : list) {
+          CookieRow row;
+          row.name = std::move(c.name);
+          row.domain = std::move(c.domain);
+          row.path = std::move(c.path);
+          row.secure = c.secure;
+          row.httpOnly = c.httpOnly;
+          row.session = c.session;
+          cookies_.push_back(std::move(row));
+        }
+        std::sort(cookies_.begin(), cookies_.end(),
+                  [](const CookieRow& a, const CookieRow& b) {
+                    if (a.domain != b.domain) return a.domain < b.domain;
+                    return a.name < b.name;
+                  });
+        Compute();
+        RepaintContent();
+      });
+}
+
+void IsolationSection::DeleteCookie(int index) {
+  if (index < 0 || index >= static_cast<int>(cookies_.size())) return;
+  const CookieRow& row = cookies_[static_cast<size_t>(index)];
+  ContainerCookie cookie;
+  cookie.name = row.name;
+  cookie.domain = row.domain;
+  cookie.path = row.path;
+  const int generation = cookieGeneration_;
+  DeleteContainerCookie(openId_, cookie, [this, generation](bool ok) {
+    if (generation != cookieGeneration_ || view_ != View::kCookies) return;
+    Flash(ok ? L"Cookie deleted. Reload open tabs to see it."
+             : L"Could not delete the cookie.");
+    LoadCookies();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+
+// Lays the current view out for the current scroll position and registers the
+// hit areas of whatever is visible. Cheap enough to run on every scroll step.
 void IsolationSection::Compute() {
   if (!host_ || width_ <= 0) return;
   hits_.Clear();
   actions_.clear();
-  cards_.clear();
-  empty_ = false;
+  items_.clear();
+  backButton_ = IconButton{};
 
-  const SettingsFonts& f = fonts();
+  IsolatedContainers& store = IsolatedContainers::Get();
+  const IsolatedContainer* open = nullptr;
+  if (view_ != View::kContainers) {
+    open = store.Find(openId_);
+    if (!open) {  // the container was removed
+      view_ = View::kContainers;
+      openId_.clear();
+      openHost_.clear();
+      ++cookieGeneration_;
+    }
+  }
+
   const PageFrame frame = MakePageFrame(width_);
   clip_ = RECT{0, kTop, width_, std::max(kTop + 1, height_ - kBottomReserve)};
-  const bool stacked = frame.cw < kStackedBelow;
-  const std::vector<IsolatedContainer>& containers =
-      IsolatedContainers::Get().All();
+  const int left = frame.cx;
+  const int right = frame.right;
+  const int cols = std::max(1, (frame.cw + kTileGap) / (kTile + kTileGap));
   PasswordStore& passwords = PasswordStore::Get();
-
-  HDC dc = GetDC(host_->window());
-  auto widthOf = [&](const std::wstring& label) {
-    return TextWidth(dc, f.label, label) + 30;
-  };
-  // Lays buttons out right to left (or left to right from `leftStart` when
-  // stacked) and registers their hit areas.
-  auto placeButtons = [&](std::vector<Button>* buttons, int right, int top,
-                          bool leftAligned, int leftStart,
-                          const std::vector<Type>& types,
-                          const std::string& id, const std::wstring& host) {
-    int total = 0;
-    for (const Button& b : *buttons) total += widthOf(b.label) + kButtonGap;
-    total -= kButtonGap;
-    int x = leftAligned ? leftStart : right - total;
-    for (size_t i = 0; i < buttons->size(); ++i) {
-      Button& b = (*buttons)[i];
-      const int w = widthOf(b.label);
-      b.rect = RECT{x, top, x + w, top + kButtonHeight};
-      b.hit = AddHit(b.rect, types[i], id, host);
-      x += w + kButtonGap;
-    }
-  };
 
   int y = kTop - scrollY_;
 
-  // "New isolated container" sits above the cards.
-  {
-    newButton_.label = L"+  New isolated container";
-    newButton_.primary = true;
-    const int w = TextWidth(dc, f.ui, newButton_.label) + 40;
-    newButton_.rect = RECT{frame.cx, y, frame.cx + w, y + 38};
-    newButton_.hit = AddHit(newButton_.rect, Type::kNewContainer, "", L"");
-    y += 38 + kCardGap;
-  }
+  // Places tile number `n` of a grid that starts at `gridTop`.
+  auto tileRect = [&](int gridTop, int n) {
+    const int col = n % cols;
+    const int row = n / cols;
+    const int x = left + col * (kTile + kTileGap);
+    const int top = gridTop + row * (kTile + kTileGap);
+    return RECT{x, top, x + kTile, top + kTile};
+  };
+  auto gridBottom = [&](int gridTop, int count) {
+    const int rows = (count + cols - 1) / cols;
+    return gridTop + rows * (kTile + kTileGap);
+  };
+  auto message = [&](const std::wstring& title, const std::wstring& sub) {
+    Item item;
+    item.kind = ItemKind::kMessage;
+    item.rect = RECT{left, y, right, y + 110};
+    item.title = title;
+    item.sub = sub;
+    items_.push_back(std::move(item));
+    y += 110 + kTileGap;
+  };
 
-  if (containers.empty()) {
-    empty_ = true;
-    emptyRect_ = RECT{frame.cx, y, frame.right, y + 120};
-    y += 120 + kCardGap;
-  }
-
-  for (const IsolatedContainer& container : containers) {
-    Card card;
-    card.nameText = container.name;
+  if (view_ == View::kContainers) {
+    titleText_ = L"Isolation";
+    subtitleText_ =
+        L"Keep websites and accounts apart. Click a container to open it.";
+    const std::vector<IsolatedContainer>& containers = store.All();
+    int n = 0;
+    for (const IsolatedContainer& container : containers) {
+      Item item;
+      item.kind = ItemKind::kContainerTile;
+      item.rect = tileRect(y, n++);
+      item.title = container.name;
+      const int logins =
+          passwords.CountForHost(Wide(container.id), std::wstring());
+      item.sub = Plural(container.sites.size(), L"website", L"websites") +
+                 L"\n" +
+                 Plural(static_cast<size_t>(logins), L"saved login",
+                        L"saved logins");
+      int r = 0, g = 0, b = 0;
+      IsolatedContainers::ColorRgb(container.colorIndex, &r, &g, &b);
+      item.color = RGB(r, g, b);
+      item.hit = AddHit(item.rect, Type::kOpenContainer, container.id, L"");
+      items_.push_back(std::move(item));
+    }
+    Item add;
+    add.kind = ItemKind::kNewContainerTile;
+    add.rect = tileRect(y, n++);
+    add.title = L"New container";
+    add.hit = AddHit(add.rect, Type::kNewContainer, "", L"");
+    items_.push_back(std::move(add));
+    y = gridBottom(y, n);
+  } else {
+    const std::string& id = open->id;
     int r = 0, g = 0, b = 0;
-    IsolatedContainers::ColorRgb(container.colorIndex, &r, &g, &b);
-    card.color = RGB(r, g, b);
-    const std::wstring scope = Wide(container.id);
-    const int logins =
-        passwords.CountForHost(scope, std::wstring());
-    card.subText = Plural(container.sites.size(), L"website", L"websites") +
-                   L"  \u00B7  " + Plural(static_cast<size_t>(logins),
-                                           L"saved login", L"saved logins");
+    IsolatedContainers::ColorRgb(open->colorIndex, &r, &g, &b);
+    const COLORREF color = RGB(r, g, b);
+    titleText_ = L"Isolation:" + open->name;
 
-    const int top = y;
-    const int left = frame.cx;
-    const int right = frame.right;
-    const int headerHeight = stacked ? kHeaderHeight + kButtonHeight + 12
-                                     : kHeaderHeight;
+    // Toolbar: back on the left, the actions next to it.
+    int x = left;
+    auto toolbar = [&](Icon icon, Type type, const std::wstring& host,
+                       const std::wstring& tip, bool danger = false) {
+      return MakeIcon(RECT{x, y, x + kToolbarButton, y + kToolbarButton},
+                      icon, type, id, host, tip, danger);
+    };
+    backButton_ = toolbar(Icon::kBack, Type::kBack, L"", L"Back");
+    x += kToolbarButton + kToolbarGap * 3;
 
-    card.dot = RECT{left + 22, top + 24, left + 36, top + 38};
-    card.name = RECT{left + 48, top + 14, right - 22, top + 40};
-    card.sub = RECT{left + 48, top + 40, right - 22, top + 60};
+    if (view_ == View::kContainer) {
+      subtitleText_ =
+          Plural(open->sites.size(), L"website", L"websites") + L"  \u00B7  " +
+          Plural(static_cast<size_t>(
+                     passwords.CountForHost(Wide(id), std::wstring())),
+                 L"saved login", L"saved logins") +
+          L".  Click a website to open it in this container.";
+      Item bar;
+      bar.kind = ItemKind::kMessage;  // icon strip only, nothing else drawn
+      bar.rect = RECT{left, y, right, y + kToolbarButton};
+      auto push = [&](Icon icon, Type type, const std::wstring& tip,
+                      bool danger = false) {
+        bar.icons.push_back(toolbar(icon, type, L"", tip, danger));
+        x += kToolbarButton + kToolbarGap;
+      };
+      push(Icon::kRename, Type::kRename, L"Rename container");
+      push(Icon::kClear, Type::kClearAll, L"Clear all cookies");
+      push(Icon::kTrash, Type::kDeleteAll, L"Delete data\u2026");
+      push(Icon::kRemove, Type::kRemoveAll, L"Remove container", true);
+      items_.push_back(std::move(bar));
+      y += kToolbarButton + kTileGap;
 
-    card.buttons = {Button{{}, L"Rename"}, Button{{}, L"Clear cookies"},
-                    Button{{}, L"Delete\u2026"}, Button{{}, L"Remove"}};
-    card.buttons.back().danger = true;
-    const std::vector<Type> types = {Type::kRename, Type::kClearAll,
-                                     Type::kDeleteAll, Type::kRemoveAll};
-    if (stacked) {
-      placeButtons(&card.buttons, 0, top + kHeaderHeight - 6, true,
-                   left + 48, types, container.id, L"");
-    } else {
-      placeButtons(&card.buttons, right - 22, top + 21, false, 0, types,
-                   container.id, L"");
-      // Keep the name clear of the buttons.
-      card.name.right = card.buttons.front().rect.left - 16;
-      card.sub.right = card.name.right;
-    }
-
-    int rowTop = top + headerHeight;
-    const int rowHeight = stacked ? kSiteRowHeight + kButtonHeight + 8
-                                  : kSiteRowHeight;
-    for (const std::wstring& host : container.sites) {
-      SiteRow row;
-      row.host = host;
-      row.row = RECT{left, rowTop, right, rowTop + rowHeight};
-      row.buttons = {Button{{}, L"Clear cookies"}, Button{{}, L"Move\u2026"},
-                     Button{{}, L"Delete\u2026"}, Button{{}, L"Remove"}};
-      row.buttons.back().danger = true;
-      const std::vector<Type> siteTypes = {Type::kClearSite, Type::kMoveSite,
-                                           Type::kDeleteSite,
-                                           Type::kRemoveSite};
-      if (stacked) {
-        row.text = RECT{left + 48, rowTop + 10, right - 22, rowTop + 34};
-        placeButtons(&row.buttons, 0, rowTop + 40, true, left + 48,
-                     siteTypes, container.id, host);
-      } else {
-        placeButtons(&row.buttons, right - 22, rowTop + 11, false, 0,
-                     siteTypes, container.id, host);
-        row.text = RECT{left + 48, rowTop + 10,
-                        row.buttons.front().rect.left - 16, rowTop + 42};
+      int n = 0;
+      for (const std::wstring& host : open->sites) {
+        Item item;
+        item.kind = ItemKind::kSiteTile;
+        item.rect = tileRect(y, n++);
+        item.title = host;
+        item.color = color;
+        // Icons first: the hit map gives the first match, so they win over
+        // the tile body registered below.
+        const int rowWidth = 5 * kTileButton + 4 * kTileButtonGap;
+        int bx = item.rect.left + (kTile - rowWidth) / 2;
+        const int by = item.rect.bottom - kTileButton - 12;
+        auto tileIcon = [&](Icon icon, Type type, const std::wstring& tip,
+                            bool danger = false) {
+          item.icons.push_back(MakeIcon(
+              RECT{bx, by, bx + kTileButton, by + kTileButton}, icon, type,
+              id, host, tip, danger));
+          bx += kTileButton + kTileButtonGap;
+        };
+        tileIcon(Icon::kCookies, Type::kViewCookies, L"View cookies");
+        tileIcon(Icon::kClear, Type::kClearSite, L"Clear cookies");
+        tileIcon(Icon::kMove, Type::kMoveSite, L"Move\u2026");
+        tileIcon(Icon::kTrash, Type::kDeleteSite, L"Delete data\u2026");
+        tileIcon(Icon::kRemove, Type::kRemoveSite, L"Remove website", true);
+        item.hit = AddHit(item.rect, Type::kOpenSite, id, host, L"Open");
+        items_.push_back(std::move(item));
       }
-      row.openHit = AddHit(row.text, Type::kOpenSite, container.id, host);
-      card.sites.push_back(std::move(row));
-      rowTop += rowHeight;
-    }
+      Item add;
+      add.kind = ItemKind::kAddSiteTile;
+      add.rect = tileRect(y, n++);
+      add.title = L"Add website";
+      add.hit = AddHit(add.rect, Type::kAddSite, id, L"");
+      items_.push_back(std::move(add));
+      y = gridBottom(y, n);
+    } else {  // View::kCookies
+      subtitleText_ = openHost_ + L" in " + Quote(open->name) +
+                      L".  Values are not shown.";
+      Item bar;
+      bar.kind = ItemKind::kMessage;
+      bar.rect = RECT{left, y, right, y + kToolbarButton};
+      bar.icons.push_back(toolbar(Icon::kClear, Type::kClearSite, openHost_,
+                                  L"Clear all cookies of this website"));
+      items_.push_back(std::move(bar));
+      y += kToolbarButton + kTileGap;
 
-    // "+ Add website"
-    card.add.label = L"+  Add website";
-    {
-      const int w = TextWidth(dc, f.label, card.add.label) + 34;
-      card.add.rect = RECT{left + 22, rowTop + 14, left + 22 + w,
-                           rowTop + 14 + kButtonHeight + 2};
-      card.add.hit = AddHit(card.add.rect, Type::kAddSite, container.id, L"");
+      if (cookiesLoading_) {
+        message(L"Loading cookies\u2026", L"");
+      } else if (cookiesFailed_) {
+        message(L"Could not read the cookies",
+                L"This container's storage could not be opened.");
+      } else if (cookies_.empty()) {
+        message(L"No cookies",
+                L"This website has not stored any cookies in this container.");
+      } else {
+        for (size_t i = 0; i < cookies_.size(); ++i) {
+          const CookieRow& cookie = cookies_[i];
+          Item item;
+          item.kind = ItemKind::kCookieRow;
+          item.rect = RECT{left, y, right, y + kCookieRowHeight - 8};
+          item.title = cookie.name;
+          item.sub = cookie.domain + cookie.path + L"   \u00B7   " +
+                     (cookie.session ? L"Session" : L"Persistent") +
+                     (cookie.secure ? L"   \u00B7   Secure" : L"") +
+                     (cookie.httpOnly ? L"   \u00B7   HttpOnly" : L"");
+          const int top = item.rect.top +
+                          (item.rect.bottom - item.rect.top - kToolbarButton) / 2;
+          item.icons.push_back(MakeIcon(
+              RECT{item.rect.right - 14 - kToolbarButton, top,
+                   item.rect.right - 14, top + kToolbarButton},
+              Icon::kTrash, Type::kDeleteCookie, id, openHost_,
+              L"Delete cookie", true, static_cast<int>(i)));
+          items_.push_back(std::move(item));
+          y += kCookieRowHeight;
+        }
+      }
     }
-    rowTop += kAddRowHeight;
-
-    card.rect = RECT{left, top, right, rowTop};
-    y = rowTop + kCardGap;
-    cards_.push_back(std::move(card));
   }
-  ReleaseDC(host_->window(), dc);
 
   contentHeight_ = (y + scrollY_) - kTop;
   const int view = clip_.bottom - clip_.top;
   const int maxScroll = std::max(0, contentHeight_ - view);
-  if (scrollY_ > maxScroll) {  // content shrank (a container was removed)
+  if (scrollY_ > maxScroll) {  // content shrank
     scrollY_ = maxScroll;
     Compute();
   }
@@ -245,19 +418,62 @@ void IsolationSection::Compute() {
 
 namespace {
 
-void DrawButton(HDC hdc, HFONT font, const RECT& rect,
-                const std::wstring& label, bool danger, bool primary,
-                bool hover) {
-  if (danger) {
-    const COLORREF text = hover ? RGB(255, 255, 255) : kBad;
-    const COLORREF fill =
-        hover ? Theme::Mix(kBad, kPanel3, 55) : kPanel3;
-    FillRound(hdc, rect, 14, fill, hover ? kBad : kBorderStrong);
-    DrawLabel(hdc, label, rect, font, text,
-              DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-  } else {
-    DrawPill(hdc, rect, label, font, primary, hover);
+// Icons that have a file in icons\ ; null = drawn by DrawGlyph.
+const wchar_t* IconFile(int icon) {
+  switch (icon) {
+    case 0: return L"backward.png";  // kBack
+    case 1: return L"pencil.png";    // kRename
+    case 2: return L"privacy.png";   // kCookies
+    case 3: return L"refresh.png";   // kClear
+    case 4: return L"forward.png";   // kMove
+    default: return nullptr;         // kTrash, kRemove, kPlus
   }
+}
+
+void DrawGlyph(HDC hdc, int icon, int cx, int cy, int size, COLORREF color) {
+  HPEN pen = CreatePen(PS_SOLID, 2, color);
+  HGDIOBJ old = SelectObject(hdc, pen);
+  const int h = size / 2;
+  switch (icon) {
+    case 5: {  // trash can
+      MoveToEx(hdc, cx - h, cy - h + 3, nullptr);
+      LineTo(hdc, cx + h + 1, cy - h + 3);          // lid
+      MoveToEx(hdc, cx - 2, cy - h + 3, nullptr);
+      LineTo(hdc, cx - 2, cy - h);
+      LineTo(hdc, cx + 3, cy - h);
+      LineTo(hdc, cx + 3, cy - h + 3);              // handle
+      MoveToEx(hdc, cx - h + 2, cy - h + 5, nullptr);
+      LineTo(hdc, cx - h + 3, cy + h);
+      LineTo(hdc, cx + h - 2, cy + h);
+      LineTo(hdc, cx + h - 1, cy - h + 5);          // body
+      break;
+    }
+    case 6: {  // cross
+      MoveToEx(hdc, cx - h + 2, cy - h + 2, nullptr);
+      LineTo(hdc, cx + h - 1, cy + h - 1);
+      MoveToEx(hdc, cx + h - 2, cy - h + 2, nullptr);
+      LineTo(hdc, cx - h + 1, cy + h - 1);
+      break;
+    }
+    default: {  // plus
+      MoveToEx(hdc, cx - h, cy, nullptr);
+      LineTo(hdc, cx + h + 1, cy);
+      MoveToEx(hdc, cx, cy - h, nullptr);
+      LineTo(hdc, cx, cy + h + 1);
+      break;
+    }
+  }
+  SelectObject(hdc, old);
+  DeleteObject(pen);
+}
+
+void DrawIconShape(HDC hdc, int icon, const RECT& rect, int size,
+                   COLORREF color) {
+  const int cx = (rect.left + rect.right) / 2;
+  const int cy = (rect.top + rect.bottom) / 2;
+  const wchar_t* file = IconFile(icon);
+  if (file && DrawTintedIcon(hdc, file, color, cx, cy, size)) return;
+  DrawGlyph(hdc, file ? 7 : icon, cx, cy, size, color);
 }
 
 }  // namespace
@@ -265,77 +481,111 @@ void DrawButton(HDC hdc, HFONT font, const RECT& rect,
 void IsolationSection::Paint(HDC hdc) {
   const SettingsFonts& f = fonts();
   const PageFrame frame = MakePageFrame(width_);
-  DrawLabel(hdc, L"Isolation", frame.title, f.title, kText,
-            DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-  DrawLabel(hdc,
-            L"Keep websites and accounts apart. Click a website to open it in "
-            L"its container.",
-            frame.subtitle, f.ui, kMuted,
-            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+  DrawLabel(hdc, titleText_, frame.title, f.title, kText,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS |
+                DT_NOPREFIX);
+  DrawLabel(hdc, subtitleText_, frame.subtitle, f.ui, kMuted,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS |
+                DT_NOPREFIX);
 
   const int saved = SaveDC(hdc);
   IntersectClipRect(hdc, clip_.left, clip_.top, clip_.right, clip_.bottom);
 
-  DrawButton(hdc, f.ui, newButton_.rect, newButton_.label, false, true,
-             newButton_.hit != 0 && hoverId_ == newButton_.hit);
+  auto drawIcons = [&](const std::vector<IconButton>& icons, int size) {
+    for (const IconButton& b : icons) {
+      const bool hover = b.hit != 0 && hoverId_ == b.hit;
+      if (hover) {
+        FillRound(hdc, b.rect, 8, b.danger ? Theme::Mix(kBad, kPanel3, 40)
+                                           : kSoftStrong);
+      }
+      const COLORREF color =
+          b.danger ? kBad : (hover ? Theme::Accent() : kMuted);
+      DrawIconShape(hdc, static_cast<int>(b.icon), b.rect, size, color);
+    }
+  };
 
-  if (empty_) {
-    FillRound(hdc, emptyRect_, 14, kPanel, kBorder);
-    DrawLabel(hdc, L"No isolated containers yet",
-              RECT{emptyRect_.left + 24, emptyRect_.top + 20,
-                   emptyRect_.right - 24, emptyRect_.top + 48},
-              f.brand, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-    DrawLabel(hdc,
-              L"Create a container, add websites to it, then open them from "
-              L"the three-dots menu \u2192 Isolation. Each container keeps its "
-              L"own sign-ins, cookies and site data.",
-              RECT{emptyRect_.left + 24, emptyRect_.top + 52,
-                   emptyRect_.right - 24, emptyRect_.bottom - 14},
-              f.ui, kMuted, DT_WORDBREAK | DT_LEFT | DT_TOP);
+  if (backButton_.rect.right > backButton_.rect.left) {
+    drawIcons({backButton_}, 20);
   }
 
-  for (const Card& card : cards_) {
-    if (card.rect.bottom < clip_.top || card.rect.top > clip_.bottom) continue;
-    FillRound(hdc, card.rect, 14, kPanel, kBorder);
+  for (const Item& item : items_) {
+    if (item.rect.bottom < clip_.top || item.rect.top > clip_.bottom) continue;
+    const bool hover = item.hit != 0 && hoverId_ == item.hit;
+    const RECT& r = item.rect;
+    const int cx = (r.left + r.right) / 2;
+    const COLORREF border = hover ? Theme::Accent() : kBorder;
+    const COLORREF fill = hover ? kPanel2 : kPanel;
 
-    FillRound(hdc, card.dot, 14, card.color);
-    DrawLabel(hdc, card.nameText, card.name, f.brand, kText,
-              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-    DrawLabel(hdc, card.subText, card.sub, f.label, kMuted,
-              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-    for (const Button& b : card.buttons) {
-      DrawButton(hdc, f.label, b.rect, b.label, b.danger, false,
-                 b.hit != 0 && hoverId_ == b.hit);
-    }
-
-    for (const SiteRow& row : card.sites) {
-      HPEN pen = CreatePen(PS_SOLID, 1, kBorder);
-      HGDIOBJ old = SelectObject(hdc, pen);
-      MoveToEx(hdc, row.row.left + 16, row.row.top, nullptr);
-      LineTo(hdc, row.row.right - 16, row.row.top);
-      SelectObject(hdc, old);
-      DeleteObject(pen);
-
-      const bool hover = row.openHit != 0 && hoverId_ == row.openHit;
-      DrawLabel(hdc, row.host, row.text, f.ui,
-                hover ? Theme::Accent() : kText,
-                DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-      for (const Button& b : row.buttons) {
-        DrawButton(hdc, f.label, b.rect, b.label, b.danger, false,
-                   b.hit != 0 && hoverId_ == b.hit);
+    switch (item.kind) {
+      case ItemKind::kContainerTile: {
+        FillRound(hdc, r, 16, fill, border);
+        DrawTintedIcon(hdc, L"isolated.png", item.color, cx, r.top + 58, 52);
+        DrawLabel(hdc, item.title,
+                  RECT{r.left + 12, r.top + 98, r.right - 12, r.top + 126},
+                  f.brand, kText,
+                  DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS |
+                      DT_NOPREFIX);
+        DrawLabel(hdc, item.sub,
+                  RECT{r.left + 12, r.top + 128, r.right - 12, r.bottom - 10},
+                  f.label, kMuted, DT_CENTER | DT_TOP | DT_NOPREFIX);
+        break;
+      }
+      case ItemKind::kNewContainerTile:
+      case ItemKind::kAddSiteTile: {
+        FillRound(hdc, r, 16, hover ? kPanel2 : kBg, border);
+        DrawGlyph(hdc, 7, cx, r.top + 70, 30,
+                  hover ? Theme::Accent() : kMuted);
+        DrawLabel(hdc, item.title,
+                  RECT{r.left + 12, r.top + 104, r.right - 12, r.top + 132},
+                  f.ui, hover ? kText : kMuted,
+                  DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        break;
+      }
+      case ItemKind::kSiteTile: {
+        FillRound(hdc, r, 16, fill, border);
+        // Round "favicon": the first letter of the website on its colour.
+        const RECT disc{cx - 24, r.top + 18, cx + 24, r.top + 66};
+        FillRound(hdc, disc, 48, item.color);
+        std::wstring letter(1, item.title.empty() ? L'?' : item.title[0]);
+        DrawLabel(hdc, ToLower(letter), disc, f.stat, RGB(255, 255, 255),
+                  DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        DrawLabel(hdc, item.title,
+                  RECT{r.left + 10, r.top + 74, r.right - 10, r.top + 116},
+                  f.label, hover ? Theme::Accent() : kText,
+                  DT_WORDBREAK | DT_CENTER | DT_VCENTER | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+        drawIcons(item.icons, 16);
+        break;
+      }
+      case ItemKind::kCookieRow: {
+        FillRound(hdc, r, 12, kPanel, kBorder);
+        DrawLabel(hdc, item.title,
+                  RECT{r.left + 18, r.top + 8, r.right - 70, r.top + 30},
+                  f.ui, kText,
+                  DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS |
+                      DT_NOPREFIX);
+        DrawLabel(hdc, item.sub,
+                  RECT{r.left + 18, r.top + 30, r.right - 70, r.bottom - 6},
+                  f.label, kMuted,
+                  DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS |
+                      DT_NOPREFIX);
+        drawIcons(item.icons, 20);
+        break;
+      }
+      case ItemKind::kMessage: {
+        if (!item.title.empty()) {
+          FillRound(hdc, r, 14, kPanel, kBorder);
+          DrawLabel(hdc, item.title,
+                    RECT{r.left + 24, r.top + 20, r.right - 24, r.top + 48},
+                    f.brand, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+          DrawLabel(hdc, item.sub,
+                    RECT{r.left + 24, r.top + 52, r.right - 24, r.bottom - 14},
+                    f.ui, kMuted, DT_WORDBREAK | DT_LEFT | DT_TOP);
+        }
+        drawIcons(item.icons, 20);  // the toolbar strip
+        break;
       }
     }
-    if (card.sites.empty()) {
-      DrawLabel(hdc, L"No websites yet. Add one, or use the three-dots menu \u2192 Isolation on any page.",
-                RECT{card.rect.left + 48, card.rect.top +
-                     (card.rect.bottom - card.rect.top) - kAddRowHeight - 30,
-                     card.rect.right - 22,
-                     card.rect.top + (card.rect.bottom - card.rect.top) -
-                         kAddRowHeight - 6},
-                f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-    }
-    DrawButton(hdc, f.label, card.add.rect, card.add.label, false, false,
-               card.add.hit != 0 && hoverId_ == card.add.hit);
   }
   RestoreDC(hdc, saved);
 
@@ -343,6 +593,26 @@ void IsolationSection::Paint(HDC hdc) {
   if (Thumb(&thumb)) {
     FillRound(hdc, thumb, 8, dragging_ ? Theme::Accent() : kSoftStrong);
   }
+
+  // Tooltip of the hovered icon button.
+  const int hoverIndex = hoverId_ - kHitBase;
+  if (!dragging_ && hoverIndex >= 0 &&
+      hoverIndex < static_cast<int>(actions_.size()) &&
+      !actions_[static_cast<size_t>(hoverIndex)].tip.empty() &&
+      actions_[static_cast<size_t>(hoverIndex)].type != Type::kOpenSite) {
+    const std::wstring& tip = actions_[static_cast<size_t>(hoverIndex)].tip;
+    const RECT target = hits_.RectOf(hoverId_);
+    const int w = TextWidth(hdc, f.label, tip) + 22;
+    int x = (target.left + target.right) / 2 - w / 2;
+    x = std::clamp(x, 8, std::max(8, width_ - w - 8));
+    int top = target.bottom + 6;
+    if (top + 26 > height_ - 4) top = target.top - 32;
+    const RECT box{x, top, x + w, top + 26};
+    FillRound(hdc, box, 8, kPanel3, kBorderStrong);
+    DrawLabel(hdc, tip, box, f.label, kText,
+              DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+  }
+
   if (!flash_.empty()) {
     DrawLabel(hdc, flash_, footer_, f.label, Theme::Accent(),
               DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
@@ -381,13 +651,18 @@ bool IsolationSection::KeyDown(WPARAM key) {
   const int view = static_cast<int>(clip_.bottom - clip_.top);
   const int page = std::max(60, view - 60);
   switch (key) {
-    case VK_UP:    ScrollBy(-60); return true;
-    case VK_DOWN:  ScrollBy(60); return true;
-    case VK_PRIOR: ScrollBy(-page); return true;
-    case VK_NEXT:  ScrollBy(page); return true;
-    case VK_HOME:  ScrollBy(-contentHeight_); return true;
-    case VK_END:   ScrollBy(contentHeight_); return true;
-    default:       return false;
+    case VK_UP:     ScrollBy(-60); return true;
+    case VK_DOWN:   ScrollBy(60); return true;
+    case VK_PRIOR:  ScrollBy(-page); return true;
+    case VK_NEXT:   ScrollBy(page); return true;
+    case VK_HOME:   ScrollBy(-contentHeight_); return true;
+    case VK_END:    ScrollBy(contentHeight_); return true;
+    case VK_ESCAPE:
+    case VK_BACK:
+      if (view_ == View::kContainers) return false;
+      GoBack();
+      return true;
+    default:        return false;
   }
 }
 
@@ -431,20 +706,25 @@ void IsolationSection::MouseUp(int x, int y) {
 void IsolationSection::OnClick(int hitId) {
   const int index = hitId - kHitBase;
   if (index < 0 || index >= static_cast<int>(actions_.size())) return;
-  // Copy: the action may open a dialog and the page is rebuilt afterwards.
+  // Copy: the action may open a dialog or change view, and the page is
+  // rebuilt afterwards.
   const Action action = actions_[static_cast<size_t>(index)];
   switch (action.type) {
-    case Type::kNewContainer: NewContainer(); break;
-    case Type::kRename:       Rename(action.id); break;
-    case Type::kClearAll:     ClearCookies(action.id, L""); break;
-    case Type::kDeleteAll:    DeleteData(action.id, L""); break;
-    case Type::kRemoveAll:    RemoveContainer(action.id); break;
-    case Type::kAddSite:      AddSite(action.id); break;
-    case Type::kOpenSite:     OpenSite(action.id, action.host); break;
-    case Type::kClearSite:    ClearCookies(action.id, action.host); break;
-    case Type::kMoveSite:     MoveSite(action.id, action.host); break;
-    case Type::kDeleteSite:   DeleteData(action.id, action.host); break;
-    case Type::kRemoveSite:   RemoveSite(action.id, action.host); break;
+    case Type::kOpenContainer: ShowContainer(action.id); break;
+    case Type::kBack:          GoBack(); break;
+    case Type::kNewContainer:  NewContainer(); break;
+    case Type::kRename:        Rename(action.id); break;
+    case Type::kClearAll:      ClearCookies(action.id, L""); break;
+    case Type::kDeleteAll:     DeleteData(action.id, L""); break;
+    case Type::kRemoveAll:     RemoveContainer(action.id); break;
+    case Type::kAddSite:       AddSite(action.id); break;
+    case Type::kOpenSite:      OpenSite(action.id, action.host); break;
+    case Type::kViewCookies:   ShowCookies(action.id, action.host); break;
+    case Type::kClearSite:     ClearCookies(action.id, action.host); break;
+    case Type::kMoveSite:      MoveSite(action.id, action.host); break;
+    case Type::kDeleteSite:    DeleteData(action.id, action.host); break;
+    case Type::kRemoveSite:    RemoveSite(action.id, action.host); break;
+    case Type::kDeleteCookie:  DeleteCookie(action.index); break;
   }
 }
 
@@ -549,6 +829,7 @@ void IsolationSection::ClearCookies(const std::string& id,
                             : L"There were no cookies to clear for " + what +
                                   L".")
              : L"Could not clear the cookies.");
+    if (view_ == View::kCookies) LoadCookies();
   });
 }
 
