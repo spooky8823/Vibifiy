@@ -66,6 +66,7 @@
 #include "isolated_contexts.h"
 #include "isolation_hooks.h"
 #include "newtab_state.h"
+#include "picture_cache.h"
 #include "name_prompt.h"
 #include "adblock/adblock_service.h"
 #include "adblock/request_policy.h"
@@ -1869,6 +1870,10 @@ public:
         const int index = static_cast<int>(tabs_.size()) - 1;
 
         tabBar_->AddTab(title);
+        if (NewTabStateQueryHandler::IsNewTabPage(url)) {
+            tabBar_->SetTabIconBitmap(index,
+                                      vibrium::LoadIconBitmap(L"appicon.png", 64));
+        }
         if (!containerId.empty()) {
             ApplyIsolatedBadge(index, containerId);
         }
@@ -2558,6 +2563,12 @@ public:
         if (tabIndex >= 0 && tabBar_ && !SameSiteForIcon(previousUrl, url)) {
             tabBar_->SetTabIconBitmap(tabIndex, nullptr);
         }
+        // Vibrium's own new-tab page has no favicon: its tab shows the app icon.
+        if (tabIndex >= 0 && tabBar_ &&
+            NewTabStateQueryHandler::IsNewTabPage(url)) {
+            tabBar_->SetTabIconBitmap(tabIndex,
+                                      vibrium::LoadIconBitmap(L"appicon.png", 64));
+        }
 
         if (tabId == GetActiveTabId()) {
             UpdateAddressBar();
@@ -2569,6 +2580,10 @@ public:
         if (index < 0 || !tabBar_) {
             if (bitmap) DeleteObject(bitmap);
             return;
+        }
+        // Keep a copy on disk for the Isolation page (once per 24 hours).
+        if (const TabRecord* tab = FindTab(tabId)) {
+            vibrium::FaviconCache::Get().Store(tab->url, bitmap);
         }
         tabBar_->SetTabIconBitmap(index, bitmap);
     }
@@ -4065,6 +4080,7 @@ int WINAPI wWinMain(
     // Isolated containers live in folders under the profile (CEF's root cache
     // path). Finish any pending deletions before CEF can lock their files.
     vibrium::IsolatedContainers::Get().Initialize(profileStorage.Root());
+    vibrium::FaviconCache::Get().Init(profileStorage.Root());
     std::string initialContainer = profileStorage.ReadSelectedContainer();
     if (!vibrium::IsolatedContainers::Get().Find(initialContainer))
         initialContainer.clear();

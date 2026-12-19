@@ -1,12 +1,14 @@
 #include "settings/settings_isolation.h"
 
 #include <algorithm>
+#include <commdlg.h>
 
 #include "icon_util.h"
 #include "isolated_contexts.h"
 #include "isolation_hooks.h"
 #include "name_prompt.h"
 #include "passwords.h"
+#include "picture_cache.h"
 #include "theme.h"
 #include "themed_dialog.h"
 
@@ -56,6 +58,7 @@ void IsolationSection::OnTick() {
   // Containers can also change from the three-dots menu while this page is
   // open: notice that without repainting every tick.
   if (Signature() != signature_) Rebuild();
+  if (FaviconCache::Get().TakeUpdated()) RepaintContent();
 }
 
 std::wstring IsolationSection::Signature() const {
@@ -126,6 +129,9 @@ void IsolationSection::ShowContainers() {
 }
 
 void IsolationSection::ShowContainer(const std::string& id) {
+  if (const IsolatedContainer* container = IsolatedContainers::Get().Find(id)) {
+    FaviconCache::Get().Request(container->sites);  // missing or >24 h old
+  }
   view_ = View::kContainer;
   openId_ = id;
   openHost_.clear();
@@ -267,6 +273,7 @@ void IsolationSection::Compute() {
       item.kind = ItemKind::kContainerTile;
       item.rect = tileRect(y, n++);
       item.title = container.name;
+      item.id = container.id;
       const int logins =
           passwords.CountForHost(Wide(container.id), std::wstring());
       item.sub = Plural(container.sites.size(), L"website", L"websites") +
@@ -276,6 +283,11 @@ void IsolationSection::Compute() {
       int r = 0, g = 0, b = 0;
       IsolatedContainers::ColorRgb(container.colorIndex, &r, &g, &b);
       item.color = RGB(r, g, b);
+      const RECT editRect{item.rect.right - 8 - kTileButton, item.rect.top + 8,
+                          item.rect.right - 8, item.rect.top + 8 + kTileButton};
+      item.icons.push_back(MakeIcon(editRect, Icon::kRename,
+                                    Type::kEditContainer, container.id, L"",
+                                    L"Edit name and picture"));
       item.hit = AddHit(item.rect, Type::kOpenContainer, container.id, L"");
       items_.push_back(std::move(item));
     }
@@ -319,6 +331,7 @@ void IsolationSection::Compute() {
         x += kToolbarButton + kToolbarGap;
       };
       push(Icon::kRename, Type::kRename, L"Rename container");
+      push(Icon::kProfile, Type::kChangePicture, L"Change picture");
       push(Icon::kClear, Type::kClearAll, L"Clear all cookies");
       push(Icon::kTrash, Type::kDeleteAll, L"Delete data\u2026");
       push(Icon::kRemove, Type::kRemoveAll, L"Remove container", true);
@@ -423,10 +436,12 @@ const wchar_t* IconFile(int icon) {
   switch (icon) {
     case 0: return L"backward.png";  // kBack
     case 1: return L"pencil.png";    // kRename
-    case 2: return L"privacy.png";   // kCookies
+    case 2: return L"cookies.png";   // kCookies
     case 3: return L"refresh.png";   // kClear
     case 4: return L"forward.png";   // kMove
-    default: return nullptr;         // kTrash, kRemove, kPlus
+    case 5: return L"delete.png";    // kTrash
+    case 8: return L"profile.png";   // kProfile
+    default: return nullptr;         // kRemove, kPlus
   }
 }
 
@@ -473,7 +488,7 @@ void DrawIconShape(HDC hdc, int icon, const RECT& rect, int size,
   const int cy = (rect.top + rect.bottom) / 2;
   const wchar_t* file = IconFile(icon);
   if (file && DrawTintedIcon(hdc, file, color, cx, cy, size)) return;
-  DrawGlyph(hdc, file ? 7 : icon, cx, cy, size, color);
+  DrawGlyph(hdc, (icon == 5 || icon == 6) ? icon : 7, cx, cy, size, color);
 }
 
 }  // namespace
@@ -519,7 +534,17 @@ void IsolationSection::Paint(HDC hdc) {
     switch (item.kind) {
       case ItemKind::kContainerTile: {
         FillRound(hdc, r, 16, fill, border);
-        DrawTintedIcon(hdc, L"isolated.png", item.color, cx, r.top + 58, 52);
+        {
+          const std::string id = item.id;
+          const std::filesystem::path avatar =
+              IsolatedContainers::Get().AvatarPath(id);
+          if (!DrawPicture(hdc, L"av:" + Wide(id), avatar, cx, r.top + 58, 64,
+                           true)) {
+            DrawTintedIcon(hdc, L"isolated.png", item.color, cx, r.top + 58,
+                           52);
+          }
+        }
+        drawIcons(item.icons, 16);
         DrawLabel(hdc, item.title,
                   RECT{r.left + 12, r.top + 98, r.right - 12, r.top + 126},
                   f.brand, kText,
@@ -545,10 +570,12 @@ void IsolationSection::Paint(HDC hdc) {
         FillRound(hdc, r, 16, fill, border);
         // Round "favicon": the first letter of the website on its colour.
         const RECT disc{cx - 24, r.top + 18, cx + 24, r.top + 66};
-        FillRound(hdc, disc, 48, item.color);
-        std::wstring letter(1, item.title.empty() ? L'?' : item.title[0]);
-        DrawLabel(hdc, ToLower(letter), disc, f.stat, RGB(255, 255, 255),
-                  DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        if (!FaviconCache::Get().Draw(hdc, item.title, cx, r.top + 42, 48)) {
+          FillRound(hdc, disc, 48, item.color);
+          std::wstring letter(1, item.title.empty() ? L'?' : item.title[0]);
+          DrawLabel(hdc, ToLower(letter), disc, f.stat, RGB(255, 255, 255),
+                    DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        }
         DrawLabel(hdc, item.title,
                   RECT{r.left + 10, r.top + 74, r.right - 10, r.top + 116},
                   f.label, hover ? Theme::Accent() : kText,
@@ -711,6 +738,8 @@ void IsolationSection::OnClick(int hitId) {
   const Action action = actions_[static_cast<size_t>(index)];
   switch (action.type) {
     case Type::kOpenContainer: ShowContainer(action.id); break;
+    case Type::kEditContainer: EditContainer(action.id); break;
+    case Type::kChangePicture: ChoosePicture(action.id); break;
     case Type::kBack:          GoBack(); break;
     case Type::kNewContainer:  NewContainer(); break;
     case Type::kRename:        Rename(action.id); break;
@@ -770,6 +799,54 @@ void IsolationSection::Rename(const std::string& id) {
   } else {
     Flash(L"Could not rename the container.");
   }
+}
+
+void IsolationSection::EditContainer(const std::string& id) {
+  const bool hasPicture = std::filesystem::exists(
+      IsolatedContainers::Get().AvatarPath(id));
+  DialogSpec spec;
+  spec.title = L"Edit container";
+  spec.message = L"What do you want to change?";
+  spec.choices = {L"Rename", L"Change picture"};
+  if (hasPicture) spec.choices.push_back(L"Remove picture");
+  spec.okLabel = L"Continue";
+  if (!ShowThemedDialog(host_->window(), Theme::Accent(), &spec)) return;
+  if (spec.choice == 0) Rename(id);
+  else if (spec.choice == 1) ChoosePicture(id);
+  else RemovePicture(id);
+}
+
+void IsolationSection::ChoosePicture(const std::string& id) {
+  IsolatedContainers& store = IsolatedContainers::Get();
+  const IsolatedContainer* container = store.Find(id);
+  if (!container) return;
+  wchar_t file[MAX_PATH * 2]{};
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = host_->window();
+  dialog.lpstrFilter =
+      L"Pictures (png, jpg, bmp, gif, ico)\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico\0";
+  dialog.lpstrFile = file;
+  dialog.nMaxFile = static_cast<DWORD>(std::size(file));
+  dialog.lpstrTitle = L"Choose a picture for this container";
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+                 OFN_EXPLORER;
+  if (!GetOpenFileNameW(&dialog)) return;  // cancelled
+  if (!SaveSquareAvatar(file, store.AvatarPath(id), 256)) {
+    Flash(L"That file is not a picture Vibrium can read.");
+    return;
+  }
+  ForgetPicture(L"av:" + Wide(id));
+  Flash(L"Picture set for " + Quote(container->name) + L".");
+  RepaintContent();
+}
+
+void IsolationSection::RemovePicture(const std::string& id) {
+  std::error_code ec;
+  std::filesystem::remove(IsolatedContainers::Get().AvatarPath(id), ec);
+  ForgetPicture(L"av:" + Wide(id));
+  Flash(L"Picture removed.");
+  RepaintContent();
 }
 
 void IsolationSection::AddSite(const std::string& id) {

@@ -104,6 +104,8 @@ add_executable(vibrium WIN32
     c++/native_page.cc
     c++/native_page.h
     c++/icon_util.cc
+    c++/picture_cache.cc
+    c++/picture_cache.h
     c++/icon_util.h
     c++/history.cc
     c++/history.h
@@ -157,6 +159,8 @@ target_link_libraries(vibrium PRIVATE
     msimg32
     comctl32
     comdlg32
+    winhttp
+    shlwapi
     crypt32
     delayimp
     rpcrt4

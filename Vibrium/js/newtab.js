@@ -740,7 +740,7 @@ function render(){
         dot.className='fdot';
         if(preview[j]?.url){
           const img=document.createElement('img');
-          try{const host=new URL(preview[j].url).hostname;img.src='https://www.google.com/s2/favicons?domain='+host+'&sz=64';}catch{img.src='';}
+          try{const host=new URL(preview[j].url).hostname;WebCache.bind(img,'https://www.google.com/s2/favicons?domain='+host+'&sz=64');}catch{img.src='';}
           img.style.cssText='width:20px;height:20px;border-radius:3px;object-fit:contain;';
           img.onerror=()=>{img.remove();dot.textContent='🌐';};
           dot.appendChild(img);
@@ -767,10 +767,10 @@ function render(){
         try {
           const host = new URL(app.url).hostname;
 
-          img.src =
-            'https://www.google.com/s2/favicons?domain=' +
-            host +
-            '&sz=128';
+          WebCache.bind(
+            img,
+            'https://www.google.com/s2/favicons?domain=' + host + '&sz=128'
+          );
         } catch {
           img.src = '';
         }
@@ -872,11 +872,12 @@ function openFolder(i){
   const grid=document.getElementById('folderGrid');
   grid.innerHTML=f.items.map((a,j)=>`
     <div class="fapp" draggable="true" ondragstart="event.dataTransfer.setData('folderItemIdx','${j}')" ondblclick="removeFromFolder(${j})" onclick="openShortcut(decodeURIComponent('${encodeURIComponent(a.url)}'))">
-      <div class="fapp-icon">${a.icon&&a.icon.length<=2?a.icon:`<img src="https://www.google.com/s2/favicons?domain=${(()=>{try{return new URL(a.url).hostname}catch{return ''}})()}&sz=64" style="width:28px;height:28px;border-radius:6px" onerror="this.parentNode.textContent='🌐'">`}</div>
+      <div class="fapp-icon">${a.icon&&a.icon.length<=2?a.icon:`<img data-web-src="https://www.google.com/s2/favicons?domain=${(()=>{try{return new URL(a.url).hostname}catch{return ''}})()}&sz=64" style="width:28px;height:28px;border-radius:6px" onerror="this.parentNode.textContent='🌐'">`}</div>
       <div class="fapp-name">${a.name}</div>
       <button class="three-dot-btn" onclick="event.stopPropagation();showFolderCtx(event,${j})" style="display:none;">⋮</button>
     </div>
   `).join('');
+  grid.querySelectorAll('img[data-web-src]').forEach(i=>WebCache.bind(i,i.dataset.webSrc));
   document.querySelectorAll('.fapp').forEach(el=>{
     el.addEventListener('mouseenter',()=>el.querySelector('.three-dot-btn').style.display='flex');
     el.addEventListener('mouseleave',()=>el.querySelector('.three-dot-btn').style.display='none');

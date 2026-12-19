@@ -108,7 +108,8 @@ test('Settings has an Isolation page with every container action', () => {
   // Actions are icon buttons now; their names are the hover tooltips.
   for (const label of ['New container', 'Rename container', 'Clear cookies',
                        'Delete data\\u2026', 'Remove container', 'Remove website',
-                       'Move\\u2026', 'Add website', 'View cookies', 'Delete cookie']) {
+                       'Move\\u2026', 'Add website', 'View cookies', 'Delete cookie',
+                       'Edit name and picture', 'Change picture']) {
     assert.ok(isolation.includes(label), 'button: ' + label);
   }
   // Delete and Move let the user choose what is affected.
@@ -118,6 +119,25 @@ test('Settings has an Isolation page with every container action', () => {
   }
   assert.match(cmake, /settings_isolation\.cc/);
   assert.match(cmake, /themed_dialog\.cc/);
+});
+
+test('web pictures are cached for 24 hours, and the new-tab tab uses the app icon', () => {
+  const cache = read('js', 'webcache.js');
+  assert.match(cache, /24 \* 60 \* 60 \* 1000/);
+  assert.match(html, /\.\.\/js\/webcache\.js/);
+  assert.ok(html.indexOf('webcache.js') < html.indexOf('newtab-sync.js'));
+  // Nothing on the page is fetched straight from Google any more.
+  assert.doesNotMatch(page, /\.src\s*=\s*'https:\/\/www\.google\.com\/s2/);
+  assert.doesNotMatch(html, /<img[^>]+src="https:\/\/www\.google\.com\/s2/);
+  assert.match(page, /WebCache\.bind\(/);
+  const pictures = read('c++', 'picture_cache.cc');
+  assert.match(pictures, /kDayTicks/);
+  assert.match(pictures, /favicon\.ico/);
+  assert.match(cmake, /picture_cache\.cc/);
+  assert.match(native, /LoadIconBitmap\(L"appicon\.png"/);
+  assert.match(native, /FaviconCache::Get\(\)\.Store\(/);
+  assert.match(isolation, /FaviconCache::Get\(\)\.Draw\(/);
+  assert.match(isolation, /SaveSquareAvatar\(/);
 });
 
 test('nothing user-facing or internal is still called Parallel', () => {

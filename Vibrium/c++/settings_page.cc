@@ -89,7 +89,7 @@ bool SettingsPage::Create(HWND parent, HINSTANCE instance) {
   AddSection(std::make_unique<IsolationSection>(), L"isolated.png");
   AddSection(std::make_unique<DownloadsSection>(), L"download.png");
   AddSection(std::make_unique<UpdatesSection>(), L"update.png");
-  AddSection(std::make_unique<ConsoleSection>(), L"history.png");
+  AddSection(std::make_unique<ConsoleSection>(), L"console.png");
   AddSection(std::make_unique<AboutSection>(), L"info.png");
 
   Layout();

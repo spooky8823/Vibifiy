@@ -130,6 +130,13 @@ class IsolatedContainers {
     }
   }
 
+  // The container's profile picture (PNG) lives here once the user picked
+  // one; the file's existence is the whole state, so the list format is
+  // unchanged.
+  std::filesystem::path AvatarPath(const std::string& id) const {
+    return ProfileStorage(profileDir_).App() / "avatars" / (id + ".png");
+  }
+
   const IsolatedContainer* Find(const std::string& id) const {
     for (const IsolatedContainer& container : containers_) {
       if (container.id == id) return &container;
@@ -269,6 +276,7 @@ class IsolatedContainers {
     }
 
     std::error_code ec;
+    std::filesystem::remove(AvatarPath(id), ec);
     std::filesystem::remove_all(DataPath(id), ec);
     if (ec || std::filesystem::exists(DataPath(id), ec)) {
       std::ofstream list(DeletedListPath(), std::ios::app | std::ios::binary);

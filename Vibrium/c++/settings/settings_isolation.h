@@ -41,6 +41,8 @@ class IsolationSection final : public SettingsSection {
   enum class View { kContainers, kContainer, kCookies };
   enum class Type {
     kOpenContainer,
+    kEditContainer,
+    kChangePicture,
     kBack,
     kNewContainer,
     kRename,
@@ -57,9 +59,9 @@ class IsolationSection final : public SettingsSection {
     kDeleteCookie,
   };
   // Icons come from <exe>\icons; the three without a file there (plus, trash,
-  // cross) are drawn with GDI.
+  // cross) fall back to GDI drawings if the file is missing.
   enum class Icon {
-    kBack, kRename, kCookies, kClear, kMove, kTrash, kRemove, kPlus,
+    kBack, kRename, kCookies, kClear, kMove, kTrash, kRemove, kPlus, kProfile,
   };
   struct Action {
     Type type = Type::kNewContainer;
@@ -83,6 +85,7 @@ class IsolationSection final : public SettingsSection {
     RECT rect{};
     int hit = 0;  // the whole tile / row
     COLORREF color = 0;
+    std::string id;  // container tiles
     std::wstring title;
     std::wstring sub;
     std::vector<IconButton> icons;
@@ -123,6 +126,9 @@ class IsolationSection final : public SettingsSection {
   // The things the buttons do.
   void NewContainer();
   void Rename(const std::string& id);
+  void EditContainer(const std::string& id);
+  void ChoosePicture(const std::string& id);
+  void RemovePicture(const std::string& id);
   void AddSite(const std::string& id);
   void ClearCookies(const std::string& id, const std::wstring& host);
   void DeleteData(const std::string& id, const std::wstring& host);
