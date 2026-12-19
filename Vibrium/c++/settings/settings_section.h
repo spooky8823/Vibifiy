@@ -47,6 +47,8 @@ class SettingsHost {
   virtual void StartFlashTimer() = 0;
   // Tells the main window the accent colour changed.
   virtual void NotifyAccentChanged(COLORREF color) = 0;
+  // Starts/stops a ~60 Hz timer that calls the active page's OnFrame().
+  virtual void SetFrameTimer(bool /*on*/) {}
   // Tells the open new-tab pages whether shortcuts show their icons.
   virtual void NotifyShortcutIcons(bool /*on*/) {}
   // Repaints the settings window and every sibling window (after an accent
@@ -74,6 +76,8 @@ class SettingsSection {
   virtual void OnHide() {}
   // About twice a second while visible. Repaint only what changed.
   virtual void OnTick() {}
+  // ~60 times a second while the page asked for the frame timer (animations).
+  virtual void OnFrame() {}
   // The Flash() message timed out.
   virtual void OnFlashExpired();
 

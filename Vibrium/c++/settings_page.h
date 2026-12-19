@@ -71,6 +71,7 @@ class SettingsPage final : private SettingsHost {
   void StartFlashTimer() override;
   void NotifyAccentChanged(COLORREF color) override;
   void NotifyShortcutIcons(bool on) override;
+  void SetFrameTimer(bool on) override;
   void RepaintEverything() override;
   void RequestUpdate() override;
 

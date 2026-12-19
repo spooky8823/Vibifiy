@@ -433,6 +433,8 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look,
     } else {
       FillWallpaper(g, r, look, accent);
     }
+    Gdiplus::SolidBrush shade(Gdiplus::Color(look.wallpaper == NewTabLook::Wallpaper::kGradient && look.gradient == 6 ? 0 : 46, 10, 10, 16));
+    g.FillRectangle(&shade, Gdiplus::Rect(r.left, r.top, w, h));
     RestoreDC(hdc, saved);
   }
   {
@@ -446,20 +448,24 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look,
                                look.gradient == 6;
   const COLORREF ink = lightBackground ? RGB(30, 24, 60) : RGB(245, 243, 255);
 
+  // Layout proportions follow the real page at a 520 px tall preview.
+  const double sc = std::clamp(h / 520.0, 0.5, 1.25);
+  auto px = [&](int v) { return static_cast<int>(v * sc + 0.5); };
+
   // Mock search bar.
-  const int barW = w * 56 / 100;
-  const int barH = 30;
-  const RECT bar{r.left + (w - barW) / 2, r.top + h * 24 / 100,
-                 r.left + (w + barW) / 2, r.top + h * 24 / 100 + barH};
+  const int barW = std::min(w * 65 / 100, px(470));
+  const int barH = std::max(24, px(34));
+  const RECT bar{r.left + (w - barW) / 2, r.top + px(105),
+                 r.left + (w + barW) / 2, r.top + px(105) + barH};
   {
     Gdiplus::Graphics g(hdc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     Gdiplus::GraphicsPath pill;
     RoundedPath(&pill, bar, barH / 2);
-    Gdiplus::SolidBrush fill(Rgb(lightBackground ? RGB(255, 255, 255) : RGB(12, 12, 16),
-                                 lightBackground ? 215 : 150));
+    Gdiplus::SolidBrush fill(Rgb(lightBackground ? RGB(255, 255, 255) : RGB(31, 17, 27),
+                                 lightBackground ? 225 : 230));
     g.FillPath(&fill, &pill);
-    Gdiplus::Pen pen(Rgb(accent, 220), 1.5f);
+    Gdiplus::Pen pen(Rgb(accent), 1.5f);
     g.DrawPath(&pen, &pill);
   }
   HGDIOBJ oldFont = SelectObject(hdc, labelFont);
@@ -472,57 +478,57 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look,
   // Shortcuts.
   std::vector<std::wstring> names = look.shortcuts;
   if (names.empty()) names = {L"YouTube", L"GitHub", L"Gmail", L"Reddit", L"Maps", L"Wikipedia"};
-  const int maxTiles = std::max(1, std::min<int>(static_cast<int>(names.size()), look.shortcutIcons ? 6 : 5));
+  const int count = std::max(1, std::min<int>(static_cast<int>(names.size()), 6));
   Gdiplus::Graphics g(hdc);
   g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  const Gdiplus::Color chipFill = Rgb(RGB(255, 255, 255), lightBackground ? 205 : 46);
+  const int bottomEdge = r.bottom - px(65);
   if (look.shortcutIcons) {
-    const int tile = 38, gap = 22;
-    const int total = maxTiles * tile + (maxTiles - 1) * gap;
-    int x = r.left + (w - total) / 2;
-    const int y = r.top + h * 56 / 100;
-    for (int i = 0; i < maxTiles; ++i, x += tile + gap) {
-      const RECT t{x, y, x + tile, y + tile};
-      Gdiplus::GraphicsPath path;
-      RoundedPath(&path, t, 11);
-      Gdiplus::SolidBrush fill(Rgb(lightBackground ? RGB(255, 255, 255) : RGB(255, 255, 255),
-                                   lightBackground ? 200 : 40));
-      g.FillPath(&fill, &path);
+    const int tile = px(44);
+    const int left = r.left + w * 18 / 100;
+    const int span = (r.right - w * 18 / 100) - left;
+    const int top = bottomEdge - tile - px(26);
+    for (int i = 0; i < count; ++i) {
+      const int x = count == 1 ? left + (span - tile) / 2
+                               : left + i * (span - tile) / (count - 1);
+      Gdiplus::SolidBrush fill(chipFill);
+      g.FillEllipse(&fill, x, top, tile, tile);
       Gdiplus::Pen pen(Rgb(accent, 110), 1.0f);
-      g.DrawPath(&pen, &path);
+      g.DrawEllipse(&pen, x, top, tile, tile);
       std::wstring letter(1, static_cast<wchar_t>(towupper(names[static_cast<size_t>(i)][0])));
-      RECT lr = t;
+      RECT lr{x, top, x + tile, top + tile};
       DrawTextW(hdc, letter.c_str(), -1, &lr, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
-      RECT label{x - gap / 2, y + tile + 4, x + tile + gap / 2, y + tile + 22};
+      const int labelW = std::max(tile + 24, span / std::max(1, count));
+      RECT label{x + tile / 2 - labelW / 2, top + tile + px(6), x + tile / 2 + labelW / 2, top + tile + px(26)};
       DrawTextW(hdc, names[static_cast<size_t>(i)].c_str(), -1, &label,
                 DT_SINGLELINE | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
   } else {
     // Text-only chips, side by side.
-    const int chipH = 28, gap = 10;
+    const int chipH = px(32), gap = px(12);
     std::vector<int> widths;
     int total = 0;
-    for (int i = 0; i < maxTiles; ++i) {
+    for (int i = 0; i < std::min(count, 5); ++i) {
       RECT m{0, 0, 0, 0};
       DrawTextW(hdc, names[static_cast<size_t>(i)].c_str(), -1, &m,
                 DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
-      widths.push_back(std::min<int>(m.right - m.left + 26, 110));
+      widths.push_back(std::min<int>(static_cast<int>(m.right - m.left) + px(30), px(130)));
       total += widths.back() + (i ? gap : 0);
     }
     int x = r.left + (w - total) / 2;
-    const int y = r.top + h * 60 / 100;
-    for (int i = 0; i < maxTiles; ++i) {
-      const RECT t{x, y, x + widths[static_cast<size_t>(i)], y + chipH};
+    const int y = bottomEdge - chipH - px(8);
+    for (size_t i = 0; i < widths.size(); ++i) {
+      const RECT t{x, y, x + widths[i], y + chipH};
       Gdiplus::GraphicsPath path;
       RoundedPath(&path, t, chipH / 2);
-      Gdiplus::SolidBrush fill(Rgb(lightBackground ? RGB(255, 255, 255) : RGB(255, 255, 255),
-                                   lightBackground ? 200 : 40));
+      Gdiplus::SolidBrush fill(chipFill);
       g.FillPath(&fill, &path);
       Gdiplus::Pen pen(Rgb(accent, 110), 1.0f);
       g.DrawPath(&pen, &path);
       RECT tr = t;
-      DrawTextW(hdc, names[static_cast<size_t>(i)].c_str(), -1, &tr,
+      DrawTextW(hdc, names[i].c_str(), -1, &tr,
                 DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-      x += widths[static_cast<size_t>(i)] + gap;
+      x += widths[i] + gap;
     }
   }
   SelectObject(hdc, oldFont);

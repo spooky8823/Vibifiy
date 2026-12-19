@@ -1,13 +1,17 @@
 #include "settings/settings_appearance.h"
 
 #include <algorithm>
+using std::min;
+using std::max;
+#include <unknwn.h>
+#include <objidl.h>
+#include <gdiplus.h>
+
 #include <cmath>
 #include <cwchar>
-#include <functional>
-#include <vector>
 
+#include "icon_util.h"
 #include "tabbar.h"
-#include "newtab_preview.h"
 #include "theme.h"
 
 namespace vibrium {
@@ -16,219 +20,111 @@ using namespace settings;
 
 namespace {
 
-// Hit ids.
 constexpr int kHitPalette = 500;  // + palette index
 constexpr int kHitResetAccent = 506;
-constexpr int kHitCustomAccent = 507;
 constexpr int kHitTintUi = 508;
 
 constexpr COLORREF kPaletteColors[6] = {
     RGB(0, 120, 215), RGB(0, 153, 102), RGB(16, 124, 16),
     RGB(232, 90, 35), RGB(190, 70, 160), RGB(100, 100, 110)};
 
-// ---- colour wheel dialog (unchanged from the original settings page) -------
+constexpr double kPillMs = 340.0;
+constexpr double kFadeMs = 280.0;
+constexpr ULONGLONG kPushMs = 33;  // how often the rest of the window follows a drag
 
-struct WheelPickerState {
-  HWND hwnd = nullptr;
-  HWND hexEdit = nullptr;
-  HWND owner = nullptr;
-  COLORREF original = RGB(0,120,215);
-  COLORREF selected = RGB(0,120,215);
-  double hue = 210.0, saturation = 1.0, value = 0.84;
-  bool draggingWheel = false;
-  bool draggingSquare = false;
-  bool done = false;
-  bool accepted = false;
-  std::function<void(COLORREF)> preview;
-};
+double EaseOut(double t) {
+  t = std::clamp(t, 0.0, 1.0);
+  const double u = 1.0 - t;
+  return 1.0 - u * u * u;
+}
 
-COLORREF HsvToColor(double h, double s, double v) {
-  h = std::fmod(h, 360.0);
-  if (h < 0) h += 360.0;
+COLORREF Lerp(COLORREF a, COLORREF b, double t) {
+  auto ch = [&](int x, int y) {
+    return static_cast<int>(std::lround(x + (y - x) * t));
+  };
+  return RGB(ch(GetRValue(a), GetRValue(b)), ch(GetGValue(a), GetGValue(b)),
+             ch(GetBValue(a), GetBValue(b)));
+}
+
+void RgbToHsv(COLORREF c, double* h, double* s, double* v) {
+  const double r = GetRValue(c) / 255.0, g = GetGValue(c) / 255.0,
+               b = GetBValue(c) / 255.0;
+  const double mx = std::max({r, g, b}), mn = std::min({r, g, b});
+  const double d = mx - mn;
+  *v = mx;
+  *s = mx <= 0.0 ? 0.0 : d / mx;
+  if (d > 1e-6) {  // hue is only defined for coloured pixels
+    double hue;
+    if (mx == r) hue = std::fmod((g - b) / d, 6.0);
+    else if (mx == g) hue = (b - r) / d + 2.0;
+    else hue = (r - g) / d + 4.0;
+    hue *= 60.0;
+    if (hue < 0) hue += 360.0;
+    *h = hue;
+  }
+}
+
+COLORREF HsvToRgb(double h, double s, double v) {
+  h = std::fmod(std::max(h, 0.0), 360.0);
   const double c = v * s;
   const double x = c * (1.0 - std::fabs(std::fmod(h / 60.0, 2.0) - 1.0));
   const double m = v - c;
-  double r=0,g=0,b=0;
-  if (h < 60) { r=c; g=x; }
-  else if (h < 120) { r=x; g=c; }
-  else if (h < 180) { g=c; b=x; }
-  else if (h < 240) { g=x; b=c; }
-  else if (h < 300) { r=x; b=c; }
-  else { r=c; b=x; }
-  return RGB(static_cast<BYTE>((r+m)*255.0+0.5),
-            static_cast<BYTE>((g+m)*255.0+0.5),
-            static_cast<BYTE>((b+m)*255.0+0.5));
+  double r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; }
+  else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  auto to8 = [&](double q) { return static_cast<int>(std::lround((q + m) * 255.0)); };
+  return RGB(to8(r), to8(g), to8(b));
 }
 
-void ColorToHsv(COLORREF color, double* h, double* s, double* v) {
-  const double r=GetRValue(color)/255.0, g=GetGValue(color)/255.0,
-               b=GetBValue(color)/255.0;
-  const double mx=std::max({r,g,b}), mn=std::min({r,g,b}), d=mx-mn;
-  *v=mx; *s=mx==0 ? 0 : d/mx; *h=0;
-  if (d==0) return;
-  if (mx==r) *h=60.0*std::fmod((g-b)/d,6.0);
-  else if (mx==g) *h=60.0*((b-r)/d+2.0);
-  else *h=60.0*((r-g)/d+4.0);
-  if (*h<0) *h+=360.0;
+Gdiplus::Color Rgb(COLORREF c, BYTE a = 255) {
+  return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c));
 }
 
-std::wstring ColorHex(COLORREF c) {
-  wchar_t text[8]{};
-  swprintf_s(text,L"#%02X%02X%02X",GetRValue(c),GetGValue(c),GetBValue(c));
-  return text;
+void RoundedPath(Gdiplus::GraphicsPath* path, const RECT& r, int radius) {
+  const int d = radius * 2;
+  path->AddArc(r.left, r.top, d, d, 180, 90);
+  path->AddArc(r.right - d - 1, r.top, d, d, 270, 90);
+  path->AddArc(r.right - d - 1, r.bottom - d - 1, d, d, 0, 90);
+  path->AddArc(r.left, r.bottom - d - 1, d, d, 90, 90);
+  path->CloseFigure();
 }
 
-bool ParseColorHex(const std::wstring& input, COLORREF* color) {
-  std::wstring text=Trim(input);
-  if (!text.empty() && text[0]==L'#') text.erase(0,1);
-  if (text.size()!=6) return false;
-  for (wchar_t ch:text) if (!((ch>=L'0'&&ch<=L'9')||(ch>=L'a'&&ch<=L'f')||(ch>=L'A'&&ch<=L'F'))) return false;
-  unsigned int rgb=0;
-  if (swscanf_s(text.c_str(),L"%x",&rgb)!=1) return false;
-  *color=RGB((rgb>>16)&255,(rgb>>8)&255,rgb&255);
-  return true;
-}
+int Width(const RECT& r) { return static_cast<int>(r.right - r.left); }
+int Height(const RECT& r) { return static_cast<int>(r.bottom - r.top); }
 
-void WheelPickerUpdate(WheelPickerState* state, bool updateEdit=true) {
-  state->selected=HsvToColor(state->hue,state->saturation,state->value);
-  if (updateEdit && state->hexEdit) SetWindowTextW(state->hexEdit,ColorHex(state->selected).c_str());
-  InvalidateRect(state->hwnd,nullptr,FALSE);
-  if (state->preview) state->preview(state->selected);
+int TextWidth(HDC hdc, HFONT font, const wchar_t* text) {
+  HGDIOBJ old = SelectObject(hdc, font);
+  SIZE size{};
+  GetTextExtentPoint32W(hdc, text, static_cast<int>(wcslen(text)), &size);
+  SelectObject(hdc, old);
+  return size.cx;
 }
-
-void WheelPickerSetPoint(WheelPickerState* state,int x,int y,bool wheel) {
-  if (wheel) {
-    const double dx=x-160.0, dy=y-160.0;
-    state->hue=std::atan2(dy,dx)*180.0/3.14159265358979323846+90.0;
-    if (state->hue<0) state->hue+=360.0;
-  } else {
-    state->saturation=std::clamp((x-110.0)/100.0,0.0,1.0);
-    state->value=1.0-std::clamp((y-110.0)/100.0,0.0,1.0);
-  }
-  WheelPickerUpdate(state);
-}
-
-void WheelPickerPaint(HDC hdc, WheelPickerState* state) {
-  RECT client{}; GetClientRect(state->hwnd,&client);
-  HBRUSH bg=CreateSolidBrush(RGB(24,24,28)); FillRect(hdc,&client,bg); DeleteObject(bg);
-  const int w=320,h=320;
-  std::vector<DWORD> pixels(static_cast<size_t>(w*h),0);
-  BITMAPINFO bmi{}; bmi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-  bmi.bmiHeader.biWidth=w; bmi.bmiHeader.biHeight=-h;
-  bmi.bmiHeader.biPlanes=1; bmi.bmiHeader.biBitCount=32;
-  bmi.bmiHeader.biCompression=BI_RGB;
-  for(int py=0;py<h;++py) for(int px=0;px<w;++px) {
-    const double dx=px-160.0,dy=py-160.0,dist=std::sqrt(dx*dx+dy*dy);
-    COLORREF c=RGB(24,24,28);
-    if(dist>=126.0 && dist<=153.0) {
-      double hue=std::atan2(dy,dx)*180.0/3.14159265358979323846+90.0;
-      c=HsvToColor(hue,1.0,1.0);
-    } else if(px>=110 && px<210 && py>=110 && py<210) {
-      const double sat=(px-110)/100.0, val=1.0-(py-110)/100.0;
-      c=HsvToColor(state->hue,sat,val);
-    }
-    pixels[static_cast<size_t>(py*w+px)]=0xff000000u|(GetRValue(c)<<16)|(GetGValue(c)<<8)|GetBValue(c);
-  }
-  SetDIBitsToDevice(hdc,18,18,w,h,0,0,0,h,pixels.data(),&bmi,DIB_RGB_COLORS);
-  // Selection markers: white ring on the hue band and outlined marker in SV square.
-  const double angle=(state->hue-90.0)*3.14159265358979323846/180.0;
-  const int hx=18+160+static_cast<int>(139*cos(angle));
-  const int hy=18+160+static_cast<int>(139*sin(angle));
-  HPEN white=CreatePen(PS_SOLID,3,RGB(255,255,255)); HGDIOBJ old=SelectObject(hdc,white);
-  HGDIOBJ oldBrush=SelectObject(hdc,GetStockObject(NULL_BRUSH));
-  Ellipse(hdc,hx-8,hy-8,hx+8,hy+8);
-  Ellipse(hdc,18+110+static_cast<int>(state->saturation*100)-7,
-          18+110+static_cast<int>((1.0-state->value)*100)-7,
-          18+110+static_cast<int>(state->saturation*100)+7,
-          18+110+static_cast<int>((1.0-state->value)*100)+7);
-  SelectObject(hdc,oldBrush); SelectObject(hdc,old); DeleteObject(white);
-  HBRUSH swatch=CreateSolidBrush(state->selected);
-  RECT preview{370,80,480,190}; FillRound(hdc,preview,18,state->selected,RGB(75,75,82));
-  DeleteObject(swatch);
-  static HFONT titleFont=MakeFont(20,FW_SEMIBOLD,L"Segoe UI");
-  static HFONT labelFont=MakeFont(12,FW_NORMAL,L"Segoe UI");
-  static HFONT smallFont=MakeFont(13,FW_NORMAL,L"Segoe UI");
-  DrawLabel(hdc,L"Choose accent colour",RECT{360,28,510,62},titleFont,RGB(245,245,250),DT_SINGLELINE|DT_VCENTER|DT_LEFT);
-  DrawLabel(hdc,L"HEX",RECT{365,215,405,245},smallFont,RGB(170,170,182),DT_SINGLELINE|DT_VCENTER|DT_LEFT);
-  DrawLabel(hdc,L"Drag the wheel for hue, then the square for shade.",RECT{360,255,515,305},labelFont,RGB(170,170,182),DT_WORDBREAK|DT_LEFT);
-}
-
-LRESULT CALLBACK WheelPickerProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
-  auto* state=reinterpret_cast<WheelPickerState*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
-  if(msg==WM_NCCREATE) {
-    auto* cs=reinterpret_cast<CREATESTRUCTW*>(lp); state=static_cast<WheelPickerState*>(cs->lpCreateParams);
-    state->hwnd=hwnd; SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(state));
-  }
-  if(!state) return DefWindowProcW(hwnd,msg,wp,lp);
-  switch(msg) {
-    case WM_CREATE:
-      state->hexEdit=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",ColorHex(state->selected).c_str(),
-        WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,405,215,100,28,hwnd,reinterpret_cast<HMENU>(10),GetModuleHandleW(nullptr),nullptr);
-      CreateWindowW(L"BUTTON",L"Cancel",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,365,345,90,36,hwnd,reinterpret_cast<HMENU>(2),GetModuleHandleW(nullptr),nullptr);
-      CreateWindowW(L"BUTTON",L"Apply",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,465,345,90,36,hwnd,reinterpret_cast<HMENU>(1),GetModuleHandleW(nullptr),nullptr);
-      return 0;
-    case WM_PAINT: { PAINTSTRUCT ps{}; HDC dc=BeginPaint(hwnd,&ps); WheelPickerPaint(dc,state); EndPaint(hwnd,&ps); return 0; }
-    case WM_LBUTTONDOWN: {
-      int x=MouseX(lp)-18,y=MouseY(lp)-18;
-      const double d=sqrt((x-160.0)*(x-160.0)+(y-160.0)*(y-160.0));
-      if(d>=118&&d<=160) {state->draggingWheel=true;SetCapture(hwnd);WheelPickerSetPoint(state,x,y,true);}
-      else if(x>=100&&x<=220&&y>=100&&y<=220) {state->draggingSquare=true;SetCapture(hwnd);WheelPickerSetPoint(state,x,y,false);}
-      return 0;
-    }
-    case WM_MOUSEMOVE:
-      if(state->draggingWheel) WheelPickerSetPoint(state,MouseX(lp)-18,MouseY(lp)-18,true);
-      else if(state->draggingSquare) WheelPickerSetPoint(state,MouseX(lp)-18,MouseY(lp)-18,false);
-      return 0;
-    case WM_LBUTTONUP:
-      state->draggingWheel=state->draggingSquare=false;ReleaseCapture();return 0;
-    case WM_COMMAND:
-      if(LOWORD(wp)==10&&HIWORD(wp)==EN_CHANGE) {
-        wchar_t text[32]{};GetWindowTextW(state->hexEdit,text,32);COLORREF c{};
-        if(ParseColorHex(text,&c)){state->selected=c;ColorToHsv(c,&state->hue,&state->saturation,&state->value);InvalidateRect(hwnd,nullptr,FALSE);if(state->preview)state->preview(c);}
-      } else if(LOWORD(wp)==1||LOWORD(wp)==2) {
-        state->accepted=LOWORD(wp)==1;state->done=true;DestroyWindow(hwnd);
-      }
-      return 0;
-    case WM_CLOSE: state->done=true;state->accepted=false;DestroyWindow(hwnd);return 0;
-    case WM_DESTROY: return 0;
-  }
-  return DefWindowProcW(hwnd,msg,wp,lp);
-}
-
-bool ShowModernColorWheel(HWND owner,COLORREF initial,std::function<void(COLORREF)> preview,COLORREF* result) {
-  static bool registered=false;
-  HINSTANCE instance=GetModuleHandleW(nullptr);
-  if(!registered) {
-    WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=WheelPickerProc;wc.hInstance=instance;
-    wc.lpszClassName=L"VibriumModernColorWheel";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    wc.hbrBackground=nullptr;
-    if(!RegisterClassExW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
-    registered=true;
-  }
-  WheelPickerState state{};state.owner=owner;state.original=initial;state.selected=initial;state.preview=std::move(preview);
-  ColorToHsv(initial,&state.hue,&state.saturation,&state.value);
-  HWND hwnd=CreateWindowExW(WS_EX_DLGMODALFRAME,L"VibriumModernColorWheel",L"Vibrium · Accent colour",
-    WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_VISIBLE, CW_USEDEFAULT,CW_USEDEFAULT,590,435,owner,nullptr,instance,&state);
-  if(!hwnd)return false;
-  RECT wr{};GetWindowRect(hwnd,&wr);int width=wr.right-wr.left,height=wr.bottom-wr.top;
-  int x=(GetSystemMetrics(SM_CXSCREEN)-width)/2,y=(GetSystemMetrics(SM_CYSCREEN)-height)/2;
-  SetWindowPos(hwnd,nullptr,x,y,0,0,SWP_NOSIZE|SWP_NOZORDER);
-  EnableWindow(owner,FALSE);SetForegroundWindow(hwnd);
-  MSG msg{};
-  while(!state.done&&GetMessageW(&msg,nullptr,0,0)>0) {
-    if(!IsDialogMessageW(hwnd,&msg)){TranslateMessage(&msg);DispatchMessageW(&msg);}
-  }
-  EnableWindow(owner,TRUE);SetForegroundWindow(owner);
-  if(state.accepted){*result=state.selected;return true;}
-  return false;
-}
-
 
 }  // namespace
 
+std::filesystem::path AppearanceSection::ProfileRoot() { return Theme::profileDirectory; }
+
+// ---- Showing / hiding --------------------------------------------------------
+
 void AppearanceSection::OnShow(bool /*page_opened*/) {
-  look_ = ReadNewTabLook(Theme::profileDirectory);
+  look_ = ReadNewTabLook(ProfileRoot());
+  pillPlaced_ = false;  // the pill appears under the current tab without sliding
+  SyncPickerFromAccent();
   Arrange();
+}
+
+void AppearanceSection::OnHide() {
+  if (fading_) {  // finish instantly so the saved accent is what was chosen
+    fading_ = false;
+    if (fadeIsReset_) Theme::ResetAccent(); else Theme::SetAccent(fadeTo_);
+    PushNow();
+  }
+  if (drag_ != Drag::kNone) CaptureLost();
+  host_->SetFrameTimer(false);
 }
 
 void AppearanceSection::Layout(const RECT& area) {
@@ -237,52 +133,103 @@ void AppearanceSection::Layout(const RECT& area) {
   Arrange();
 }
 
-// Places everything for the current width and tab, and registers the clicks.
+// ---- Layout --------------------------------------------------------------------
+
 void AppearanceSection::Arrange() {
-  if (width_ <= 0) return;
+  if (width_ <= 0 || !host_) return;
   hits_.Clear();
   const PageFrame frame = MakePageFrame(width_);
-  const int cx = frame.cx;
+  const SettingsFonts& f = fonts();
   title_ = frame.title;
   subtitle_ = frame.subtitle;
+  const int mid = frame.cx + frame.cw / 2;
 
-  // Wallpaper preview on top, then the page's own navigation bar.
-  const int previewW = std::min(frame.cw, 720);
-  preview_ = RECT{cx, 100, cx + previewW, 100 + 200};
-  const int navTop = preview_.bottom + 16;
-  const int pillW = 130, pillH = 36, pillGap = 8;
+  // Navigation pill, centred.
+  HDC dc = GetDC(host_->window());
+  const wchar_t* navNames[2] = {L"Colours", L"New Tab"};
+  const wchar_t* optNames[2] = {L"New Tab Page with Icons", L"New Tab Page without Icons"};
+  int navW[2], optW[2];
   for (int i = 0; i < 2; ++i) {
-    nav_[i] = RECT{cx + i * (pillW + pillGap), navTop,
-                   cx + i * (pillW + pillGap) + pillW, navTop + pillH};
-    hits_.Add(nav_[i], kHitNav + i);
+    navW[i] = TextWidth(dc, f.ui, navNames[i]) + 50;
+    optW[i] = TextWidth(dc, f.ui, optNames[i]);
   }
-  const int top = navTop + pillH + 22;
+  ReleaseDC(host_->window(), dc);
+  const int inner = navW[0] + navW[1] + 6;
+  const int navTop = subtitle_.bottom + 22;
+  navBox_ = RECT{mid - (inner + 12) / 2, navTop, mid + (inner + 12) / 2, navTop + 48};
+  int x = navBox_.left + 6;
+  for (int i = 0; i < 2; ++i) {
+    navButton_[i] = RECT{x, navBox_.top + 6, x + navW[i], navBox_.bottom - 6};
+    hits_.Add(navButton_[i], kHitNav + i);
+    x += navW[i] + 6;
+  }
+  pillToX_ = navButton_[tab_].left;
+  pillToW_ = navButton_[tab_].right - navButton_[tab_].left;
+  if (!pillPlaced_) {
+    pillX_ = pillToX_;
+    pillW_ = pillToW_;
+    pillPlaced_ = true;
+    pillMoving_ = false;
+  }
 
-  if (tab_ == 0) {
-    const int swatch = 48;
+  const int below = navBox_.bottom + 22;
+  if (tab_ == 1) {
+    const int total = optW[0] + optW[1] + 34;
+    int ox = mid - total / 2;
+    for (int i = 0; i < 2; ++i) {
+      option_[i] = RECT{ox, below, ox + optW[i], below + 32};
+      hits_.Add(RECT{option_[i].left - 6, option_[i].top, option_[i].right + 6, option_[i].bottom},
+                kHitOption + i);
+      ox += optW[i] + 34;
+    }
+    const int previewTop = below + 32 + 16;
+    const int pw = std::min(frame.cw, 900);
+    const int availableH = height_ - previewTop - 28;
+    const int ph = std::min(540, std::max(240, availableH));
+    preview_ = RECT{mid - pw / 2, previewTop, mid + pw / 2, previewTop + ph};
+  } else {
+    const int colW = std::min(frame.cw, 860);
+    const int left = mid - colW / 2;
+    const int swatch = 56;
+    const int gap = 16;
     for (int i = 0; i < 6; ++i) {
-      const int left = cx + i * (swatch + 14);
-      palette_[i] = RECT{left, top, left + swatch, top + swatch};
+      const int sx = left + i * (swatch + gap);
+      palette_[i] = RECT{sx, below, sx + swatch, below + swatch};
       hits_.Add(palette_[i], kHitPalette + i);
     }
-    const int buttons = top + swatch + 36;
-    resetAccentRect_ = RECT{cx, buttons, cx + 190, buttons + 40};
-    customAccentRect_ = RECT{cx + 204, buttons, cx + 394, buttons + 40};
-    hits_.Add(resetAccentRect_, kHitResetAccent);
-    hits_.Add(customAccentRect_, kHitCustomAccent);
-
-    const int rowWidth = std::min(frame.cw, 560);
-    tintRow_ = RECT{cx, buttons + 58, cx + rowWidth, buttons + 58 + 72};
-    tintToggle_ = RECT{tintRow_.right - 22 - 48, tintRow_.top + 23,
-                       tintRow_.right - 22, tintRow_.top + 23 + 26};
+    // Picker card.
+    const int cardTop = below + swatch + 40;
+    svW_ = std::min(360, std::max(220, colW - 330));
+    svH_ = 200;
+    picker_ = RECT{left, cardTop, left + colW, cardTop + svH_ + 40};
+    sv_ = RECT{picker_.left + 20, picker_.top + 20, picker_.left + 20 + svW_, picker_.top + 20 + svH_};
+    hue_ = RECT{sv_.right + 16, sv_.top, sv_.right + 16 + 28, sv_.bottom};
+    hits_.Add(sv_, kHitSv);
+    hits_.Add(hue_, kHitHue);
+    const int sideLeft = hue_.right + 28;
+    chip_ = RECT{sideLeft, sv_.top, sideLeft + 72, sv_.top + 72};
+    hexRect_ = RECT{chip_.right + 16, sv_.top + 6, picker_.right - 20, sv_.top + 66};
+    resetRect_ = RECT{sideLeft, sv_.bottom - 40, std::min<int>(sideLeft + 190, static_cast<int>(picker_.right) - 20), sv_.bottom};
+    hits_.Add(resetRect_, kHitResetAccent);
+    const int rowW = std::min(colW, 560);
+    tintRow_ = RECT{left, picker_.bottom + 18, left + rowW, picker_.bottom + 18 + 72};
+    tintToggle_ = RECT{tintRow_.right - 22 - 48, tintRow_.top + 23, tintRow_.right - 22, tintRow_.top + 49};
     hits_.Add(tintRow_, kHitTintUi);
-  } else {
-    const int cardW = std::min((frame.cw - 16) / 2, 280);
-    for (int i = 0; i < 2; ++i) {
-      choice_[i] = RECT{cx + i * (cardW + 16), top, cx + i * (cardW + 16) + cardW, top + 112};
-      hits_.Add(choice_[i], kHitIconsOn + i);
-    }
   }
+}
+
+// ---- Behaviour ------------------------------------------------------------------
+
+void AppearanceSection::SelectTab(int tab) {
+  if (tab == tab_) return;
+  tab_ = tab;
+  Arrange();  // sets pillToX_/pillToW_
+  pillFromX_ = pillX_;
+  pillFromW_ = pillW_;
+  pillStart_ = GetTickCount64();
+  pillMoving_ = true;
+  host_->SetFrameTimer(true);
+  RepaintContent();
 }
 
 void AppearanceSection::SetShortcutIcons(bool on) {
@@ -292,17 +239,138 @@ void AppearanceSection::SetShortcutIcons(bool on) {
   RepaintContent();
 }
 
-std::filesystem::path AppearanceSection::ProfileRoot() { return Theme::profileDirectory; }
+COLORREF AppearanceSection::PickerColour() const { return HsvToRgb(h_, s_, v_); }
+
+void AppearanceSection::SyncPickerFromAccent() {
+  double h = h_, s = s_, v = v_;
+  RgbToHsv(Theme::Accent(), &h, &s, &v);
+  h_ = h; s_ = s; v_ = v;
+}
+
+void AppearanceSection::ApplyLive(COLORREF color) {
+  Theme::accent = color;
+  Theme::manual = true;
+  Theme::NotifyPaletteChanged();
+  TabBar::SetAccentColor(color);
+}
+
+void AppearanceSection::PushNow() {
+  lastPush_ = GetTickCount64();
+  pendingPush_ = false;
+  host_->NotifyAccentChanged(Theme::Accent());
+  host_->RepaintEverything();
+}
+
+void AppearanceSection::PushThrottled() {
+  if (GetTickCount64() - lastPush_ >= kPushMs) {
+    PushNow();
+  } else {
+    pendingPush_ = true;  // OnFrame() flushes it
+    host_->SetFrameTimer(true);
+    RepaintContent();
+  }
+}
+
+void AppearanceSection::FadeAccentTo(COLORREF target, bool reset) {
+  fadeFrom_ = Theme::Accent();
+  fadeTo_ = target;
+  fadeIsReset_ = reset;
+  fadeStart_ = GetTickCount64();
+  fading_ = true;
+  host_->SetFrameTimer(true);
+}
+
+void AppearanceSection::StopFrameTimerIfIdle() {
+  if (!pillMoving_ && !fading_ && !pendingPush_) host_->SetFrameTimer(false);
+}
+
+void AppearanceSection::OnFrame() {
+  const ULONGLONG now = GetTickCount64();
+  bool repaint = false;
+  if (pillMoving_) {
+    const double t = static_cast<double>(now - pillStart_) / kPillMs;
+    const double e = EaseOut(t);
+    pillX_ = pillFromX_ + (pillToX_ - pillFromX_) * e;
+    pillW_ = pillFromW_ + (pillToW_ - pillFromW_) * e;
+    if (t >= 1.0) pillMoving_ = false;
+    repaint = true;
+  }
+  if (fading_) {
+    const double t = static_cast<double>(now - fadeStart_) / kFadeMs;
+    if (t >= 1.0) {
+      fading_ = false;
+      if (fadeIsReset_) Theme::ResetAccent(); else Theme::SetAccent(fadeTo_);
+      TabBar::SetAccentColor(Theme::Accent());
+      SyncPickerFromAccent();
+      PushNow();
+    } else {
+      ApplyLive(Lerp(fadeFrom_, fadeTo_, EaseOut(t)));
+      SyncPickerFromAccent();
+      PushThrottled();
+    }
+    repaint = true;
+  }
+  if (pendingPush_ && now - lastPush_ >= kPushMs) PushNow();
+  if (repaint) RepaintContent();
+  StopFrameTimerIfIdle();
+}
+
+void AppearanceSection::UpdateFromMouse(int x, int y) {
+  if (drag_ == Drag::kSv) {
+    s_ = std::clamp(static_cast<double>(x - sv_.left) / std::max(1, Width(sv_) - 1), 0.0, 1.0);
+    v_ = 1.0 - std::clamp(static_cast<double>(y - sv_.top) / std::max(1, Height(sv_) - 1), 0.0, 1.0);
+  } else if (drag_ == Drag::kHue) {
+    h_ = std::clamp(static_cast<double>(y - hue_.top) / std::max(1, Height(hue_) - 1), 0.0, 1.0) * 359.99;
+  } else {
+    return;
+  }
+  ApplyLive(PickerColour());
+  PushThrottled();
+}
+
+bool AppearanceSection::MouseDown(int x, int y) {
+  if (tab_ == 0 && (InRect(sv_, x, y) || InRect(hue_, x, y))) {
+    fading_ = false;  // the user took over
+    drag_ = InRect(sv_, x, y) ? Drag::kSv : Drag::kHue;
+    UpdateFromMouse(x, y);
+    return true;  // capture the mouse: the drag continues outside the control
+  }
+  return SettingsSection::MouseDown(x, y);
+}
+
+void AppearanceSection::MouseMove(int x, int y) {
+  if (drag_ != Drag::kNone) {
+    UpdateFromMouse(x, y);
+    return;
+  }
+  SettingsSection::MouseMove(x, y);
+}
+
+void AppearanceSection::MouseUp(int x, int y) {
+  if (drag_ != Drag::kNone) {
+    UpdateFromMouse(x, y);
+    CaptureLost();
+    return;
+  }
+  SettingsSection::MouseUp(x, y);
+}
+
+void AppearanceSection::CaptureLost() {
+  if (drag_ == Drag::kNone) return;
+  drag_ = Drag::kNone;
+  Theme::SetAccent(PickerColour());  // save the colour that was picked
+  TabBar::SetAccentColor(Theme::Accent());
+  PushNow();
+  RepaintContent();
+}
 
 void AppearanceSection::OnClick(int id) {
   if (id >= kHitNav && id < kHitNav + 2) {
-    tab_ = id - kHitNav;
-    Arrange();
-    RepaintContent();
+    SelectTab(id - kHitNav);
     return;
   }
-  if (id == kHitIconsOn || id == kHitIconsOff) {
-    SetShortcutIcons(id == kHitIconsOn);
+  if (id == kHitOption || id == kHitOption + 1) {
+    SetShortcutIcons(id == kHitOption);
     return;
   }
   if (id == kHitTintUi) {
@@ -312,110 +380,174 @@ void AppearanceSection::OnClick(int id) {
     return;
   }
   if (id >= kHitPalette && id < kHitPalette + 6) {
-    Theme::SetAccent(kPaletteColors[id - kHitPalette]);
-    TabBar::SetAccentColor(Theme::Accent());
-    host_->NotifyAccentChanged(Theme::Accent());
-    host_->RepaintEverything();
+    FadeAccentTo(kPaletteColors[id - kHitPalette], false);
     return;
   }
   if (id == kHitResetAccent) {
-    Theme::ResetAccent();
-    TabBar::SetAccentColor(Theme::Accent());
-    host_->NotifyAccentChanged(Theme::Accent());
-    host_->RepaintEverything();
+    FadeAccentTo(Theme::ProfileDefaultAccent(), true);
     return;
   }
-  if (id == kHitCustomAccent) {
-    const COLORREF previous = Theme::Accent();
-    auto preview = [this](COLORREF color) {
-      Theme::accent = color;
-      Theme::manual = true;
-      Theme::NotifyPaletteChanged();
-      TabBar::SetAccentColor(color);
-      host_->NotifyAccentChanged(color);
-      host_->RepaintEverything();
-    };
-    COLORREF chosen = previous;
-    if (ShowModernColorWheel(host_->window(), previous, preview, &chosen)) {
-      Theme::SetAccent(chosen);
-      preview(chosen);
-    } else {
-      Theme::SetAccent(previous);
-      preview(previous);
+}
+
+// ---- Painting ---------------------------------------------------------------------
+
+void AppearanceSection::BuildSvPixels() {
+  const int w = std::max(1, Width(sv_));
+  const int h = std::max(1, Height(sv_));
+  if (svHue_ == h_ && svW_ == w && svH_ == h && !svPixels_.empty()) return;
+  svW_ = w;
+  svH_ = h;
+  svHue_ = h_;
+  svPixels_.resize(static_cast<size_t>(w) * h);
+  for (int y = 0; y < h; ++y) {
+    const double v = 1.0 - static_cast<double>(y) / std::max(1, h - 1);
+    for (int x = 0; x < w; ++x) {
+      const double s = static_cast<double>(x) / std::max(1, w - 1);
+      const COLORREF c = HsvToRgb(h_, s, v);
+      svPixels_[static_cast<size_t>(y) * w + x] =
+          0xFF000000u | (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c);
     }
-    return;
   }
 }
 
 void AppearanceSection::Paint(HDC hdc) {
   const SettingsFonts& f = fonts();
+  const COLORREF accent = Theme::Accent();
+  EnsureGdiplus();
   DrawLabel(hdc, L"Appearance", title_, f.title, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
   DrawLabel(hdc, L"Make Vibrium look like yours. The preview is your new-tab page.", subtitle_, f.ui, kMuted,
             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 
-  DrawNewTabPreview(hdc, preview_, look_, Theme::Accent(), f.label);
-
-  // Navigation bar of this page.
-  const wchar_t* navNames[2] = {L"Colours", L"Shortcuts"};
+  // Pill navigation with its sliding highlight.
+  {
+    Gdiplus::Graphics g(hdc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    Gdiplus::GraphicsPath box;
+    RoundedPath(&box, navBox_, (navBox_.bottom - navBox_.top) / 2);
+    Gdiplus::SolidBrush fill(Rgb(Theme::Mix(kBg, accent, 10)));
+    g.FillPath(&fill, &box);
+    Gdiplus::Pen pen(Rgb(Theme::Mix(kBg, accent, 25)), 1.0f);
+    g.DrawPath(&pen, &box);
+    const RECT pill{static_cast<LONG>(std::lround(pillX_)), navBox_.top + 6,
+                    static_cast<LONG>(std::lround(pillX_ + pillW_)), navBox_.bottom - 6};
+    Gdiplus::GraphicsPath pillPath;
+    RoundedPath(&pillPath, pill, (pill.bottom - pill.top) / 2);
+    Gdiplus::SolidBrush glow(Rgb(accent, 70));
+    g.FillPath(&glow, &pillPath);
+    Gdiplus::SolidBrush pillFill(Rgb(accent));
+    g.FillPath(&pillFill, &pillPath);
+  }
+  const wchar_t* navNames[2] = {L"Colours", L"New Tab"};
   for (int i = 0; i < 2; ++i) {
     const bool active = tab_ == i;
     const bool hover = hoverId_ == kHitNav + i;
-    FillRound(hdc, nav_[i], 18, active ? Theme::Accent() : (hover ? kSoftStrong : kPanel2),
-              active ? Theme::Accent() : kBorder);
-    DrawLabel(hdc, navNames[i], nav_[i], f.ui, active ? RGB(255, 255, 255) : kText,
+    DrawLabel(hdc, navNames[i], navButton_[i], f.ui, (active || hover) ? RGB(255, 255, 255) : kMuted,
               DT_SINGLELINE | DT_CENTER | DT_VCENTER);
   }
 
-  if (tab_ == 0) {
-    const wchar_t* names[6] = {L"Blue", L"Teal", L"Green", L"Orange", L"Pink", L"Graphite"};
-    for (int i = 0; i < 6; ++i) {
-      const bool selected = Theme::Accent() == kPaletteColors[i];
-      FillRound(hdc, palette_[i], 12, kPaletteColors[i], selected ? kText : kBorderStrong, selected ? 3 : 1);
-      RECT label{palette_[i].left - 8, palette_[i].bottom + 6, palette_[i].right + 8, palette_[i].bottom + 28};
-      DrawLabel(hdc, names[i], label, f.ui, kText, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
-    }
-    FillRound(hdc, resetAccentRect_, 12, hoverId_ == kHitResetAccent ? kSoftStrong : kPanel3, kBorderStrong);
-    DrawLabel(hdc, L"Reset to default", resetAccentRect_, f.ui, kText, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
-    FillRound(hdc, customAccentRect_, 12, Theme::Accent(), Theme::Accent());
-    DrawLabel(hdc, L"Custom colour...", customAccentRect_, f.ui, RGB(255, 255, 255), DT_SINGLELINE | DT_CENTER | DT_VCENTER);
-
-    FillRound(hdc, tintRow_, 14, kPanel, kBorder);
-    DrawLabel(hdc, L"Tint the interface with the accent colour",
-              RECT{tintRow_.left + 22, tintRow_.top + 12, tintToggle_.left - 16, tintRow_.top + 36},
-              f.ui, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-    DrawLabel(hdc, L"Toolbar, address bar, settings and dialogs use a dark shade of your accent instead of black.",
-              RECT{tintRow_.left + 22, tintRow_.top + 38, tintToggle_.left - 16, tintRow_.top + 60},
-              f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-    DrawToggle(hdc, tintToggle_, Theme::TintUi(), hoverId_ == kHitTintUi);
-  } else {
-    struct Choice { const wchar_t* title; const wchar_t* text; bool icons; };
-    const Choice choices[2] = {
-        {L"With icons", L"Rounded icons above each shortcut's name.", true},
-        {L"Without icons", L"Just the names, as compact chips.", false}};
+  if (tab_ == 1) {
+    const wchar_t* optNames[2] = {L"New Tab Page with Icons", L"New Tab Page without Icons"};
     for (int i = 0; i < 2; ++i) {
-      const bool selected = look_.shortcutIcons == choices[i].icons;
-      const bool hover = hoverId_ == kHitIconsOn + i;
-      const RECT& c = choice_[i];
-      FillRound(hdc, c, 14, hover ? kPanel2 : kPanel, selected ? Theme::Accent() : kBorder, selected ? 2 : 1);
-      DrawLabel(hdc, choices[i].title, RECT{c.left + 20, c.top + 16, c.right - 52, c.top + 42},
-                f.ui, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-      DrawLabel(hdc, choices[i].text, RECT{c.left + 20, c.top + 46, c.right - 20, c.bottom - 14},
-                f.label, kMuted, DT_WORDBREAK | DT_LEFT | DT_TOP);
-      if (selected) {  // a check mark in the corner
-        const int x = c.right - 34, y = c.top + 22;
-        HPEN pen = CreatePen(PS_SOLID, 3, Theme::Accent());
-        HGDIOBJ old = SelectObject(hdc, pen);
-        MoveToEx(hdc, x, y + 8, nullptr);
-        LineTo(hdc, x + 6, y + 14);
-        LineTo(hdc, x + 18, y);
-        SelectObject(hdc, old);
-        DeleteObject(pen);
+      const bool active = look_.shortcutIcons == (i == 0);
+      const bool hover = hoverId_ == kHitOption + i;
+      DrawLabel(hdc, optNames[i], option_[i], f.ui, (active || hover) ? RGB(255, 255, 255) : kMuted,
+                DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+      if (active || hover) {
+        const RECT line{option_[i].left, option_[i].bottom - 2, option_[i].right, option_[i].bottom};
+        HBRUSH b = CreateSolidBrush(active ? accent : Theme::Mix(kBg, accent, 60));
+        FillRect(hdc, &line, b);
+        DeleteObject(b);
       }
     }
-    DrawLabel(hdc, L"Applies to every new tab, in every container. Open new tabs change straight away.",
-              RECT{choice_[0].left, choice_[0].bottom + 16, choice_[1].right, choice_[0].bottom + 44},
-              f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    DrawNewTabPreview(hdc, preview_, look_, accent, f.label);
+    return;
   }
+
+  // ---- Colours ----
+  const wchar_t* names[6] = {L"Blue", L"Teal", L"Green", L"Orange", L"Pink", L"Graphite"};
+  for (int i = 0; i < 6; ++i) {
+    const bool selected = accent == kPaletteColors[i];
+    const bool hover = hoverId_ == kHitPalette + i;
+    RECT r = palette_[i];
+    if (hover && !selected) OffsetRect(&r, 0, -2);
+    FillRound(hdc, r, 12, kPaletteColors[i], selected ? RGB(255, 255, 255) : kBorderStrong, selected ? 3 : 1);
+    RECT label{palette_[i].left - 8, palette_[i].bottom + 6, palette_[i].right + 8, palette_[i].bottom + 28};
+    DrawLabel(hdc, names[i], label, f.ui, kText, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+  }
+
+  // Picker card.
+  FillRound(hdc, picker_, 14, kPanel, kBorder);
+  BuildSvPixels();
+  if (huePixels_.empty() || hueH_ != Height(hue_) || hueW_ != Width(hue_)) {
+    hueW_ = std::max(1, Width(hue_));
+    hueH_ = std::max(1, Height(hue_));
+    huePixels_.resize(static_cast<size_t>(hueW_) * hueH_);
+    for (int y = 0; y < hueH_; ++y) {
+      const COLORREF c = HsvToRgb(359.99 * y / std::max(1, hueH_ - 1), 1.0, 1.0);
+      const uint32_t px = 0xFF000000u | (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c);
+      for (int x = 0; x < hueW_; ++x) huePixels_[static_cast<size_t>(y) * hueW_ + x] = px;
+    }
+  }
+  {
+    Gdiplus::Graphics g(hdc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    {
+      Gdiplus::Bitmap bmp(svW_, svH_, svW_ * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(svPixels_.data()));
+      Gdiplus::GraphicsPath clip;
+      RoundedPath(&clip, sv_, 10);
+      g.SetClip(&clip);
+      g.DrawImage(&bmp, Gdiplus::Rect(sv_.left, sv_.top, svW_, svH_));
+      g.ResetClip();
+      Gdiplus::Pen edge(Rgb(kBorderStrong), 1.0f);
+      g.DrawPath(&edge, &clip);
+    }
+    {
+      Gdiplus::Bitmap bmp(hueW_, hueH_, hueW_ * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(huePixels_.data()));
+      Gdiplus::GraphicsPath clip;
+      RoundedPath(&clip, hue_, 10);
+      g.SetClip(&clip);
+      g.DrawImage(&bmp, Gdiplus::Rect(hue_.left, hue_.top, hueW_, hueH_));
+      g.ResetClip();
+      Gdiplus::Pen edge(Rgb(kBorderStrong), 1.0f);
+      g.DrawPath(&edge, &clip);
+    }
+    // Markers.
+    const float mx = static_cast<float>(sv_.left + s_ * (sv_.right - sv_.left - 1));
+    const float my = static_cast<float>(sv_.top + (1.0 - v_) * (sv_.bottom - sv_.top - 1));
+    Gdiplus::Pen dark(Gdiplus::Color(200, 0, 0, 0), 4.0f);
+    Gdiplus::Pen white(Gdiplus::Color(255, 255, 255, 255), 2.0f);
+    g.DrawEllipse(&dark, mx - 8, my - 8, 16.0f, 16.0f);
+    g.DrawEllipse(&white, mx - 8, my - 8, 16.0f, 16.0f);
+    const float hy = static_cast<float>(hue_.top + h_ / 359.99 * (hue_.bottom - hue_.top - 1));
+    Gdiplus::Pen hdark(Gdiplus::Color(200, 0, 0, 0), 4.0f);
+    g.DrawRectangle(&hdark, static_cast<float>(hue_.left - 2), hy - 4.0f, static_cast<float>(hue_.right - hue_.left + 3), 8.0f);
+    g.DrawRectangle(&white, static_cast<float>(hue_.left - 2), hy - 4.0f, static_cast<float>(hue_.right - hue_.left + 3), 8.0f);
+  }
+  // Current colour and its values.
+  FillRound(hdc, chip_, 16, accent, kBorderStrong);
+  wchar_t hex[32], rgb[48];
+  swprintf_s(hex, L"#%02X%02X%02X", GetRValue(accent), GetGValue(accent), GetBValue(accent));
+  swprintf_s(rgb, L"RGB  %d, %d, %d", GetRValue(accent), GetGValue(accent), GetBValue(accent));
+  DrawLabel(hdc, hex, RECT{hexRect_.left, hexRect_.top, hexRect_.right, hexRect_.top + 30}, f.brand, kText,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+  DrawLabel(hdc, rgb, RECT{hexRect_.left, hexRect_.top + 32, hexRect_.right, hexRect_.top + 56}, f.label, kMuted,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+  DrawLabel(hdc, L"Drag in the square and strip to pick any colour.",
+            RECT{chip_.left, chip_.bottom + 16, picker_.right - 20, chip_.bottom + 64}, f.label, kMuted,
+            DT_WORDBREAK | DT_LEFT | DT_TOP);
+  FillRound(hdc, resetRect_, 10, hoverId_ == kHitResetAccent ? kSoftStrong : kPanel3, kBorderStrong);
+  DrawLabel(hdc, L"Reset to default", resetRect_, f.ui, kText, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+
+  // Tint row.
+  FillRound(hdc, tintRow_, 14, kPanel, kBorder);
+  DrawLabel(hdc, L"Tint the interface with the accent colour",
+            RECT{tintRow_.left + 22, tintRow_.top + 12, tintToggle_.left - 16, tintRow_.top + 36},
+            f.ui, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+  DrawLabel(hdc, L"Toolbar, address bar, settings and dialogs use a dark shade of your accent instead of black.",
+            RECT{tintRow_.left + 22, tintRow_.top + 38, tintToggle_.left - 16, tintRow_.top + 60},
+            f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+  DrawToggle(hdc, tintToggle_, Theme::TintUi(), hoverId_ == kHitTintUi);
 }
 
 }  // namespace vibrium

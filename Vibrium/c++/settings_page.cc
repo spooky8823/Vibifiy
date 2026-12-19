@@ -24,6 +24,8 @@ constexpr wchar_t kClassName[] = L"VibriumSettingsPage";
 
 constexpr UINT_PTR kRefreshTimer = 1;
 constexpr UINT_PTR kFlashTimer = 2;
+constexpr UINT_PTR kFrameTimer = 3;
+constexpr UINT kFrameMs = 16;
 constexpr UINT kRefreshMs = 500;
 constexpr UINT kFlashMs = 3500;
 
@@ -123,6 +125,7 @@ void SettingsPage::Hide() {
   visible_ = false;
   KillTimer(hwnd_, kRefreshTimer);
   KillTimer(hwnd_, kFlashTimer);
+  KillTimer(hwnd_, kFrameTimer);
   if (Active()) Active()->OnHide();
   ShowWindow(hwnd_, SW_HIDE);
 }
@@ -206,6 +209,12 @@ void SettingsPage::StartFlashTimer() {
 
 void SettingsPage::NotifyAccentChanged(COLORREF color) {
   if (onThemeChanged_) onThemeChanged_(color);
+}
+
+void SettingsPage::SetFrameTimer(bool on) {
+  if (!hwnd_) return;
+  if (on) SetTimer(hwnd_, kFrameTimer, kFrameMs, nullptr);
+  else KillTimer(hwnd_, kFrameTimer);
 }
 
 void SettingsPage::NotifyShortcutIcons(bool on) {
@@ -356,6 +365,8 @@ LRESULT SettingsPage::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
     case WM_TIMER:
       if (wParam == kRefreshTimer) {
         if (Active()) Active()->OnTick();
+      } else if (wParam == kFrameTimer) {
+        if (Active()) Active()->OnFrame();
       } else if (wParam == kFlashTimer) {
         KillTimer(hwnd_, kFlashTimer);
         if (Active()) Active()->OnFlashExpired();

@@ -149,6 +149,10 @@ test('Appearance can tint the whole interface with the accent colour', () => {
   assert.match(theme, /inline COLORREF Tinted\(/);
   assert.match(appearance, /Tint the interface with the accent colour/);
   assert.match(appearance, /Theme::SetTintUi\(/);
+  // The picker is on the page itself and follows the mouse while dragging.
+  assert.match(appearance, /void AppearanceSection::MouseMove/);
+  assert.match(appearance, /FadeAccentTo\(/);
+  assert.doesNotMatch(appearance, /Custom colour/);
   // The palette is recomputed from the accent, not fixed constants.
   assert.match(common, /inline COLORREF kBg\b/);
   assert.match(common, /RefreshPalette/);
@@ -160,8 +164,8 @@ test('Appearance previews the new tab and can show shortcuts without icons', () 
   const newtab = read('js', 'newtab.js');
   const css = read('css', 'newtab.css');
   assert.match(appearance, /DrawNewTabPreview\(/);
-  assert.match(appearance, /With icons/);
-  assert.match(appearance, /Without icons/);
+  assert.match(appearance, /New Tab Page with Icons/);
+  assert.match(appearance, /New Tab Page without Icons/);
   assert.match(appearance, /WriteShortcutIcons\(/);
   assert.match(preview, /shortcutIcons/);
   assert.match(cmake, /newtab_preview\.cc/);
