@@ -37,7 +37,6 @@ Our goal is simple:
 
 ## <img src="https://github.com/spooky8823/Vibifiy/blob/main/vibifiy.jpeg?raw=true" width="22" align="center"> What We Build
 
-- AI-powered developer tools
 - Desktop applications
 - Open source libraries
 - Command-line utilities
@@ -61,7 +60,7 @@ Vibifiy is intentionally broad. We build software that solves problems, explores
 
 We choose technologies based on the needs of each project.
 
-From systems programming with Rust and C++ to web technologies, desktop frameworks, scripting, and AI tooling, the goal is not to force every project into the same stack.
+From systems programming with Rust and C++ to web technologies, desktop frameworks, and scripting, the goal is not to force every project into the same stack.
 
 The right tool should serve the software, not the other way around.
 
@@ -101,7 +100,7 @@ An open-source AI coding assistant focused on developer productivity and transpa
 
 VibiClaw is being developed as a desktop application with a focus on permission-aware AI workflows, giving developers useful AI assistance while keeping them in control of what the software can access and do.
 
-**Status:** Active development
+**Status:** Paused development
 
 **Source:** [![VibiClaw](https://alive-readme-buttons.spookyminecraftgamer.workers.dev/btn.svg?text=VibiClaw&bg=9c57bc&fg=ffffff&icon=github&style=pill&fill=gradient&anim=pulse)](./VibiClaw/)
 
@@ -113,7 +112,7 @@ A privacy-focused password and secure information manager designed around local 
 
 VibiPass is built around the idea that sensitive information should remain under the user's control rather than being unnecessarily dependent on external services.
 
-**Status:** Active development
+**Status:** Finished development
 
 **Source:** [![VibiPass](https://alive-readme-buttons.spookyminecraftgamer.workers.dev/btn.svg?text=VibiPass&bg=9c57bc&fg=ffffff&icon=github&style=pill&fill=gradient&anim=pulse)](./VibiPass/)
 
