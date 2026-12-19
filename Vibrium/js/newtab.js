@@ -17,6 +17,19 @@
 })();
 
 
+// Shortcuts with or without their icons (chosen in Settings > Appearance).
+function applyShortcutIcons() {
+  document.body.classList.toggle(
+    'no-shortcut-icons',
+    localStorage.getItem('shortcutIcons') === '0'
+  );
+}
+window.vibriumSetShortcutIcons = function (on) {
+  localStorage.setItem('shortcutIcons', on ? '1' : '0');
+  applyShortcutIcons();
+};
+applyShortcutIcons();
+
 let clockType = localStorage.getItem('clockType') || 'classic';
 const clockWrapper = document.querySelector('.clock-wrapper');
 const clockText = document.getElementById('clockText');

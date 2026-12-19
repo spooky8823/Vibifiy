@@ -174,11 +174,11 @@ constexpr int kTabBarHeight = 46;
 constexpr int kTabBarClientOverlap = 9;
 constexpr int kCaptionButtonsWidth = 138;
 constexpr int kSearchBarTop = kTabBarHeight + 1;
-constexpr int kSearchBarHeight = 47;  // was 52: 5px thinner
+constexpr int kSearchBarHeight = 44;  // the pill now fills the bar (was 47, 52 before that)
 constexpr int kBrowserTop = kSearchBarTop + kSearchBarHeight;
 // Exact gap, in pixels, between the bottom edge of the tab strip and the top
 // edge of the address pill.
-constexpr int kTabToAddressGap = 5;
+constexpr int kTabToAddressGap = 2;
 // The address pill is drawn this many pixels inside the search bar window
 // (must match kOuterPadding in searchengine.cc).
 constexpr int kAddressPillInset = 1;
@@ -1255,6 +1255,21 @@ public:
                 // the newest build and starts Vibrium again.
                 RequestClose();
             });
+            settingsPage_->SetOnShortcutIconsChanged([this](bool on) {
+                // Open new-tab pages switch at once (and save the choice into
+                // the shared newtab.json through their own sync); pages opened
+                // later read the value WriteShortcutIcons() stored.
+                const wchar_t* script = on
+                    ? L"window.vibriumSetShortcutIcons&&window.vibriumSetShortcutIcons(true);"
+                    : L"window.vibriumSetShortcutIcons&&window.vibriumSetShortcutIcons(false);";
+                for (auto& tab : tabs_) {
+                    if (!tab.browser) continue;
+                    CefRefPtr<CefFrame> frame = tab.browser->GetMainFrame();
+                    if (frame && NewTabStateQueryHandler::IsNewTabPage(frame->GetURL().ToWString())) {
+                        frame->ExecuteJavaScript(script, frame->GetURL(), 0);
+                    }
+                }
+            });
             settingsPage_->SetOnThemeChanged([this](COLORREF color) {
                 wchar_t script[128]{};
                 swprintf_s(script, L"document.documentElement.style.setProperty('--vibrium-accent', '#%02X%02X%02X');",
@@ -1267,7 +1282,10 @@ public:
                 ApplyTitleBarTheme();
                 UpdateWindowIcon();
                 if (tabBar_) InvalidateRect(tabBar_->GetHandle(), nullptr, TRUE);
-                if (searchBar_) InvalidateRect(searchBar_->GetHandle(), nullptr, TRUE);
+                if (searchBar_) {
+                    searchBar_->RefreshColours();
+                    InvalidateRect(searchBar_->GetHandle(), nullptr, TRUE);
+                }
             });
         }
 

@@ -27,9 +27,11 @@ constexpr wchar_t kSearchEngineClass[] =
 
 constexpr int kAddressControlId = 1001;
 
-constexpr COLORREF kBackground = RGB(18, 18, 20);
-constexpr COLORREF kPillColor = RGB(35, 35, 39);
-constexpr COLORREF kPillBorder = RGB(68, 68, 74);
+// Toolbar colours: neutral dark, or a shade of the accent when Settings >
+// Appearance > "Tint the interface" is on. Same shades as the settings page.
+inline COLORREF Background() { return vibrium::Theme::Tinted(RGB(18, 18, 20), 18); }
+inline COLORREF PillColor() { return vibrium::Theme::Tinted(RGB(35, 35, 39), 30); }
+inline COLORREF PillBorder() { return vibrium::Theme::Tinted(RGB(68, 68, 74), 48); }
 constexpr COLORREF kTextColor = RGB(245, 245, 247);
 constexpr COLORREF kPlaceholderColor = RGB(155, 155, 162);
 
@@ -48,7 +50,7 @@ constexpr int kEditRightPadding = 1;
 // Settings (gear) button, to the right of the address pill.
 constexpr int kGearAreaWidth = 52;
 constexpr int kGearSize = 32;
-constexpr COLORREF kGearHoverFill = RGB(52, 52, 58);
+inline COLORREF GearHoverFill() { return vibrium::Theme::Tinted(RGB(52, 52, 58), 40); }
 
 constexpr int kNavIconSize = 22;     // back / home / forward PNGs
 constexpr int kReloadIconSize = 16;  // refresh.png is 16x16: draw it 1:1
@@ -172,7 +174,7 @@ bool SearchEngine::Create(
     width_ = width;
     height_ = height;
 
-    editBrush_ = CreateSolidBrush(kPillColor);
+    editBrush_ = CreateSolidBrush(PillColor());
 
     font_ = CreateFontW(
         18, 0, 0, 0,
@@ -369,7 +371,7 @@ void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
         SelectObject(hdc, fill);
         const POINT tri[3] = {{cx, cy - 8}, {cx + 8, cy + 7}, {cx - 8, cy + 7}};
         Polygon(hdc, tri, 3);
-        HPEN mark = CreatePen(PS_SOLID, 2, kPillColor);
+        HPEN mark = CreatePen(PS_SOLID, 2, PillColor());
         SelectObject(hdc, mark);
         MoveToEx(hdc, cx, cy - 3, nullptr);
         LineTo(hdc, cx, cy + 2);
@@ -747,6 +749,12 @@ void SearchEngine::SetDownloadIndicator(bool visible, int progress) {
     InvalidateRect(hwnd_, nullptr, layoutChanged ? TRUE : FALSE);
 }
 
+void SearchEngine::RefreshColours() {
+    if (editBrush_) DeleteObject(editBrush_);
+    editBrush_ = CreateSolidBrush(PillColor());
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
 HWND SearchEngine::GetHandle() const {
     return hwnd_;
 }
@@ -755,7 +763,7 @@ void SearchEngine::Paint(HDC hdc) {
     RECT client{};
     GetClientRect(hwnd_, &client);
 
-    HBRUSH background = CreateSolidBrush(kBackground);
+    HBRUSH background = CreateSolidBrush(Background());
     FillRect(hdc, &client, background);
     DeleteObject(background);
 
@@ -771,11 +779,11 @@ void SearchEngine::Paint(HDC hdc) {
         client.bottom - kOuterPadding
     };
 
-    HBRUSH pillBrush = CreateSolidBrush(kPillColor);
+    HBRUSH pillBrush = CreateSolidBrush(PillColor());
     HPEN pillPen = CreatePen(
         PS_SOLID,
         editFocused_ ? 2 : 1,
-        editFocused_ ? vibrium::Theme::Accent() : kPillBorder);
+        editFocused_ ? vibrium::Theme::Accent() : PillBorder());
 
     HGDIOBJ oldBrush = SelectObject(hdc, pillBrush);
     HGDIOBJ oldPen = SelectObject(hdc, pillPen);
@@ -878,8 +886,8 @@ void SearchEngine::Paint(HDC hdc) {
     if (chipWidth_ > 0) {
         const RECT chip = ChipRect(client);
         const bool lit = chipHot_ || chipOpen_;
-        HBRUSH chipBrush = CreateSolidBrush(lit ? kGearHoverFill : kPillColor);
-        HPEN chipPen = CreatePen(PS_SOLID, 1, kPillBorder);
+        HBRUSH chipBrush = CreateSolidBrush(lit ? GearHoverFill() : PillColor());
+        HPEN chipPen = CreatePen(PS_SOLID, 1, PillBorder());
         HGDIOBJ oldBrush = SelectObject(hdc, chipBrush);
         HGDIOBJ oldPen = SelectObject(hdc, chipPen);
         RoundRect(hdc, chip.left, chip.top, chip.right, chip.bottom,
@@ -949,7 +957,7 @@ void SearchEngine::ShowMoreMenu() {
     if (!menu) return;
 
     // Dark background behind the (owner-drawn) item.
-    HBRUSH background = CreateSolidBrush(kPillColor);
+    HBRUSH background = CreateSolidBrush(PillColor());
     MENUINFO info{};
     info.cbSize = sizeof(info);
     info.fMask = MIM_BACKGROUND;
@@ -1044,7 +1052,7 @@ int SearchEngine::ShowIsolatedMenu(
     HMENU menu = CreatePopupMenu();
     if (!menu) return -1;
 
-    HBRUSH background = CreateSolidBrush(kPillColor);
+    HBRUSH background = CreateSolidBrush(PillColor());
     MENUINFO info{};
     info.cbSize = sizeof(info);
     info.fMask = MIM_BACKGROUND;
@@ -1195,7 +1203,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
         HDC editDC = reinterpret_cast<HDC>(wParam);
 
         SetTextColor(editDC, kTextColor);
-        SetBkColor(editDC, kPillColor);
+        SetBkColor(editDC, PillColor());
 
         return reinterpret_cast<LRESULT>(self->editBrush_);
     }
@@ -1241,7 +1249,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
             const bool selected =
                 (item->itemState & ODS_SELECTED) != 0 &&
                 (item->itemState & ODS_GRAYED) == 0;
-            HBRUSH fill = CreateSolidBrush(selected ? kGearHoverFill : kPillColor);
+            HBRUSH fill = CreateSolidBrush(selected ? GearHoverFill() : PillColor());
             FillRect(item->hDC, &item->rcItem, fill);
             DeleteObject(fill);
             if (!entry) return TRUE;
@@ -1304,7 +1312,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
 
         if (item && item->CtlType == ODT_MENU) {
             const bool selected = (item->itemState & ODS_SELECTED) != 0;
-            HBRUSH fill = CreateSolidBrush(selected ? kGearHoverFill : kPillColor);
+            HBRUSH fill = CreateSolidBrush(selected ? GearHoverFill() : PillColor());
             FillRect(item->hDC, &item->rcItem, fill);
             DeleteObject(fill);
 

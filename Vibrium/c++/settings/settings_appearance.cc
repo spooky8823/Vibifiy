@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "tabbar.h"
+#include "newtab_preview.h"
 #include "theme.h"
 
 namespace vibrium {
@@ -225,37 +226,88 @@ bool ShowModernColorWheel(HWND owner,COLORREF initial,std::function<void(COLORRE
 
 }  // namespace
 
+void AppearanceSection::OnShow(bool /*page_opened*/) {
+  look_ = ReadNewTabLook(Theme::profileDirectory);
+  Arrange();
+}
+
 void AppearanceSection::Layout(const RECT& area) {
   width_ = area.right;
   height_ = area.bottom;
-  hits_.Clear();
+  Arrange();
+}
 
+// Places everything for the current width and tab, and registers the clicks.
+void AppearanceSection::Arrange() {
+  if (width_ <= 0) return;
+  hits_.Clear();
   const PageFrame frame = MakePageFrame(width_);
   const int cx = frame.cx;
   title_ = frame.title;
   subtitle_ = frame.subtitle;
 
-  const int swatch = 48;
-  for (int i = 0; i < 6; ++i) {
-    const int left = cx + i * (swatch + 14);
-    palette_[i] = RECT{left, 142, left + swatch, 142 + swatch};
-    hits_.Add(palette_[i], kHitPalette + i);
+  // Wallpaper preview on top, then the page's own navigation bar.
+  const int previewW = std::min(frame.cw, 720);
+  preview_ = RECT{cx, 100, cx + previewW, 100 + 200};
+  const int navTop = preview_.bottom + 16;
+  const int pillW = 130, pillH = 36, pillGap = 8;
+  for (int i = 0; i < 2; ++i) {
+    nav_[i] = RECT{cx + i * (pillW + pillGap), navTop,
+                   cx + i * (pillW + pillGap) + pillW, navTop + pillH};
+    hits_.Add(nav_[i], kHitNav + i);
   }
-  resetAccentRect_ = RECT{cx, 220, cx + 190, 260};
-  customAccentRect_ = RECT{cx + 204, 220, cx + 394, 260};
-  hits_.Add(resetAccentRect_, kHitResetAccent);
-  hits_.Add(customAccentRect_, kHitCustomAccent);
+  const int top = navTop + pillH + 22;
 
-  const int rowWidth = std::min(frame.cw, 560);
-  tintRow_ = RECT{cx, 336, cx + rowWidth, 336 + 72};
-  tintToggle_ = RECT{tintRow_.right - 22 - 48, tintRow_.top + 23,
-                     tintRow_.right - 22, tintRow_.top + 23 + 26};
-  hits_.Add(tintRow_, kHitTintUi);
+  if (tab_ == 0) {
+    const int swatch = 48;
+    for (int i = 0; i < 6; ++i) {
+      const int left = cx + i * (swatch + 14);
+      palette_[i] = RECT{left, top, left + swatch, top + swatch};
+      hits_.Add(palette_[i], kHitPalette + i);
+    }
+    const int buttons = top + swatch + 36;
+    resetAccentRect_ = RECT{cx, buttons, cx + 190, buttons + 40};
+    customAccentRect_ = RECT{cx + 204, buttons, cx + 394, buttons + 40};
+    hits_.Add(resetAccentRect_, kHitResetAccent);
+    hits_.Add(customAccentRect_, kHitCustomAccent);
+
+    const int rowWidth = std::min(frame.cw, 560);
+    tintRow_ = RECT{cx, buttons + 58, cx + rowWidth, buttons + 58 + 72};
+    tintToggle_ = RECT{tintRow_.right - 22 - 48, tintRow_.top + 23,
+                       tintRow_.right - 22, tintRow_.top + 23 + 26};
+    hits_.Add(tintRow_, kHitTintUi);
+  } else {
+    const int cardW = std::min((frame.cw - 16) / 2, 280);
+    for (int i = 0; i < 2; ++i) {
+      choice_[i] = RECT{cx + i * (cardW + 16), top, cx + i * (cardW + 16) + cardW, top + 112};
+      hits_.Add(choice_[i], kHitIconsOn + i);
+    }
+  }
 }
 
+void AppearanceSection::SetShortcutIcons(bool on) {
+  look_.shortcutIcons = on;
+  WriteShortcutIcons(ProfileRoot(), on);  // for pages opened later
+  host_->NotifyShortcutIcons(on);         // for pages that are open now
+  RepaintContent();
+}
+
+std::filesystem::path AppearanceSection::ProfileRoot() { return Theme::profileDirectory; }
+
 void AppearanceSection::OnClick(int id) {
+  if (id >= kHitNav && id < kHitNav + 2) {
+    tab_ = id - kHitNav;
+    Arrange();
+    RepaintContent();
+    return;
+  }
+  if (id == kHitIconsOn || id == kHitIconsOff) {
+    SetShortcutIcons(id == kHitIconsOn);
+    return;
+  }
   if (id == kHitTintUi) {
     Theme::SetTintUi(!Theme::TintUi());
+    host_->NotifyAccentChanged(Theme::Accent());  // main window re-reads its colours
     host_->RepaintEverything();
     return;
   }
@@ -298,30 +350,72 @@ void AppearanceSection::OnClick(int id) {
 void AppearanceSection::Paint(HDC hdc) {
   const SettingsFonts& f = fonts();
   DrawLabel(hdc, L"Appearance", title_, f.title, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-  DrawLabel(hdc, L"Choose the accent used throughout Vibrium.", subtitle_, f.ui, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-  const wchar_t* names[6] = {L"Blue", L"Teal", L"Green", L"Orange", L"Pink", L"Graphite"};
-  for (int i=0;i<6;++i) {
-    const bool selected = Theme::Accent() == kPaletteColors[i];
-    FillRound(hdc, palette_[i], 12, kPaletteColors[i], selected ? kText : kBorderStrong, selected ? 3 : 1);
-    RECT label{palette_[i].left-8,palette_[i].bottom+8,palette_[i].right+8,palette_[i].bottom+30};
-    DrawLabel(hdc,names[i],label,f.ui,kText,DT_SINGLELINE|DT_CENTER|DT_VCENTER);
-  }
-  FillRound(hdc, resetAccentRect_, 12, kPanel3, kBorderStrong);
-  DrawLabel(hdc, L"Reset to default", resetAccentRect_, f.ui, kText, DT_SINGLELINE|DT_CENTER|DT_VCENTER);
-  FillRound(hdc, customAccentRect_, 12, Theme::Accent(), Theme::Accent());
-  DrawLabel(hdc, L"Custom colour...", customAccentRect_, f.ui, RGB(255,255,255), DT_SINGLELINE|DT_CENTER|DT_VCENTER);
-  std::wstring mode = Theme::IsManual() ? L"Using your saved Vibrium accent" : L"Using Vibrium's default accent. Windows colour settings are ignored.";
-  DrawLabel(hdc, mode, RECT{resetAccentRect_.left, 282, resetAccentRect_.right+260, 310}, f.ui, kMuted, DT_SINGLELINE|DT_VCENTER|DT_LEFT);
+  DrawLabel(hdc, L"Make Vibrium look like yours. The preview is your new-tab page.", subtitle_, f.ui, kMuted,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 
-  // "Tint the interface" switch: one row in its own card.
-  FillRound(hdc, tintRow_, 14, kPanel, kBorder);
-  DrawLabel(hdc, L"Tint the interface with the accent colour",
-            RECT{tintRow_.left + 22, tintRow_.top + 12, tintToggle_.left - 16, tintRow_.top + 36},
-            f.ui, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-  DrawLabel(hdc, L"Settings, dialogs and pages use a dark shade of your accent instead of black and grey.",
-            RECT{tintRow_.left + 22, tintRow_.top + 38, tintToggle_.left - 16, tintRow_.top + 60},
-            f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-  DrawToggle(hdc, tintToggle_, Theme::TintUi(), hoverId_ == kHitTintUi);
+  DrawNewTabPreview(hdc, preview_, look_, Theme::Accent(), f.label);
+
+  // Navigation bar of this page.
+  const wchar_t* navNames[2] = {L"Colours", L"Shortcuts"};
+  for (int i = 0; i < 2; ++i) {
+    const bool active = tab_ == i;
+    const bool hover = hoverId_ == kHitNav + i;
+    FillRound(hdc, nav_[i], 18, active ? Theme::Accent() : (hover ? kSoftStrong : kPanel2),
+              active ? Theme::Accent() : kBorder);
+    DrawLabel(hdc, navNames[i], nav_[i], f.ui, active ? RGB(255, 255, 255) : kText,
+              DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+  }
+
+  if (tab_ == 0) {
+    const wchar_t* names[6] = {L"Blue", L"Teal", L"Green", L"Orange", L"Pink", L"Graphite"};
+    for (int i = 0; i < 6; ++i) {
+      const bool selected = Theme::Accent() == kPaletteColors[i];
+      FillRound(hdc, palette_[i], 12, kPaletteColors[i], selected ? kText : kBorderStrong, selected ? 3 : 1);
+      RECT label{palette_[i].left - 8, palette_[i].bottom + 6, palette_[i].right + 8, palette_[i].bottom + 28};
+      DrawLabel(hdc, names[i], label, f.ui, kText, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+    }
+    FillRound(hdc, resetAccentRect_, 12, hoverId_ == kHitResetAccent ? kSoftStrong : kPanel3, kBorderStrong);
+    DrawLabel(hdc, L"Reset to default", resetAccentRect_, f.ui, kText, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+    FillRound(hdc, customAccentRect_, 12, Theme::Accent(), Theme::Accent());
+    DrawLabel(hdc, L"Custom colour...", customAccentRect_, f.ui, RGB(255, 255, 255), DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+
+    FillRound(hdc, tintRow_, 14, kPanel, kBorder);
+    DrawLabel(hdc, L"Tint the interface with the accent colour",
+              RECT{tintRow_.left + 22, tintRow_.top + 12, tintToggle_.left - 16, tintRow_.top + 36},
+              f.ui, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    DrawLabel(hdc, L"Toolbar, address bar, settings and dialogs use a dark shade of your accent instead of black.",
+              RECT{tintRow_.left + 22, tintRow_.top + 38, tintToggle_.left - 16, tintRow_.top + 60},
+              f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    DrawToggle(hdc, tintToggle_, Theme::TintUi(), hoverId_ == kHitTintUi);
+  } else {
+    struct Choice { const wchar_t* title; const wchar_t* text; bool icons; };
+    const Choice choices[2] = {
+        {L"With icons", L"Rounded icons above each shortcut's name.", true},
+        {L"Without icons", L"Just the names, as compact chips.", false}};
+    for (int i = 0; i < 2; ++i) {
+      const bool selected = look_.shortcutIcons == choices[i].icons;
+      const bool hover = hoverId_ == kHitIconsOn + i;
+      const RECT& c = choice_[i];
+      FillRound(hdc, c, 14, hover ? kPanel2 : kPanel, selected ? Theme::Accent() : kBorder, selected ? 2 : 1);
+      DrawLabel(hdc, choices[i].title, RECT{c.left + 20, c.top + 16, c.right - 52, c.top + 42},
+                f.ui, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+      DrawLabel(hdc, choices[i].text, RECT{c.left + 20, c.top + 46, c.right - 20, c.bottom - 14},
+                f.label, kMuted, DT_WORDBREAK | DT_LEFT | DT_TOP);
+      if (selected) {  // a check mark in the corner
+        const int x = c.right - 34, y = c.top + 22;
+        HPEN pen = CreatePen(PS_SOLID, 3, Theme::Accent());
+        HGDIOBJ old = SelectObject(hdc, pen);
+        MoveToEx(hdc, x, y + 8, nullptr);
+        LineTo(hdc, x + 6, y + 14);
+        LineTo(hdc, x + 18, y);
+        SelectObject(hdc, old);
+        DeleteObject(pen);
+      }
+    }
+    DrawLabel(hdc, L"Applies to every new tab, in every container. Open new tabs change straight away.",
+              RECT{choice_[0].left, choice_[0].bottom + 16, choice_[1].right, choice_[0].bottom + 44},
+              f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+  }
 }
 
 }  // namespace vibrium

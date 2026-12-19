@@ -1272,3 +1272,13 @@ body:not(.dark) .gauge-lbl {
   box-shadow: 0 6px 18px color-mix(in srgb, var(--p) 24%, transparent),
               inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
+
+/* Shortcuts without icons (Settings > Appearance): plain text chips. */
+body.no-shortcut-icons .app-icon,
+body.no-shortcut-icons .folder-icon{display:none;}
+body.no-shortcut-icons .app-item,
+body.no-shortcut-icons .app-add-wrap{
+  flex-direction:row;width:auto;min-width:0;padding:9px 18px;border-radius:999px;
+  background:var(--glass-bg);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);}
+body.no-shortcut-icons .app-nm{width:auto;white-space:nowrap;}
+body.no-shortcut-icons .app-add{width:auto;height:auto;border:0;font-size:20px;}
