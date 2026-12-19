@@ -21,6 +21,8 @@ public:
         int width,
         int height);
 
+    // Re-reads the toolbar colours (accent / "tint the interface" changed).
+    void RefreshColours();
     void Resize(
         int x,
         int y,

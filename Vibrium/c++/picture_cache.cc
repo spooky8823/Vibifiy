@@ -245,6 +245,49 @@ bool DrawPicture(HDC hdc, const std::wstring& key,
 
 void ForgetPicture(const std::wstring& key) { Pictures().erase(key); }
 
+bool StorePictureBytes(const std::wstring& key, const void* data, size_t size) {
+  Pictures().erase(key);
+  if (!data || !size) return false;
+  EnsureGdiplus();
+  IStream* stream = SHCreateMemStream(static_cast<const BYTE*>(data),
+                                      static_cast<UINT>(size));
+  if (!stream) return false;
+  BitmapPtr copy;
+  {
+    Gdiplus::Bitmap source(stream);
+    if (source.GetLastStatus() == Gdiplus::Ok) {
+      copy.reset(source.Clone(0, 0, source.GetWidth(), source.GetHeight(),
+                              PixelFormat32bppPARGB));
+    }
+  }
+  stream->Release();
+  if (!copy || copy->GetLastStatus() != Gdiplus::Ok) return false;
+  Pictures()[key] = std::move(copy);
+  return true;
+}
+
+bool DrawPictureRect(HDC hdc, const std::wstring& key, const RECT& dest) {
+  auto it = Pictures().find(key);
+  if (it == Pictures().end() || !it->second) return false;
+  const int sw = static_cast<int>(it->second->GetWidth());
+  const int sh = static_cast<int>(it->second->GetHeight());
+  const int dw = dest.right - dest.left;
+  const int dh = dest.bottom - dest.top;
+  if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return false;
+  // Largest centred source area with the destination's proportions.
+  int cw = sw, ch = sw * dh / dw;
+  if (ch > sh) {
+    ch = sh;
+    cw = sh * dw / dh;
+  }
+  Gdiplus::Graphics g(hdc);
+  g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+  g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+  g.DrawImage(it->second.get(), Gdiplus::Rect(dest.left, dest.top, dw, dh),
+              (sw - cw) / 2, (sh - ch) / 2, cw, ch, Gdiplus::UnitPixel);
+  return true;
+}
+
 HBITMAP LoadIconBitmap(const wchar_t* name, int size) {
   EnsureGdiplus();
   const std::wstring path = IconFile(name);

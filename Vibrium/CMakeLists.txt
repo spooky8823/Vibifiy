@@ -104,6 +104,8 @@ add_executable(vibrium WIN32
     c++/native_page.cc
     c++/native_page.h
     c++/icon_util.cc
+    c++/newtab_preview.cc
+    c++/newtab_preview.h
     c++/picture_cache.cc
     c++/picture_cache.h
     c++/icon_util.h

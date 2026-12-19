@@ -22,6 +22,11 @@ namespace vibrium {
 bool DrawPicture(HDC hdc, const std::wstring& key,
                  const std::filesystem::path& file, int cx, int cy, int size,
                  bool circle);
+// Decodes in-memory image bytes (any format GDI+ reads) under `key`.
+bool StorePictureBytes(const std::wstring& key, const void* data, size_t size);
+// Draws the picture stored under `key` to fill `dest` (cover-fit, centred,
+// cropped to the rectangle). False if there is no such picture.
+bool DrawPictureRect(HDC hdc, const std::wstring& key, const RECT& dest);
 // Drops the decoded copy so the next draw reads the file again.
 void ForgetPicture(const std::wstring& key);
 

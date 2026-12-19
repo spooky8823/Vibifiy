@@ -47,6 +47,8 @@ class SettingsHost {
   virtual void StartFlashTimer() = 0;
   // Tells the main window the accent colour changed.
   virtual void NotifyAccentChanged(COLORREF color) = 0;
+  // Tells the open new-tab pages whether shortcuts show their icons.
+  virtual void NotifyShortcutIcons(bool /*on*/) {}
   // Repaints the settings window and every sibling window (after an accent
   // change, so the tab strip and address bar pick the new colour up).
   virtual void RepaintEverything() = 0;

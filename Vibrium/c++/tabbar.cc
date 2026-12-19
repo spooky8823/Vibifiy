@@ -1,4 +1,5 @@
 #include "tabbar.h"
+#include "theme.h"
 
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -602,7 +603,11 @@ void TabBar::Paint(HDC hdc) {
     const COLORREF inactiveFill = BlendColor(black, accent, 62);
     const COLORREF glow = GlowColor(accent);
     const COLORREF inactiveEdge = BlendColor(inactiveFill, glow, 50);
-    const COLORREF activeFill = RGB(10, 10, 12);
+    // With "tint the interface" the active tab shares the toolbar's colour so
+    // the two read as one surface.
+    const COLORREF activeFill = vibrium::Theme::TintUi()
+        ? vibrium::Theme::Tinted(RGB(18, 18, 20), 18)
+        : RGB(10, 10, 12);
     const COLORREF foreground = RGB(238, 238, 238);
     const COLORREF glyph = RGB(230, 230, 230);
 

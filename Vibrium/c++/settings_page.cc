@@ -208,6 +208,10 @@ void SettingsPage::NotifyAccentChanged(COLORREF color) {
   if (onThemeChanged_) onThemeChanged_(color);
 }
 
+void SettingsPage::NotifyShortcutIcons(bool on) {
+  if (onShortcutIcons_) onShortcutIcons_(on);
+}
+
 void SettingsPage::RepaintEverything() {
   InvalidateRect(hwnd_, nullptr, FALSE);
   EnumChildWindows(

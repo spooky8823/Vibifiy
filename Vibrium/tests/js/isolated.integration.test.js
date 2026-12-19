@@ -154,6 +154,26 @@ test('Appearance can tint the whole interface with the accent colour', () => {
   assert.match(common, /RefreshPalette/);
 });
 
+test('Appearance previews the new tab and can show shortcuts without icons', () => {
+  const appearance = read('c++', 'settings', 'settings_appearance.cc');
+  const preview = read('c++', 'newtab_preview.cc');
+  const newtab = read('js', 'newtab.js');
+  const css = read('css', 'newtab.css');
+  assert.match(appearance, /DrawNewTabPreview\(/);
+  assert.match(appearance, /With icons/);
+  assert.match(appearance, /Without icons/);
+  assert.match(appearance, /WriteShortcutIcons\(/);
+  assert.match(preview, /shortcutIcons/);
+  assert.match(cmake, /newtab_preview\.cc/);
+  assert.match(newtab, /vibriumSetShortcutIcons/);
+  assert.match(newtab, /shortcutIcons/);
+  assert.match(css, /body\.no-shortcut-icons \.app-icon/);
+  // The toolbar follows the tint, and the pill fills its bar.
+  const search = read('c++', 'searchengine.cc');
+  assert.match(search, /Theme::Tinted\(RGB\(18, 18, 20\), 18\)/);
+  assert.match(search, /void SearchEngine::RefreshColours/);
+});
+
 test('nothing user-facing or internal is still called Parallel', () => {
   const files = [];
   const walk = (dir) => {

@@ -44,6 +44,7 @@ class SettingsPage final : private SettingsHost {
   void SetOnThemeChanged(std::function<void(COLORREF)> callback) { onThemeChanged_ = std::move(callback); }
   // Called after the user confirms "Update Vibrium Browser". The owner starts
   // the updater and closes the browser.
+  void SetOnShortcutIconsChanged(std::function<void(bool)> callback) { onShortcutIcons_ = std::move(callback); }
   void SetOnUpdateRequested(std::function<void()> callback) { onUpdateRequested_ = std::move(callback); }
 
   // Positions the page over `bounds` (parent client coordinates), shows it and
@@ -69,6 +70,7 @@ class SettingsPage final : private SettingsHost {
   void Repaint(const RECT* rect) override;
   void StartFlashTimer() override;
   void NotifyAccentChanged(COLORREF color) override;
+  void NotifyShortcutIcons(bool on) override;
   void RepaintEverything() override;
   void RequestUpdate() override;
 
@@ -119,6 +121,7 @@ class SettingsPage final : private SettingsHost {
 
   std::function<void(COLORREF)> onThemeChanged_;
   std::function<void()> onUpdateRequested_;
+  std::function<void(bool)> onShortcutIcons_;
 };
 
 }  // namespace vibrium
