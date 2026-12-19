@@ -3263,7 +3263,7 @@ private:
             HDC hdc = reinterpret_cast<HDC>(wParam);
             RECT client{};
             GetClientRect(hwnd, &client);
-            HBRUSH contentBrush = CreateSolidBrush(RGB(18, 18, 20));
+            HBRUSH contentBrush = CreateSolidBrush(Theme::Tinted(RGB(18, 18, 20), 18));
             FillRect(hdc, &client, contentBrush);
             DeleteObject(contentBrush);
             return 1;

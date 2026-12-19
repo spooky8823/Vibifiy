@@ -140,6 +140,20 @@ test('web pictures are cached for 24 hours, and the new-tab tab uses the app ico
   assert.match(isolation, /SaveSquareAvatar\(/);
 });
 
+test('Appearance can tint the whole interface with the accent colour', () => {
+  const theme = read('c++', 'theme.h');
+  const appearance = read('c++', 'settings', 'settings_appearance.cc');
+  const common = read('c++', 'settings', 'settings_common.h');
+  assert.match(theme, /SetTintUi/);
+  assert.match(theme, /TintUi/);
+  assert.match(theme, /inline COLORREF Tinted\(/);
+  assert.match(appearance, /Tint the interface with the accent colour/);
+  assert.match(appearance, /Theme::SetTintUi\(/);
+  // The palette is recomputed from the accent, not fixed constants.
+  assert.match(common, /inline COLORREF kBg\b/);
+  assert.match(common, /RefreshPalette/);
+});
+
 test('nothing user-facing or internal is still called Parallel', () => {
   const files = [];
   const walk = (dir) => {

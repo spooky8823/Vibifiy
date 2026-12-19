@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <filesystem>
 #include <string>
+#include <vector>
 #include "profile_storage.h"
 
 namespace vibrium::Theme {
@@ -12,6 +13,15 @@ inline constexpr COLORREF kDefaultAccent = RGB(0, 120, 215);
 inline COLORREF accent = kDefaultAccent;
 inline bool manual = false;
 inline std::filesystem::path profileDirectory;
+// "Tint the interface": panels and backgrounds take a dark shade of the accent
+// instead of neutral black/grey. Pages register a hook that recomputes their
+// palette; it runs whenever the accent or this option changes.
+inline bool tintUi = false;
+inline std::vector<void (*)()> paletteHooks;
+inline void NotifyPaletteChanged() {
+  for (void (*hook)() : paletteHooks) hook();
+}
+inline bool TintUi() { return tintUi; }
 
 inline bool IsSystemDark() {
   HKEY key = nullptr;
@@ -60,6 +70,7 @@ inline std::filesystem::path ProfileThemeFile() {
 }
 inline void SetAccent(COLORREF color) {
   accent = color; manual = true;
+  NotifyPaletteChanged();
   const auto file = ProfileThemeFile();
   if (!file.empty()) {
     WritePrivateProfileStringW(L"Appearance", L"Accent", std::to_wstring(static_cast<DWORD>(color)).c_str(), file.c_str());
@@ -76,6 +87,7 @@ inline void SetAccent(COLORREF color) {
 }
 inline void ResetAccent() {
   accent = ProfileDefaultAccent(); manual = false;
+  NotifyPaletteChanged();
   const auto file = ProfileThemeFile();
   if (!file.empty()) {
     WritePrivateProfileStringW(L"Appearance", L"HasAccent", L"0", file.c_str());
@@ -86,7 +98,39 @@ inline void ResetAccent() {
     RegDeleteValueW(key, L"Accent"); RegCloseKey(key);
   }
 }
-inline void Load() {
+inline void SetTintUi(bool on) {
+  tintUi = on;
+  NotifyPaletteChanged();
+  const auto file = ProfileThemeFile();
+  if (!file.empty()) {
+    WritePrivateProfileStringW(L"Appearance", L"TintUi", on ? L"1" : L"0", file.c_str());
+    return;
+  }
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Vibrium\\Appearance", 0,
+      nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
+    DWORD value = on ? 1 : 0;
+    RegSetValueExW(key, L"TintUi", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(key);
+  }
+}
+inline void LoadImpl() {
+  tintUi = false;
+  {
+    const auto file = ProfileThemeFile();
+    if (!file.empty()) {
+      tintUi = GetPrivateProfileIntW(L"Appearance", L"TintUi", 0, file.c_str()) != 0;
+    } else {
+      HKEY key = nullptr;
+      DWORD value = 0, size = sizeof(value), type = 0;
+      if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Vibrium\\Appearance", 0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(key, L"TintUi", nullptr, &type, reinterpret_cast<BYTE*>(&value), &size) == ERROR_SUCCESS && type == REG_DWORD) {
+          tintUi = value != 0;
+        }
+        RegCloseKey(key);
+      }
+    }
+  }
   const auto file = ProfileThemeFile();
   if (!file.empty()) {
     manual = GetPrivateProfileIntW(L"Appearance", L"HasAccent", 0, file.c_str()) != 0;
@@ -103,10 +147,20 @@ inline void Load() {
   }
   accent = ProfileDefaultAccent(); manual = false;
 }
+inline void Load() {
+  LoadImpl();
+  NotifyPaletteChanged();
+}
 inline COLORREF Mix(COLORREF a, COLORREF b, int amount) {
   const int inv = 100 - amount;
   return RGB((GetRValue(a)*inv + GetRValue(b)*amount)/100,
              (GetGValue(a)*inv + GetGValue(b)*amount)/100,
              (GetBValue(a)*inv + GetBValue(b)*amount)/100);
+}
+// `base` (a neutral dark) with a share of a darkened accent mixed in when the
+// interface tint is on; `base` itself otherwise.
+inline COLORREF Tinted(COLORREF base, int percent) {
+  if (!tintUi) return base;
+  return Mix(base, Mix(accent, RGB(0, 0, 0), 35), percent);
 }
 }

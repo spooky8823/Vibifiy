@@ -12,6 +12,8 @@
 #endif
 #include <windows.h>
 
+#include "theme.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <string>
@@ -20,15 +22,30 @@
 namespace vibrium::settings {
 
 // ---- palette ---------------------------------------------------------------
-inline constexpr COLORREF kBg = RGB(18, 18, 20);
-inline constexpr COLORREF kPanel = RGB(27, 27, 30);
-inline constexpr COLORREF kPanel2 = RGB(35, 35, 39);
-inline constexpr COLORREF kPanel3 = RGB(43, 43, 48);
-inline constexpr COLORREF kLogBg = RGB(14, 14, 16);
-inline constexpr COLORREF kBorder = RGB(52, 52, 57);
-inline constexpr COLORREF kBorderStrong = RGB(72, 72, 78);
-inline constexpr COLORREF kSoft = RGB(48, 48, 54);
-inline constexpr COLORREF kSoftStrong = RGB(58, 58, 64);
+inline COLORREF kBg = RGB(18, 18, 20);
+inline COLORREF kPanel = RGB(27, 27, 30);
+inline COLORREF kPanel2 = RGB(35, 35, 39);
+inline COLORREF kPanel3 = RGB(43, 43, 48);
+inline COLORREF kLogBg = RGB(14, 14, 16);
+inline COLORREF kBorder = RGB(52, 52, 57);
+inline COLORREF kBorderStrong = RGB(72, 72, 78);
+inline COLORREF kSoft = RGB(48, 48, 54);
+inline COLORREF kSoftStrong = RGB(58, 58, 64);
+// Recomputed when the accent or "Tint the interface" changes (see theme.h).
+inline void RefreshPalette() {
+  kBg = Theme::Tinted(RGB(18, 18, 20), 18);
+  kPanel = Theme::Tinted(RGB(27, 27, 30), 24);
+  kPanel2 = Theme::Tinted(RGB(35, 35, 39), 30);
+  kPanel3 = Theme::Tinted(RGB(43, 43, 48), 36);
+  kLogBg = Theme::Tinted(RGB(14, 14, 16), 14);
+  kBorder = Theme::Tinted(RGB(52, 52, 57), 40);
+  kBorderStrong = Theme::Tinted(RGB(72, 72, 78), 48);
+  kSoft = Theme::Tinted(RGB(48, 48, 54), 34);
+  kSoftStrong = Theme::Tinted(RGB(58, 58, 64), 40);
+}
+inline const bool kPaletteHooked =
+    (Theme::paletteHooks.push_back(&RefreshPalette), RefreshPalette(), true);
+
 inline constexpr COLORREF kText = RGB(241, 237, 250);
 inline constexpr COLORREF kMuted = RGB(157, 148, 177);
 inline constexpr COLORREF kGood = RGB(95, 211, 154);

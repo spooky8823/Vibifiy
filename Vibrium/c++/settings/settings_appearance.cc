@@ -19,6 +19,7 @@ namespace {
 constexpr int kHitPalette = 500;  // + palette index
 constexpr int kHitResetAccent = 506;
 constexpr int kHitCustomAccent = 507;
+constexpr int kHitTintUi = 508;
 
 constexpr COLORREF kPaletteColors[6] = {
     RGB(0, 120, 215), RGB(0, 153, 102), RGB(16, 124, 16),
@@ -244,9 +245,20 @@ void AppearanceSection::Layout(const RECT& area) {
   customAccentRect_ = RECT{cx + 204, 220, cx + 394, 260};
   hits_.Add(resetAccentRect_, kHitResetAccent);
   hits_.Add(customAccentRect_, kHitCustomAccent);
+
+  const int rowWidth = std::min(frame.cw, 560);
+  tintRow_ = RECT{cx, 336, cx + rowWidth, 336 + 72};
+  tintToggle_ = RECT{tintRow_.right - 22 - 48, tintRow_.top + 23,
+                     tintRow_.right - 22, tintRow_.top + 23 + 26};
+  hits_.Add(tintRow_, kHitTintUi);
 }
 
 void AppearanceSection::OnClick(int id) {
+  if (id == kHitTintUi) {
+    Theme::SetTintUi(!Theme::TintUi());
+    host_->RepaintEverything();
+    return;
+  }
   if (id >= kHitPalette && id < kHitPalette + 6) {
     Theme::SetAccent(kPaletteColors[id - kHitPalette]);
     TabBar::SetAccentColor(Theme::Accent());
@@ -266,6 +278,7 @@ void AppearanceSection::OnClick(int id) {
     auto preview = [this](COLORREF color) {
       Theme::accent = color;
       Theme::manual = true;
+      Theme::NotifyPaletteChanged();
       TabBar::SetAccentColor(color);
       host_->NotifyAccentChanged(color);
       host_->RepaintEverything();
@@ -299,6 +312,16 @@ void AppearanceSection::Paint(HDC hdc) {
   DrawLabel(hdc, L"Custom colour...", customAccentRect_, f.ui, RGB(255,255,255), DT_SINGLELINE|DT_CENTER|DT_VCENTER);
   std::wstring mode = Theme::IsManual() ? L"Using your saved Vibrium accent" : L"Using Vibrium's default accent. Windows colour settings are ignored.";
   DrawLabel(hdc, mode, RECT{resetAccentRect_.left, 282, resetAccentRect_.right+260, 310}, f.ui, kMuted, DT_SINGLELINE|DT_VCENTER|DT_LEFT);
+
+  // "Tint the interface" switch: one row in its own card.
+  FillRound(hdc, tintRow_, 14, kPanel, kBorder);
+  DrawLabel(hdc, L"Tint the interface with the accent colour",
+            RECT{tintRow_.left + 22, tintRow_.top + 12, tintToggle_.left - 16, tintRow_.top + 36},
+            f.ui, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+  DrawLabel(hdc, L"Settings, dialogs and pages use a dark shade of your accent instead of black and grey.",
+            RECT{tintRow_.left + 22, tintRow_.top + 38, tintToggle_.left - 16, tintRow_.top + 60},
+            f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+  DrawToggle(hdc, tintToggle_, Theme::TintUi(), hoverId_ == kHitTintUi);
 }
 
 }  // namespace vibrium
