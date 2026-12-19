@@ -25,7 +25,7 @@
 
 At **Vibifiy**, we believe software should belong to everyone.
 
-We build modern developer tools, AI-powered applications, desktop software, libraries, and utilities that are open source and developed in public.
+We build modern developer tools, desktop software, libraries, and utilities that are open source and developed in public.
 
 Our projects are designed to be inspected, understood, modified, improved, and shared.
 
