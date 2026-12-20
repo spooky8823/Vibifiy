@@ -21,6 +21,7 @@ using std::max;
 
 #include "icon_util.h"
 #include "picture_cache.h"
+#include "theme.h"
 
 namespace vibrium {
 namespace {
@@ -655,10 +656,13 @@ void RoundedPathF(Gdiplus::GraphicsPath* path, const Gdiplus::RectF& r, float ra
   path->CloseFigure();
 }
 
-// Forces interior pixels opaque (GDI text clears alpha) and applies a smooth
-// anti-aliased rounded-corner alpha mask on a top-down 32bpp PARGB DIB.
-void ApplyOpaqueRoundedAlpha(uint32_t* pixels, int w, int h, float radius) {
+// Forces interior pixels opaque (GDI text clears alpha) and anti-aliases the
+// four rounded corners directly against `bg` so we can blit with fast BitBlt.
+void ApplyRoundedBg(uint32_t* pixels, int w, int h, float radius, COLORREF bg) {
   if (!pixels || w <= 0 || h <= 0) return;
+  const float bgR = static_cast<float>(GetRValue(bg));
+  const float bgG = static_cast<float>(GetGValue(bg));
+  const float bgB = static_cast<float>(GetBValue(bg));
   const float r = std::max(0.0f, std::min(radius, 0.5f * std::min(w, h)));
   const int xLimit = r > 0.0f ? std::min(w, static_cast<int>(std::ceil(r)) + 1) : 0;
   auto maskPixel = [&](uint32_t p, float dx, float dy) -> uint32_t {
@@ -667,11 +671,11 @@ void ApplyOpaqueRoundedAlpha(uint32_t* pixels, int w, int h, float radius) {
     const float dist = std::sqrt(qx * qx + qy * qy) - r;
     if (dist <= -0.5f) return p | 0xFF000000u;
     const float cov = std::clamp(0.5f - dist, 0.0f, 1.0f);
-    const uint32_t a = static_cast<uint32_t>(std::lround(255.0f * cov));
-    const uint32_t red = static_cast<uint32_t>(std::lround(((p >> 16) & 0xFFu) * cov));
-    const uint32_t grn = static_cast<uint32_t>(std::lround(((p >> 8) & 0xFFu) * cov));
-    const uint32_t blu = static_cast<uint32_t>(std::lround((p & 0xFFu) * cov));
-    return (a << 24) | (red << 16) | (grn << 8) | blu;
+    const float inv = 1.0f - cov;
+    const uint32_t red = static_cast<uint32_t>(std::lround(((p >> 16) & 0xFFu) * cov + bgR * inv));
+    const uint32_t grn = static_cast<uint32_t>(std::lround(((p >> 8) & 0xFFu) * cov + bgG * inv));
+    const uint32_t blu = static_cast<uint32_t>(std::lround((p & 0xFFu) * cov + bgB * inv));
+    return 0xFF000000u | (red << 16) | (grn << 8) | blu;
   };
   for (int y = 0; y < h; ++y) {
     uint32_t* row = pixels + static_cast<size_t>(y) * w;
@@ -729,11 +733,7 @@ struct RoundedDib {
     if (!bitmap || w <= 0 || h <= 0) return;
     HDC mem = CreateCompatibleDC(dst);
     HGDIOBJ old = SelectObject(mem, bitmap);
-    BLENDFUNCTION bf{};
-    bf.BlendOp = AC_SRC_OVER;
-    bf.SourceConstantAlpha = 255;
-    bf.AlphaFormat = AC_SRC_ALPHA;
-    AlphaBlend(dst, x, y, w, h, mem, 0, 0, w, h, bf);
+    BitBlt(dst, x, y, w, h, mem, 0, 0, SRCCOPY);
     SelectObject(mem, old);
     DeleteDC(mem);
   }
@@ -745,12 +745,14 @@ struct BgThumbKey {
   int h = 0;
   int radius = 0;
   COLORREF accent = 0;
+  COLORREF bg = 0;
   bool operator<(const BgThumbKey& o) const {
     if (gradient != o.gradient) return gradient < o.gradient;
     if (w != o.w) return w < o.w;
     if (h != o.h) return h < o.h;
     if (radius != o.radius) return radius < o.radius;
-    return accent < o.accent;
+    if (accent != o.accent) return accent < o.accent;
+    return bg < o.bg;
   }
 };
 
@@ -759,6 +761,7 @@ struct PreviewCacheState {
   RoundedDib preview;
   int pw = 0, ph = 0;
   COLORREF pAccent = 0;
+  COLORREF pBg = 0;
   NewTabLook::Wallpaper pWallpaper = NewTabLook::Wallpaper::kAccentWave;
   int pGradient = 0;
   bool pShortcutIcons = true;
@@ -901,7 +904,8 @@ void DrawDefaultBackground(HDC hdc, const RECT& r, const std::string& id,
   const int h = static_cast<int>(r.bottom - r.top);
   if (w <= 0 || h <= 0) return;
   const int grad = GradientNumber(id);
-  const BgThumbKey key{grad, w, h, radius, accent};
+  const COLORREF pageBg = Theme::Tinted(RGB(18, 18, 20), 18);
+  const BgThumbKey key{grad, w, h, radius, accent, pageBg};
   auto& cache = CacheState().bgThumbs;
   auto it = cache.find(key);
   if (it == cache.end()) {
@@ -920,7 +924,7 @@ void DrawDefaultBackground(HDC hdc, const RECT& r, const std::string& id,
       FillBackground(g, RECT{0, 0, w, h}, grad, accent);
     }
     GdiFlush();
-    ApplyOpaqueRoundedAlpha(dib.bits, w, h, static_cast<float>(radius));
+    ApplyRoundedBg(dib.bits, w, h, static_cast<float>(radius), pageBg);
     SelectObject(mem, old);
     DeleteDC(mem);
     it = cache.emplace(key, dib).first;
@@ -936,10 +940,11 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
   SYSTEMTIME now{};
   GetLocalTime(&now);
   const int minuteKey = now.wHour * 60 + now.wMinute;
+  const COLORREF pageBg = Theme::Tinted(RGB(18, 18, 20), 18);
 
   PreviewCacheState& cache = CacheState();
   const bool hit = cache.valid && cache.pw == w && cache.ph == h &&
-                   cache.pAccent == accent &&
+                   cache.pAccent == accent && cache.pBg == pageBg &&
                    cache.pWallpaper == look.wallpaper &&
                    cache.pGradient == look.gradient &&
                    cache.pShortcutIcons == look.shortcutIcons &&
@@ -1133,13 +1138,14 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
     DeleteObject(tiny); DeleteObject(bold13); DeleteObject(nano);
 
     GdiFlush();
-    ApplyOpaqueRoundedAlpha(cache.preview.bits, w, h, 14.0f);
+    ApplyRoundedBg(cache.preview.bits, w, h, 14.0f, pageBg);
     SelectObject(mem, oldBmp);
     DeleteDC(mem);
 
     cache.pw = w;
     cache.ph = h;
     cache.pAccent = accent;
+    cache.pBg = pageBg;
     cache.pWallpaper = look.wallpaper;
     cache.pGradient = look.gradient;
     cache.pShortcutIcons = look.shortcutIcons;

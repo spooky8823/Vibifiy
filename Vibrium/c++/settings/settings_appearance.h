@@ -39,6 +39,7 @@ class AppearanceSection final : public SettingsSection {
   static constexpr int kHitOption = 530;     // + 0 with icons, 1 without
   static constexpr int kHitSv = 540;         // picker: saturation / value
   static constexpr int kHitHue = 541;        // picker: hue
+  static constexpr int kHitTint = 542;       // picker: tint strength (1..100%)
   static constexpr int kHitBgTab = 550;      // + 0 built-in, 1 uploaded
   static constexpr int kHitBgDefault = 560;  // + index of DefaultBackgrounds()
   static constexpr int kHitUpload = 575;
@@ -46,7 +47,7 @@ class AppearanceSection final : public SettingsSection {
   static constexpr int kHitBgSaved = 700;    // + index in look_.saved
   static constexpr int kHitBgDelete = 800;   // + index in look_.saved
 
-  enum class Drag { kNone, kSv, kHue, kScroll };
+  enum class Drag { kNone, kSv, kHue, kTint, kScroll };
 
   void Arrange();
   int AddHit(const RECT& rect, int id);
@@ -81,10 +82,14 @@ class AppearanceSection final : public SettingsSection {
   RECT clip_{};  // the scrolling area under the navigation
   int scrollY_ = 0;
   int contentHeight_ = 0;
+  double scrollPos_ = 0.0;
+  int scrollTargetY_ = 0;
+  bool scrollAnimating_ = false;
+  ULONGLONG scrollLastTick_ = 0;
 
   // Colours tab.
   RECT modeLabel_{}, modeButton_[3]{};
-  RECT picker_{}, sv_{}, hue_{}, chip_{}, hexRect_{}, resetRect_{};
+  RECT picker_{}, sv_{}, hue_{}, tint_{}, tintLabel_{}, tintPct_{}, chip_{}, hexRect_{}, resetRect_{};
   RECT pinnedLabel_{};
   std::vector<RECT> card_;
   // New Tab tab.

@@ -120,10 +120,13 @@ void RoundedPathF(Gdiplus::GraphicsPath* path, const Gdiplus::RectF& r, float ra
   path->CloseFigure();
 }
 
-// Forces interior pixels opaque (GDI text clears alpha) and applies a smooth
-// anti-aliased rounded-corner alpha mask on a top-down 32bpp PARGB DIB.
-void ApplyOpaqueRoundedAlpha(uint32_t* pixels, int w, int h, float radius) {
+// Forces interior pixels opaque (GDI text clears alpha) and anti-aliases the
+// four rounded corners directly against `bg` so we can blit with fast BitBlt.
+void ApplyRoundedBg(uint32_t* pixels, int w, int h, float radius, COLORREF bg) {
   if (!pixels || w <= 0 || h <= 0) return;
+  const float bgR = static_cast<float>(GetRValue(bg));
+  const float bgG = static_cast<float>(GetGValue(bg));
+  const float bgB = static_cast<float>(GetBValue(bg));
   const float r = std::max(0.0f, std::min(radius, 0.5f * std::min(w, h)));
   const int xLimit = r > 0.0f ? std::min(w, static_cast<int>(std::ceil(r)) + 1) : 0;
   auto maskPixel = [&](uint32_t p, float dx, float dy) -> uint32_t {
@@ -132,11 +135,11 @@ void ApplyOpaqueRoundedAlpha(uint32_t* pixels, int w, int h, float radius) {
     const float dist = std::sqrt(qx * qx + qy * qy) - r;
     if (dist <= -0.5f) return p | 0xFF000000u;
     const float cov = std::clamp(0.5f - dist, 0.0f, 1.0f);
-    const uint32_t a = static_cast<uint32_t>(std::lround(255.0f * cov));
-    const uint32_t red = static_cast<uint32_t>(std::lround(((p >> 16) & 0xFFu) * cov));
-    const uint32_t grn = static_cast<uint32_t>(std::lround(((p >> 8) & 0xFFu) * cov));
-    const uint32_t blu = static_cast<uint32_t>(std::lround((p & 0xFFu) * cov));
-    return (a << 24) | (red << 16) | (grn << 8) | blu;
+    const float inv = 1.0f - cov;
+    const uint32_t red = static_cast<uint32_t>(std::lround(((p >> 16) & 0xFFu) * cov + bgR * inv));
+    const uint32_t grn = static_cast<uint32_t>(std::lround(((p >> 8) & 0xFFu) * cov + bgG * inv));
+    const uint32_t blu = static_cast<uint32_t>(std::lround((p & 0xFFu) * cov + bgB * inv));
+    return 0xFF000000u | (red << 16) | (grn << 8) | blu;
   };
   for (int y = 0; y < h; ++y) {
     uint32_t* row = pixels + static_cast<size_t>(y) * w;
@@ -191,39 +194,45 @@ struct RoundedDib {
     h = height;
     return true;
   }
+  void BlitWithDc(HDC dst, HDC mem, int x, int y) const {
+    if (!bitmap || w <= 0 || h <= 0) return;
+    HGDIOBJ old = SelectObject(mem, bitmap);
+    BitBlt(dst, x, y, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old);
+  }
   void Blit(HDC dst, int x, int y) const {
     if (!bitmap || w <= 0 || h <= 0) return;
     HDC mem = CreateCompatibleDC(dst);
-    HGDIOBJ old = SelectObject(mem, bitmap);
-    BLENDFUNCTION bf{};
-    bf.BlendOp = AC_SRC_OVER;
-    bf.SourceConstantAlpha = 255;
-    bf.AlphaFormat = AC_SRC_ALPHA;
-    AlphaBlend(dst, x, y, w, h, mem, 0, 0, w, h, bf);
-    SelectObject(mem, old);
+    BlitWithDc(dst, mem, x, y);
     DeleteDC(mem);
   }
 };
 
 struct CardKey {
   COLORREF accent = 0;
+  COLORREF bg = 0;
   int w = 0;
   int h = 0;
+  int tint = 0;
   bool light = false;
   bool operator<(const CardKey& o) const {
     if (accent != o.accent) return accent < o.accent;
+    if (bg != o.bg) return bg < o.bg;
     if (w != o.w) return w < o.w;
     if (h != o.h) return h < o.h;
+    if (tint != o.tint) return tint < o.tint;
     return light < o.light;
   }
 };
 
 struct CustomThumbKey {
   std::string id;
+  COLORREF bg = 0;
   int w = 0;
   int h = 0;
   bool operator<(const CustomThumbKey& o) const {
     if (id != o.id) return id < o.id;
+    if (bg != o.bg) return bg < o.bg;
     if (w != o.w) return w < o.w;
     return h < o.h;
   }
@@ -234,9 +243,19 @@ struct AppearanceCacheState {
   std::map<CustomThumbKey, RoundedDib> customThumbs;
   RoundedDib svDib;
   double svDibHue = -1.0;
+  COLORREF svDibBg = 0;
   int svDibW = 0;
   int svDibH = 0;
   RoundedDib hueDib;
+  COLORREF hueDibBg = 0;
+  int hueDibW = 0;
+  int hueDibH = 0;
+  RoundedDib tintDib;
+  COLORREF tintDibAccent = 0;
+  COLORREF tintDibBg = 0;
+  bool tintDibLight = false;
+  int tintDibW = 0;
+  int tintDibH = 0;
   void ClearCustomThumbs() {
     for (auto& kv : customThumbs) kv.second.Release();
     customThumbs.clear();
@@ -269,6 +288,9 @@ void AppearanceSection::OnShow(bool /*page_opened*/) {
   ReloadLook();
   pillPlaced_ = false;  // the pill appears under the current tab without sliding
   scrollY_ = 0;
+  scrollPos_ = 0.0;
+  scrollTargetY_ = 0;
+  scrollAnimating_ = false;
   SyncPickerFromAccent();
   Arrange();
 }
@@ -279,7 +301,8 @@ void AppearanceSection::OnHide() {
     if (fadeIsReset_) Theme::ResetAccent(); else Theme::SetAccent(fadeTo_);
     PushNow();
   }
-  if (drag_ == Drag::kSv || drag_ == Drag::kHue) CaptureLost();
+  if (drag_ == Drag::kSv || drag_ == Drag::kHue || drag_ == Drag::kTint) CaptureLost();
+  scrollAnimating_ = false;
   host_->SetFrameTimer(false);
 }
 
@@ -374,15 +397,19 @@ void AppearanceSection::Arrange() {
     }
     y += 54 + 30;
 
-    // Custom colour picker.
-    svW_ = std::min(360, std::max(220, colW - 330));
+    // Custom colour picker + draggable tint strength bar.
+    svW_ = std::min(360, std::max(200, colW - 380));
     svH_ = 200;
-    picker_ = RECT{left, y, left + colW, y + svH_ + 40};
-    sv_ = RECT{picker_.left + 20, picker_.top + 20, picker_.left + 20 + svW_, picker_.top + 20 + svH_};
+    picker_ = RECT{left, y, left + colW, y + svH_ + 50};
+    sv_ = RECT{picker_.left + 20, picker_.top + 25, picker_.left + 20 + svW_, picker_.top + 25 + svH_};
     hue_ = RECT{sv_.right + 16, sv_.top, sv_.right + 16 + 28, sv_.bottom};
+    tint_ = RECT{hue_.right + 16, sv_.top, hue_.right + 16 + 28, sv_.bottom};
+    tintLabel_ = RECT{tint_.left - 12, picker_.top + 4, tint_.right + 12, tint_.top - 3};
+    tintPct_ = RECT{tint_.left - 14, tint_.bottom + 3, tint_.right + 14, picker_.bottom - 4};
     AddHit(sv_, kHitSv);
     AddHit(hue_, kHitHue);
-    const int sideLeft = hue_.right + 28;
+    AddHit(tint_, kHitTint);
+    const int sideLeft = tint_.right + 28;
     chip_ = RECT{sideLeft, sv_.top, sideLeft + 72, sv_.top + 72};
     hexRect_ = RECT{chip_.right + 16, sv_.top + 6, picker_.right - 20, sv_.top + 66};
     resetRect_ = RECT{sideLeft, sv_.bottom - 40, std::min<int>(sideLeft + 190, static_cast<int>(picker_.right) - 20), sv_.bottom};
@@ -467,8 +494,11 @@ void AppearanceSection::Arrange() {
   const int maxScroll = std::max(0, contentHeight_ - viewH);
   if (scrollY_ > maxScroll) {  // content shrank
     scrollY_ = maxScroll;
+    scrollPos_ = static_cast<double>(maxScroll);
+    scrollTargetY_ = std::min(scrollTargetY_, maxScroll);
     Arrange();
   }
+  if (scrollTargetY_ > maxScroll) scrollTargetY_ = maxScroll;
 }
 
 // ---- Scrolling -------------------------------------------------------------------
@@ -490,23 +520,47 @@ void AppearanceSection::ScrollBy(int delta) {
   const int next = std::clamp(scrollY_ + delta, 0, maxScroll);
   if (next == scrollY_) return;
   scrollY_ = next;
+  scrollPos_ = static_cast<double>(next);
+  scrollTargetY_ = next;
+  scrollAnimating_ = false;
   Arrange();
-  RepaintContent();
+  const RECT dirty{0, clip_.top, width_, height_};
+  RepaintRect(dirty);
 }
 
-void AppearanceSection::MouseWheel(int notches) { ScrollBy(-notches * 70); }
+void AppearanceSection::MouseWheel(int notches) {
+  const int view = static_cast<int>(clip_.bottom - clip_.top);
+  const int maxScroll = std::max(0, contentHeight_ - view);
+  const int nextTarget = std::clamp(scrollTargetY_ - notches * 100, 0, maxScroll);
+  if (nextTarget == scrollTargetY_ && !scrollAnimating_) return;
+  scrollTargetY_ = nextTarget;
+  scrollAnimating_ = true;
+  scrollLastTick_ = GetTickCount64();
+  host_->SetFrameTimer(true);
+}
 
 bool AppearanceSection::KeyDown(WPARAM key) {
-  const int page = std::max(60, static_cast<int>(clip_.bottom - clip_.top) - 60);
+  const int view = static_cast<int>(clip_.bottom - clip_.top);
+  const int maxScroll = std::max(0, contentHeight_ - view);
+  const int page = std::max(60, view - 60);
+  int delta = 0;
   switch (key) {
-    case VK_UP: ScrollBy(-60); return true;
-    case VK_DOWN: ScrollBy(60); return true;
-    case VK_PRIOR: ScrollBy(-page); return true;
-    case VK_NEXT: ScrollBy(page); return true;
-    case VK_HOME: ScrollBy(-contentHeight_); return true;
-    case VK_END: ScrollBy(contentHeight_); return true;
+    case VK_UP: delta = -80; break;
+    case VK_DOWN: delta = 80; break;
+    case VK_PRIOR: delta = -page; break;
+    case VK_NEXT: delta = page; break;
+    case VK_HOME: delta = -maxScroll; break;
+    case VK_END: delta = maxScroll; break;
     default: return false;
   }
+  const int nextTarget = std::clamp(scrollTargetY_ + delta, 0, maxScroll);
+  if (nextTarget != scrollTargetY_ || scrollAnimating_) {
+    scrollTargetY_ = nextTarget;
+    scrollAnimating_ = true;
+    scrollLastTick_ = GetTickCount64();
+    host_->SetFrameTimer(true);
+  }
+  return true;
 }
 
 // ---- Behaviour ------------------------------------------------------------------
@@ -515,6 +569,9 @@ void AppearanceSection::SelectTab(int tab) {
   if (tab == tab_) return;
   tab_ = tab;
   scrollY_ = 0;
+  scrollPos_ = 0.0;
+  scrollTargetY_ = 0;
+  scrollAnimating_ = false;
   Arrange();  // sets pillToX_/pillToW_
   pillFromX_ = pillX_;
   pillFromW_ = pillW_;
@@ -652,13 +709,32 @@ void AppearanceSection::FadeAccentTo(COLORREF target, bool reset) {
 }
 
 void AppearanceSection::StopFrameTimerIfIdle() {
-  if (!pillMoving_ && !fading_ && !pendingPush_) host_->SetFrameTimer(false);
+  if (!pillMoving_ && !fading_ && !pendingPush_ && !scrollAnimating_) host_->SetFrameTimer(false);
 }
 
 void AppearanceSection::OnFrame() {
   const ULONGLONG now = GetTickCount64();
   bool repaintAll = false;
   bool repaintPill = false;
+  bool repaintScroll = false;
+  if (scrollAnimating_) {
+    const double diff = scrollTargetY_ - scrollPos_;
+    if (std::fabs(diff) < 0.75) {
+      scrollPos_ = static_cast<double>(scrollTargetY_);
+      scrollAnimating_ = false;
+    } else {
+      const double dt = std::clamp(static_cast<double>(now - scrollLastTick_), 1.0, 50.0);
+      const double k = 1.0 - std::exp(-dt / 45.0);
+      scrollPos_ += diff * k;
+    }
+    scrollLastTick_ = now;
+    const int nextY = static_cast<int>(std::lround(scrollPos_));
+    if (nextY != scrollY_) {
+      scrollY_ = nextY;
+      Arrange();
+      repaintScroll = true;
+    }
+  }
   if (pillMoving_) {
     const double t = static_cast<double>(now - pillStart_) / kPillMs;
     const double e = EaseOut(t);
@@ -687,8 +763,15 @@ void AppearanceSection::OnFrame() {
     InvalidateNewTabPreviewCache();
     repaintAll = true;  // icons arrived
   }
-  if (repaintAll) RepaintContent();
-  else if (repaintPill) RepaintRect(Inflated(navBox_, 4, 4));
+  if (repaintAll) {
+    RepaintContent();
+  } else {
+    if (repaintPill) RepaintRect(Inflated(navBox_, 4, 4));
+    if (repaintScroll) {
+      const RECT dirty{0, clip_.top, width_, height_};
+      RepaintRect(dirty);
+    }
+  }
   StopFrameTimerIfIdle();
 }
 
@@ -696,12 +779,18 @@ void AppearanceSection::UpdateFromMouse(int x, int y) {
   if (drag_ == Drag::kSv) {
     s_ = std::clamp(static_cast<double>(x - sv_.left) / std::max(1, Width(sv_) - 1), 0.0, 1.0);
     v_ = 1.0 - std::clamp(static_cast<double>(y - sv_.top) / std::max(1, Height(sv_) - 1), 0.0, 1.0);
+    ApplyLive(PickerColour());
   } else if (drag_ == Drag::kHue) {
     h_ = std::clamp(static_cast<double>(y - hue_.top) / std::max(1, Height(hue_) - 1), 0.0, 1.0) * 359.99;
+    ApplyLive(PickerColour());
+  } else if (drag_ == Drag::kTint) {
+    const double frac = 1.0 - std::clamp(static_cast<double>(y - tint_.top) / std::max(1, Height(tint_) - 1), 0.0, 1.0);
+    const int strength = std::clamp(static_cast<int>(std::lround(1.0 + frac * 99.0)), 1, 100);
+    Theme::ApplyTintStrengthLive(strength);
+    TabBar::SetAccentColor(Theme::Accent());
   } else {
     return;
   }
-  ApplyLive(PickerColour());
   PushThrottled();
 }
 
@@ -709,13 +798,16 @@ bool AppearanceSection::MouseDown(int x, int y) {
   RECT thumb{};
   if (Thumb(&thumb) && InRect(Inflated(thumb, 4, 0), x, y)) {
     drag_ = Drag::kScroll;
+    scrollAnimating_ = false;
     dragStartY_ = y;
     dragStartScroll_ = scrollY_;
     return true;
   }
-  if (tab_ == 0 && InRect(clip_, x, y) && (InRect(sv_, x, y) || InRect(hue_, x, y))) {
+  if (tab_ == 0 && InRect(clip_, x, y) && (InRect(sv_, x, y) || InRect(hue_, x, y) || InRect(tint_, x, y))) {
     fading_ = false;  // the user took over
-    drag_ = InRect(sv_, x, y) ? Drag::kSv : Drag::kHue;
+    if (InRect(sv_, x, y)) drag_ = Drag::kSv;
+    else if (InRect(hue_, x, y)) drag_ = Drag::kHue;
+    else drag_ = Drag::kTint;
     UpdateFromMouse(x, y);
     return true;  // capture the mouse: the drag continues outside the control
   }
@@ -760,8 +852,13 @@ void AppearanceSection::CaptureLost() {
     return;
   }
   if (drag_ == Drag::kNone) return;
+  const Drag finished = drag_;
   drag_ = Drag::kNone;
-  Theme::SetAccent(PickerColour());  // save the colour that was picked
+  if (finished == Drag::kTint) {
+    Theme::SetTintStrength(Theme::tintStrength);  // save the tint strength
+  } else {
+    Theme::SetAccent(PickerColour());  // save the colour that was picked
+  }
   TabBar::SetAccentColor(Theme::Accent());
   PushNow();
   RepaintContent();
@@ -779,7 +876,10 @@ void AppearanceSection::OnClick(int id) {
   if (id == kHitResetAccent) { FadeAccentTo(Theme::ProfileDefaultAccent(), true); return; }
   if (id == kHitBgTab || id == kHitBgTab + 1) {
     bgTab_ = id - kHitBgTab;
-    scrollY_ = std::min(scrollY_, 0);
+    scrollY_ = 0;
+    scrollPos_ = 0.0;
+    scrollTargetY_ = 0;
+    scrollAnimating_ = false;
     Arrange();
     RepaintContent();
     return;
@@ -818,7 +918,7 @@ void AppearanceSection::PaintMiniBrowser(HDC hdc, const RECT& r, COLORREF acc, b
   const int w = Width(r), h = Height(r);
   if (w <= 0 || h <= 0) return;
 
-  const CardKey key{acc, w, h, light};
+  const CardKey key{acc, kBg, w, h, Theme::tintStrength, light};
   auto& cache = AppearanceCache().cards;
   auto it = cache.find(key);
   if (it == cache.end()) {
@@ -830,7 +930,8 @@ void AppearanceSection::PaintMiniBrowser(HDC hdc, const RECT& r, COLORREF acc, b
     if (!dib.Create(hdc, w, h)) return;
     const COLORREF pageBg = Theme::TintedFor(acc, RGB(18, 18, 20), 18);
     const COLORREF pill = Theme::TintedFor(acc, RGB(35, 35, 39), 30);
-    const COLORREF barBg = Theme::Mix(light ? RGB(240, 240, 244) : RGB(0, 0, 0), acc, light ? 36 : 34);
+    const int barTint = std::clamp(8 + Theme::tintStrength * 58 / 100, 8, 85);
+    const COLORREF barBg = Theme::Mix(light ? RGB(240, 240, 244) : RGB(0, 0, 0), acc, barTint);
     const COLORREF ink = light ? RGB(28, 26, 38) : RGB(238, 238, 238);
     const int stripH = h * 20 / 100;
     const int toolH = h * 17 / 100;
@@ -921,7 +1022,7 @@ void AppearanceSection::PaintMiniBrowser(HDC hdc, const RECT& r, COLORREF acc, b
     DeleteObject(tiny);
 
     GdiFlush();
-    ApplyOpaqueRoundedAlpha(dib.bits, w, h, 10.0f);
+    ApplyRoundedBg(dib.bits, w, h, 10.0f, kBg);
     SelectObject(mem, oldBmp);
     DeleteDC(mem);
     it = cache.emplace(key, dib).first;
@@ -1026,7 +1127,7 @@ void AppearanceSection::Paint(HDC hdc) {
         const NewTabLook::Saved& s = look_.saved[i];
         const int tw = Width(r), th = Height(r);
         if (tw > 0 && th > 0) {
-          const CustomThumbKey key{s.id, tw, th};
+          const CustomThumbKey key{s.id, kBg, tw, th};
           auto& thumbs = AppearanceCache().customThumbs;
           auto it = thumbs.find(key);
           if (it == thumbs.end()) {
@@ -1036,7 +1137,7 @@ void AppearanceSection::Paint(HDC hdc) {
               HGDIOBJ oldBmp = SelectObject(mem, dib.bitmap);
               DrawPictureRect(mem, s.key, RECT{0, 0, tw, th});
               GdiFlush();
-              ApplyOpaqueRoundedAlpha(dib.bits, tw, th, 12.0f);
+              ApplyRoundedBg(dib.bits, tw, th, 12.0f, kBg);
               SelectObject(mem, oldBmp);
               DeleteDC(mem);
               it = thumbs.emplace(key, dib).first;
@@ -1124,31 +1225,69 @@ void AppearanceSection::Paint(HDC hdc) {
       pcache.svDib.Create(hdc, svW_, svH_);
     }
     if (pcache.svDib.bits &&
-        (pcache.svDibHue != svHue_ || pcache.svDibW != svW_ || pcache.svDibH != svH_)) {
+        (pcache.svDibHue != svHue_ || pcache.svDibBg != kPanel ||
+         pcache.svDibW != svW_ || pcache.svDibH != svH_)) {
       const size_t count = static_cast<size_t>(svW_) * svH_;
       memcpy(pcache.svDib.bits, svPixels_.data(), count * sizeof(uint32_t));
-      ApplyOpaqueRoundedAlpha(pcache.svDib.bits, svW_, svH_, 10.0f);
+      ApplyRoundedBg(pcache.svDib.bits, svW_, svH_, 10.0f, kPanel);
       pcache.svDibHue = svHue_;
+      pcache.svDibBg = kPanel;
       pcache.svDibW = svW_;
       pcache.svDibH = svH_;
     }
-    if (huePixels_.empty() || hueH_ != Height(hue_) || hueW_ != Width(hue_) ||
-        !pcache.hueDib.bitmap || pcache.hueDib.w != hueW_ || pcache.hueDib.h != hueH_) {
-      hueW_ = std::max(1, Width(hue_));
-      hueH_ = std::max(1, Height(hue_));
+    const int curHueW = std::max(1, Width(hue_));
+    const int curHueH = std::max(1, Height(hue_));
+    if (huePixels_.empty() || hueH_ != curHueH || hueW_ != curHueW) {
+      hueW_ = curHueW;
+      hueH_ = curHueH;
       huePixels_.resize(static_cast<size_t>(hueW_) * hueH_);
       for (int y = 0; y < hueH_; ++y) {
         const COLORREF c = HsvToRgb(359.99 * y / std::max(1, hueH_ - 1), 1.0, 1.0);
         const uint32_t px = 0xFF000000u | (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c);
         for (int x = 0; x < hueW_; ++x) huePixels_[static_cast<size_t>(y) * hueW_ + x] = px;
       }
+      pcache.hueDibW = 0;
+    }
+    if (!pcache.hueDib.bitmap || pcache.hueDibBg != kPanel ||
+        pcache.hueDibW != hueW_ || pcache.hueDibH != hueH_) {
       if (pcache.hueDib.Create(hdc, hueW_, hueH_)) {
         memcpy(pcache.hueDib.bits, huePixels_.data(), static_cast<size_t>(hueW_) * hueH_ * sizeof(uint32_t));
-        ApplyOpaqueRoundedAlpha(pcache.hueDib.bits, hueW_, hueH_, 10.0f);
+        ApplyRoundedBg(pcache.hueDib.bits, hueW_, hueH_, 10.0f, kPanel);
+        pcache.hueDibBg = kPanel;
+        pcache.hueDibW = hueW_;
+        pcache.hueDibH = hueH_;
       }
     }
-    pcache.svDib.Blit(hdc, sv_.left, sv_.top);
-    pcache.hueDib.Blit(hdc, hue_.left, hue_.top);
+    const int tintW = std::max(1, Width(tint_));
+    const int tintH = std::max(1, Height(tint_));
+    const bool isLight = Theme::IsLight();
+    if (!pcache.tintDib.bitmap || pcache.tintDibAccent != accent ||
+        pcache.tintDibBg != kPanel || pcache.tintDibLight != isLight ||
+        pcache.tintDibW != tintW || pcache.tintDibH != tintH) {
+      if (pcache.tintDib.Create(hdc, tintW, tintH)) {
+        for (int y = 0; y < tintH; ++y) {
+          const int strength = std::clamp(
+              static_cast<int>(std::lround(100.0 - 99.0 * y / std::max(1, tintH - 1))), 1, 100);
+          const COLORREF c = Theme::TintedForStrength(accent, RGB(18, 18, 20), 22, strength);
+          const uint32_t px = 0xFF000000u | (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c);
+          uint32_t* row = pcache.tintDib.bits + static_cast<size_t>(y) * tintW;
+          for (int x = 0; x < tintW; ++x) row[x] = px;
+        }
+        ApplyRoundedBg(pcache.tintDib.bits, tintW, tintH, 10.0f, kPanel);
+        pcache.tintDibAccent = accent;
+        pcache.tintDibBg = kPanel;
+        pcache.tintDibLight = isLight;
+        pcache.tintDibW = tintW;
+        pcache.tintDibH = tintH;
+      }
+    }
+    {
+      HDC scratch = CreateCompatibleDC(hdc);
+      pcache.svDib.BlitWithDc(hdc, scratch, sv_.left, sv_.top);
+      pcache.hueDib.BlitWithDc(hdc, scratch, hue_.left, hue_.top);
+      pcache.tintDib.BlitWithDc(hdc, scratch, tint_.left, tint_.top);
+      DeleteDC(scratch);
+    }
     {
       Gdiplus::Graphics g(hdc);
       g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -1164,6 +1303,12 @@ void AppearanceSection::Paint(HDC hdc) {
         Gdiplus::Pen edge(Rgb(kBorderStrong), 1.0f);
         g.DrawPath(&edge, &clip);
       }
+      {
+        Gdiplus::GraphicsPath clip;
+        RoundedPathF(&clip, Gdiplus::RectF(tint_.left + 0.5f, tint_.top + 0.5f, tintW - 1.0f, tintH - 1.0f), 9.5f);
+        Gdiplus::Pen edge(Rgb(kBorderStrong), 1.0f);
+        g.DrawPath(&edge, &clip);
+      }
       const float mx = static_cast<float>(sv_.left + s_ * (Width(sv_) - 1));
       const float my = static_cast<float>(sv_.top + (1.0 - v_) * (Height(sv_) - 1));
       Gdiplus::Pen dark(Gdiplus::Color(200, 0, 0, 0), 4.0f);
@@ -1173,7 +1318,15 @@ void AppearanceSection::Paint(HDC hdc) {
       const float hy = static_cast<float>(hue_.top + h_ / 359.99 * (Height(hue_) - 1));
       g.DrawRectangle(&dark, static_cast<float>(hue_.left - 2), hy - 4.0f, static_cast<float>(Width(hue_) + 3), 8.0f);
       g.DrawRectangle(&white, static_cast<float>(hue_.left - 2), hy - 4.0f, static_cast<float>(Width(hue_) + 3), 8.0f);
+      const float tintFrac = 1.0f - (static_cast<float>(Theme::tintStrength - 1) / 99.0f);
+      const float ty = static_cast<float>(tint_.top + tintFrac * (tintH - 1));
+      g.DrawRectangle(&dark, static_cast<float>(tint_.left - 2), ty - 4.0f, static_cast<float>(tintW + 3), 8.0f);
+      g.DrawRectangle(&white, static_cast<float>(tint_.left - 2), ty - 4.0f, static_cast<float>(tintW + 3), 8.0f);
     }
+    wchar_t tintText[16];
+    swprintf_s(tintText, L"%d%%", Theme::tintStrength);
+    DrawLabel(hdc, L"Tint", tintLabel_, f.font_small_12px, kMuted, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+    DrawLabel(hdc, tintText, tintPct_, f.font_small_12px, kText, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
     FillRound(hdc, chip_, 16, accent, kBorderStrong);
     wchar_t hex[32], rgb[48];
     swprintf_s(hex, L"#%02X%02X%02X", GetRValue(accent), GetGValue(accent), GetBValue(accent));

@@ -600,8 +600,12 @@ void TabBar::Paint(HDC hdc) {
     const COLORREF accent = accentColor_;
     const bool light = vibrium::Theme::IsLight();
     const COLORREF base = light ? RGB(240, 240, 244) : RGB(0, 0, 0);
-    const COLORREF barBg = BlendColor(base, accent, light ? 36 : 34);
-    const COLORREF inactiveFill = BlendColor(base, accent, light ? 26 : 62);
+    const int strength = vibrium::Theme::tintStrength;
+    const int barTint = std::clamp(8 + strength * 58 / 100, 8, 85);
+    const int inactiveTint = light ? std::clamp(4 + strength * 44 / 100, 4, 72)
+                                   : std::clamp(18 + strength * 60 / 100, 18, 85);
+    const COLORREF barBg = BlendColor(base, accent, barTint);
+    const COLORREF inactiveFill = BlendColor(base, accent, inactiveTint);
     const COLORREF glow = GlowColor(accent);
     const COLORREF inactiveEdge = BlendColor(inactiveFill, glow, 50);
     // The active tab shares the toolbar's colour so the two read as one surface.

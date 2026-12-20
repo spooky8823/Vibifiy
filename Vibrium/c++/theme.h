@@ -20,6 +20,8 @@ inline std::filesystem::path profileDirectory;
 inline bool tintUi = true;
 // 0 = follow Windows, 1 = dark, 2 = light.
 inline int themeMode = 1;
+// 1..100 user-controlled tint strength across the UI.
+inline int tintStrength = 35;
 inline bool systemDark = true;  // cached; see RefreshSystemTheme()
 inline std::vector<void (*)()> paletteHooks;
 inline void NotifyPaletteChanged() {
@@ -121,12 +123,34 @@ inline void SetThemeMode(int mode) {
     RegCloseKey(key);
   }
 }
+inline void ApplyTintStrengthLive(int strength) {
+  tintStrength = std::clamp(strength, 1, 100);
+  NotifyPaletteChanged();
+}
+inline void SetTintStrength(int strength) {
+  tintStrength = std::clamp(strength, 1, 100);
+  NotifyPaletteChanged();
+  const auto file = ProfileThemeFile();
+  if (!file.empty()) {
+    WritePrivateProfileStringW(L"Appearance", L"TintStrength", std::to_wstring(tintStrength).c_str(), file.c_str());
+    return;
+  }
+  HKEY key = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Vibrium\\Appearance", 0,
+      nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
+    DWORD value = static_cast<DWORD>(tintStrength);
+    RegSetValueExW(key, L"TintStrength", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(key);
+  }
+}
 inline void LoadImpl() {
   themeMode = 1;
+  tintStrength = 35;
   {
     const auto file = ProfileThemeFile();
     if (!file.empty()) {
       themeMode = static_cast<int>(GetPrivateProfileIntW(L"Appearance", L"Mode", 1, file.c_str()));
+      tintStrength = static_cast<int>(GetPrivateProfileIntW(L"Appearance", L"TintStrength", 35, file.c_str()));
     } else {
       HKEY key = nullptr;
       DWORD value = 1, size = sizeof(value), type = 0;
@@ -134,10 +158,17 @@ inline void LoadImpl() {
         if (RegQueryValueExW(key, L"Mode", nullptr, &type, reinterpret_cast<BYTE*>(&value), &size) == ERROR_SUCCESS && type == REG_DWORD) {
           themeMode = static_cast<int>(value);
         }
+        value = 35;
+        size = sizeof(value);
+        type = 0;
+        if (RegQueryValueExW(key, L"TintStrength", nullptr, &type, reinterpret_cast<BYTE*>(&value), &size) == ERROR_SUCCESS && type == REG_DWORD) {
+          tintStrength = static_cast<int>(value);
+        }
         RegCloseKey(key);
       }
     }
     if (themeMode < 0 || themeMode > 2) themeMode = 1;
+    tintStrength = std::clamp(tintStrength, 1, 100);
     RefreshSystemTheme();
   }
   const auto file = ProfileThemeFile();
@@ -188,12 +219,17 @@ inline COLORREF LightOf(COLORREF dark) {
   }
 }
 // `base` is a neutral dark shade. Dark mode: it with a share of a darkened
-// accent mixed in. Light mode: its light counterpart with a stronger share of
-// a softly lightened accent so surfaces stay clearly tinted instead of white.
+// accent mixed in. Light mode: its light counterpart mixed with a lightened
+// accent scaled by `strength` (1..100).
+inline COLORREF TintedForStrength(COLORREF acc, COLORREF base, int percent, int strength) {
+  const int s = std::clamp(strength, 1, 100);
+  const int scaled = std::clamp(percent * s / 30, 1, 92);
+  if (!IsLight()) return Mix(base, Mix(acc, RGB(0, 0, 0), 35), scaled);
+  const int whiteWash = 55 - (s * 35) / 100;  // 55 at 1% down to 20 at 100%
+  return Mix(LightOf(base), Mix(acc, RGB(255, 255, 255), whiteWash), scaled);
+}
 inline COLORREF TintedFor(COLORREF acc, COLORREF base, int percent) {
-  if (!IsLight()) return Mix(base, Mix(acc, RGB(0, 0, 0), 35), percent);
-  const int lightPercent = std::min(100, percent + 10);
-  return Mix(LightOf(base), Mix(acc, RGB(255, 255, 255), 32), lightPercent);
+  return TintedForStrength(acc, base, percent, tintStrength);
 }
 inline COLORREF Tinted(COLORREF base, int percent) { return TintedFor(accent, base, percent); }
 inline COLORREF TextColor() { return IsLight() ? RGB(28, 26, 38) : RGB(241, 237, 250); }
