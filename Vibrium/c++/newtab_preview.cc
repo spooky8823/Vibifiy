@@ -817,7 +817,7 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
   const wchar_t* greeting = now.wHour < 12 ? L"Good morning" : (now.wHour < 18 ? L"Good afternoon" : L"Good evening");
   wchar_t clock[32];
   swprintf_s(clock, L"%d:%02d %s", now.wHour % 12 == 0 ? 12 : now.wHour % 12, now.wMinute, now.wHour < 12 ? L"AM" : L"PM");
-  HFONT big = Font(P(26), FW_BOLD), mid = Font(P(22), FW_MEDIUM), small = Font(P(15), FW_NORMAL),
+  HFONT big = Font(P(26), FW_BOLD), mid = Font(P(22), FW_MEDIUM), smallFont = Font(P(15), FW_NORMAL),
         tiny = Font(P(12), FW_NORMAL), bold13 = Font(P(13), FW_BOLD), nano = Font(P(9), FW_NORMAL);
   Text(hdc, greeting, RECT{r.left, Y(26), r.right, Y(70)}, big, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
   Text(hdc, clock, RECT{r.left, Y(76), r.right, Y(112)}, mid, soft, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
@@ -836,9 +836,9 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
     Gdiplus::SolidBrush go(Rgb(accent));
     g.FillEllipse(&go, bar.right - P(6) - d, bar.top + (bar.bottom - bar.top - d) / 2, d, d);
   }
-  Text(hdc, L"Search the web...", RECT{bar.left + P(22), bar.top, bar.right - P(60), bar.bottom}, small, soft,
+  Text(hdc, L"Search the web...", RECT{bar.left + P(22), bar.top, bar.right - P(60), bar.bottom}, smallFont, soft,
        DT_LEFT | DT_VCENTER | DT_SINGLELINE, shadow);
-  Text(hdc, L"\u2192", RECT{bar.right - P(6) - P(34), bar.top, bar.right - P(6), bar.bottom}, small, RGB(255, 255, 255),
+  Text(hdc, L"\u2192", RECT{bar.right - P(6) - P(34), bar.top, bar.right - P(6), bar.bottom}, smallFont, RGB(255, 255, 255),
        DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
   const RECT engine{X(960 + 172), Y(290), X(960 + 172 + 150), Y(290 + 46)};
   {
@@ -850,8 +850,8 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
     g.DrawPath(&edge, &pill);
   }
   Text(hdc, EngineName(look.searchEngine), RECT{engine.left + P(14), engine.top, engine.right - P(26), engine.bottom},
-       small, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
-  Text(hdc, L"\u25BE", RECT{engine.right - P(30), engine.top, engine.right - P(8), engine.bottom}, small, soft,
+       smallFont, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
+  Text(hdc, L"\u25BE", RECT{engine.right - P(30), engine.top, engine.right - P(8), engine.bottom}, smallFont, soft,
        DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
 
   // Shortcuts.
@@ -890,7 +890,7 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
         std::wstring letter(1, s.name.empty() ? L'?' : static_cast<wchar_t>(towupper(s.name[0])));
         Text(hdc, letter, box, letterFont, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
       }
-      Text(hdc, s.name, RECT{cx - P(60), box.bottom + P(8), cx + P(60), box.bottom + P(32)}, small, ink,
+      Text(hdc, s.name, RECT{cx - P(60), box.bottom + P(8), cx + P(60), box.bottom + P(32)}, smallFont, ink,
            DT_CENTER | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
     }
     DeleteObject(letterFont);
@@ -900,7 +900,7 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
     std::vector<int> widths;
     int total = 0;
     for (int i = 0; i < count; ++i) {
-      widths.push_back(std::min(MeasureText(hdc, shortcuts[static_cast<size_t>(i)].name, small) + P(44), P(190)));
+      widths.push_back(std::min(MeasureText(hdc, shortcuts[static_cast<size_t>(i)].name, smallFont) + P(44), P(190)));
       total += widths.back() + (i ? gap : 0);
     }
     int x = midX - total / 2;
@@ -913,7 +913,7 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
       g.FillPath(&fill, &path);
       Gdiplus::Pen edge(glassEdge, 1.0f);
       g.DrawPath(&edge, &path);
-      Text(hdc, shortcuts[static_cast<size_t>(i)].name, box, small, ink,
+      Text(hdc, shortcuts[static_cast<size_t>(i)].name, box, smallFont, ink,
            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, false);
       x += widths[static_cast<size_t>(i)] + gap;
     }
@@ -930,9 +930,9 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
     Gdiplus::Pen edge(glassEdge, 1.0f);
     g.DrawPath(&edge, &path);
   }
-  Text(hdc, L"Normal", RECT{select.left + P(14), select.top, select.right - P(28), select.bottom}, small, RGB(245, 243, 255),
+  Text(hdc, L"Normal", RECT{select.left + P(14), select.top, select.right - P(28), select.bottom}, smallFont, RGB(245, 243, 255),
        DT_LEFT | DT_VCENTER | DT_SINGLELINE, false);
-  Text(hdc, L"\u2304", RECT{select.right - P(28), select.top, select.right - P(8), select.bottom}, small, RGB(245, 243, 255),
+  Text(hdc, L"\u2304", RECT{select.right - P(28), select.top, select.right - P(8), select.bottom}, smallFont, RGB(245, 243, 255),
        DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
   {
     Gdiplus::SolidBrush fill(Rgb(RGB(255, 255, 255), light ? 230 : 40));
@@ -958,7 +958,7 @@ void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF 
     g.FillEllipse(&fill, cx - rad, cy - rad, rad * 2, rad * 2);
     DrawIconPicture(hdc, L"pencil.png", RECT{cx - P(11), cy - P(11), cx + P(11), cy + P(11)});
   }
-  DeleteObject(big); DeleteObject(mid); DeleteObject(small);
+  DeleteObject(big); DeleteObject(mid); DeleteObject(smallFont);
   DeleteObject(tiny); DeleteObject(bold13); DeleteObject(nano);
   RestoreDC(hdc, saved);
 

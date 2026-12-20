@@ -267,14 +267,14 @@ bool StorePictureBytes(const std::wstring& key, const void* data, size_t size,
     const int w = maxWidth;
     const int h = std::max(1, static_cast<int>(copy->GetHeight()) * maxWidth /
                                   static_cast<int>(copy->GetWidth()));
-    auto small = std::make_unique<Gdiplus::Bitmap>(w, h, PixelFormat32bppPARGB);
+    auto reduced = std::make_unique<Gdiplus::Bitmap>(w, h, PixelFormat32bppPARGB);
     {
-      Gdiplus::Graphics g(small.get());
+      Gdiplus::Graphics g(reduced.get());
       g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
       g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
       g.DrawImage(copy.get(), Gdiplus::Rect(0, 0, w, h));
     }
-    copy = std::move(small);
+    copy = std::move(reduced);
   }
   Pictures()[key] = std::move(copy);
   return true;
