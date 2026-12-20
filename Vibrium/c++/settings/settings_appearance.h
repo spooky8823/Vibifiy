@@ -108,6 +108,12 @@ class AppearanceSection final : public SettingsSection {
   bool fading_ = false;
   bool fadeIsReset_ = false;
 
+  // Cached text widths so scrolling does not measure fonts on every notch.
+  int navW_[2]{};
+  int optW_[2]{};
+  int bgW_[2]{};
+  bool metricsMeasured_ = false;
+
   // Picker and scrollbar dragging.
   double h_ = 0, s_ = 1, v_ = 1;
   Drag drag_ = Drag::kNone;

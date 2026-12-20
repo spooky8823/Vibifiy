@@ -7,6 +7,7 @@ using std::max;
 #include <objidl.h>
 #include <gdiplus.h>
 
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -645,6 +646,140 @@ void RoundedPath(Gdiplus::GraphicsPath* path, const RECT& r, int radius) {
   path->CloseFigure();
 }
 
+void RoundedPathF(Gdiplus::GraphicsPath* path, const Gdiplus::RectF& r, float radius) {
+  const float d = std::max(1.0f, std::min(radius * 2.0f, std::min(r.Width, r.Height)));
+  path->AddArc(r.X, r.Y, d, d, 180.0f, 90.0f);
+  path->AddArc(r.X + r.Width - d, r.Y, d, d, 270.0f, 90.0f);
+  path->AddArc(r.X + r.Width - d, r.Y + r.Height - d, d, d, 0.0f, 90.0f);
+  path->AddArc(r.X, r.Y + r.Height - d, d, d, 90.0f, 90.0f);
+  path->CloseFigure();
+}
+
+// Forces interior pixels opaque (GDI text clears alpha) and applies a smooth
+// anti-aliased rounded-corner alpha mask on a top-down 32bpp PARGB DIB.
+void ApplyOpaqueRoundedAlpha(uint32_t* pixels, int w, int h, float radius) {
+  if (!pixels || w <= 0 || h <= 0) return;
+  const float r = std::max(0.0f, std::min(radius, 0.5f * std::min(w, h)));
+  const int xLimit = r > 0.0f ? std::min(w, static_cast<int>(std::ceil(r)) + 1) : 0;
+  auto maskPixel = [&](uint32_t p, float dx, float dy) -> uint32_t {
+    const float qx = std::max(dx, 0.0f);
+    const float qy = std::max(dy, 0.0f);
+    const float dist = std::sqrt(qx * qx + qy * qy) - r;
+    if (dist <= -0.5f) return p | 0xFF000000u;
+    const float cov = std::clamp(0.5f - dist, 0.0f, 1.0f);
+    const uint32_t a = static_cast<uint32_t>(std::lround(255.0f * cov));
+    const uint32_t red = static_cast<uint32_t>(std::lround(((p >> 16) & 0xFFu) * cov));
+    const uint32_t grn = static_cast<uint32_t>(std::lround(((p >> 8) & 0xFFu) * cov));
+    const uint32_t blu = static_cast<uint32_t>(std::lround((p & 0xFFu) * cov));
+    return (a << 24) | (red << 16) | (grn << 8) | blu;
+  };
+  for (int y = 0; y < h; ++y) {
+    uint32_t* row = pixels + static_cast<size_t>(y) * w;
+    const float dy = r > 0.0f ? std::max(r - (y + 0.5f), (y + 0.5f) - (h - r)) : -1.0f;
+    if (dy <= -1.0f) {
+      for (int x = 0; x < w; ++x) row[x] |= 0xFF000000u;
+      continue;
+    }
+    for (int x = 0; x < xLimit; ++x) {
+      const float dx = std::max(r - (x + 0.5f), (x + 0.5f) - (w - r));
+      row[x] = dx <= -1.0f ? (row[x] | 0xFF000000u) : maskPixel(row[x], dx, dy);
+    }
+    const int midEnd = std::max(xLimit, w - xLimit);
+    for (int x = xLimit; x < midEnd; ++x) row[x] |= 0xFF000000u;
+    for (int x = midEnd; x < w; ++x) {
+      const float dx = std::max(r - (x + 0.5f), (x + 0.5f) - (w - r));
+      row[x] = dx <= -1.0f ? (row[x] | 0xFF000000u) : maskPixel(row[x], dx, dy);
+    }
+  }
+}
+
+struct RoundedDib {
+  HBITMAP bitmap = nullptr;
+  uint32_t* bits = nullptr;
+  int w = 0;
+  int h = 0;
+  void Release() {
+    if (bitmap) DeleteObject(bitmap);
+    bitmap = nullptr;
+    bits = nullptr;
+    w = h = 0;
+  }
+  bool Create(HDC refDc, int width, int height) {
+    Release();
+    if (width <= 0 || height <= 0) return false;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;  // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* raw = nullptr;
+    bitmap = CreateDIBSection(refDc, &info, DIB_RGB_COLORS, &raw, nullptr, 0);
+    if (!bitmap || !raw) {
+      Release();
+      return false;
+    }
+    bits = static_cast<uint32_t*>(raw);
+    w = width;
+    h = height;
+    return true;
+  }
+  void Blit(HDC dst, int x, int y) const {
+    if (!bitmap || w <= 0 || h <= 0) return;
+    HDC mem = CreateCompatibleDC(dst);
+    HGDIOBJ old = SelectObject(mem, bitmap);
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = 255;
+    bf.AlphaFormat = AC_SRC_ALPHA;
+    AlphaBlend(dst, x, y, w, h, mem, 0, 0, w, h, bf);
+    SelectObject(mem, old);
+    DeleteDC(mem);
+  }
+};
+
+struct BgThumbKey {
+  int gradient = 0;
+  int w = 0;
+  int h = 0;
+  int radius = 0;
+  COLORREF accent = 0;
+  bool operator<(const BgThumbKey& o) const {
+    if (gradient != o.gradient) return gradient < o.gradient;
+    if (w != o.w) return w < o.w;
+    if (h != o.h) return h < o.h;
+    if (radius != o.radius) return radius < o.radius;
+    return accent < o.accent;
+  }
+};
+
+struct PreviewCacheState {
+  std::map<BgThumbKey, RoundedDib> bgThumbs;
+  RoundedDib preview;
+  int pw = 0, ph = 0;
+  COLORREF pAccent = 0;
+  NewTabLook::Wallpaper pWallpaper = NewTabLook::Wallpaper::kAccentWave;
+  int pGradient = 0;
+  bool pShortcutIcons = true;
+  std::wstring pSearchEngine;
+  std::string pActiveCustomId;
+  size_t pShortcutCount = 0;
+  int pMinuteKey = -1;
+  bool valid = false;
+  void Clear() {
+    for (auto& kv : bgThumbs) kv.second.Release();
+    bgThumbs.clear();
+    preview.Release();
+    valid = false;
+  }
+};
+
+PreviewCacheState& CacheState() {
+  static PreviewCacheState* state = new PreviewCacheState();  // process lifetime
+  return *state;
+}
+
 struct Stops { COLORREF a, b, c; };
 
 Stops GradientStops(int id) {
@@ -756,216 +891,272 @@ const wchar_t* EngineName(const std::wstring& id) {
 
 }  // namespace
 
+void InvalidateNewTabPreviewCache() {
+  CacheState().Clear();
+}
+
 void DrawDefaultBackground(HDC hdc, const RECT& r, const std::string& id,
                            COLORREF accent, int radius) {
-  EnsureGdiplus();
-  const int saved = SaveDC(hdc);
-  HRGN region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
-  SelectClipRgn(hdc, region);
-  DeleteObject(region);
-  {
-    Gdiplus::Graphics g(hdc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    FillBackground(g, r, GradientNumber(id), accent);
+  const int w = static_cast<int>(r.right - r.left);
+  const int h = static_cast<int>(r.bottom - r.top);
+  if (w <= 0 || h <= 0) return;
+  const int grad = GradientNumber(id);
+  const BgThumbKey key{grad, w, h, radius, accent};
+  auto& cache = CacheState().bgThumbs;
+  auto it = cache.find(key);
+  if (it == cache.end()) {
+    if (cache.size() > 32) {
+      for (auto& kv : cache) kv.second.Release();
+      cache.clear();
+    }
+    RoundedDib dib;
+    if (!dib.Create(hdc, w, h)) return;
+    EnsureGdiplus();
+    HDC mem = CreateCompatibleDC(hdc);
+    HGDIOBJ old = SelectObject(mem, dib.bitmap);
+    {
+      Gdiplus::Graphics g(mem);
+      g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+      FillBackground(g, RECT{0, 0, w, h}, grad, accent);
+    }
+    GdiFlush();
+    ApplyOpaqueRoundedAlpha(dib.bits, w, h, static_cast<float>(radius));
+    SelectObject(mem, old);
+    DeleteDC(mem);
+    it = cache.emplace(key, dib).first;
   }
-  RestoreDC(hdc, saved);
+  it->second.Blit(hdc, r.left, r.top);
 }
 
 void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF accent) {
-  EnsureGdiplus();
   const int w = static_cast<int>(r.right - r.left);
   const int h = static_cast<int>(r.bottom - r.top);
-  // The real page, 1917 x 924 at a typical window size, scaled to fit.
-  const double sc = w / 1917.0;
-  auto P = [&](double v) { return static_cast<int>(v * sc + 0.5); };
-  auto X = [&](double v) { return static_cast<int>(r.left + v * sc + 0.5); };
-  auto Y = [&](double v) { return static_cast<int>(r.top + v * sc + 0.5); };
-  const bool light = look.wallpaper == NewTabLook::Wallpaper::kGradient && look.gradient == 6;
-  const COLORREF ink = light ? RGB(30, 24, 60) : RGB(245, 243, 255);
-  const COLORREF soft = light ? RGB(70, 60, 110) : RGB(214, 208, 232);
-  const bool shadow = !light;
+  if (w <= 0 || h <= 0) return;
 
-  const int saved = SaveDC(hdc);
-  HRGN region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, 28, 28);
-  SelectClipRgn(hdc, region);
-  DeleteObject(region);
-
-  // Wallpaper and a faint shade for legibility.
-  {
-    Gdiplus::Graphics g(hdc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    if (look.wallpaper == NewTabLook::Wallpaper::kImage && DrawPictureRect(hdc, L"newtab:wallpaper", r)) {
-    } else {
-      FillBackground(g, r, look.wallpaper == NewTabLook::Wallpaper::kGradient ? look.gradient : 0, accent);
-    }
-    if (!light) {
-      Gdiplus::SolidBrush shade(Gdiplus::Color(48, 10, 10, 16));
-      g.FillRectangle(&shade, Gdiplus::Rect(r.left, r.top, w, h));
-    }
-  }
-
-  Gdiplus::Graphics g(hdc);
-  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-  g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
-  const Gdiplus::Color glass = Rgb(RGB(255, 255, 255), light ? 200 : 40);
-  const Gdiplus::Color glassEdge = Rgb(RGB(255, 255, 255), light ? 255 : 70);
-  const int midX = r.left + w / 2;
-
-  // Greeting and clock.
   SYSTEMTIME now{};
   GetLocalTime(&now);
-  const wchar_t* greeting = now.wHour < 12 ? L"Good morning" : (now.wHour < 18 ? L"Good afternoon" : L"Good evening");
-  wchar_t clock[32];
-  swprintf_s(clock, L"%d:%02d %s", now.wHour % 12 == 0 ? 12 : now.wHour % 12, now.wMinute, now.wHour < 12 ? L"AM" : L"PM");
-  HFONT big = Font(P(26), FW_BOLD), mid = Font(P(22), FW_MEDIUM), smallFont = Font(P(15), FW_NORMAL),
-        tiny = Font(P(12), FW_NORMAL), bold13 = Font(P(13), FW_BOLD), nano = Font(P(9), FW_NORMAL);
-  Text(hdc, greeting, RECT{r.left, Y(26), r.right, Y(70)}, big, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
-  Text(hdc, clock, RECT{r.left, Y(76), r.right, Y(112)}, mid, soft, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+  const int minuteKey = now.wHour * 60 + now.wMinute;
 
-  // Search engine logo, search bar and engine selector.
-  DrawIconPicture(hdc, EngineLogo(look.searchEngine), RECT{midX - P(220), Y(126), midX + P(220), Y(126 + 140)});
-  const RECT bar{X(960 - 290), Y(290), X(960 + 160), Y(290 + 46)};
-  {
-    Gdiplus::GraphicsPath pill;
-    RoundedPath(&pill, bar, P(23));
-    Gdiplus::SolidBrush fill(glass);
-    g.FillPath(&fill, &pill);
-    Gdiplus::Pen edge(glassEdge, 1.0f);
-    g.DrawPath(&edge, &pill);
-    const int d = P(34);
-    Gdiplus::SolidBrush go(Rgb(accent));
-    g.FillEllipse(&go, bar.right - P(6) - d, bar.top + (bar.bottom - bar.top - d) / 2, d, d);
-  }
-  Text(hdc, L"Search the web...", RECT{bar.left + P(22), bar.top, bar.right - P(60), bar.bottom}, smallFont, soft,
-       DT_LEFT | DT_VCENTER | DT_SINGLELINE, shadow);
-  Text(hdc, L"\u2192", RECT{bar.right - P(6) - P(34), bar.top, bar.right - P(6), bar.bottom}, smallFont, RGB(255, 255, 255),
-       DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
-  const RECT engine{X(960 + 172), Y(290), X(960 + 172 + 150), Y(290 + 46)};
-  {
-    Gdiplus::GraphicsPath pill;
-    RoundedPath(&pill, engine, P(14));
-    Gdiplus::SolidBrush fill(glass);
-    g.FillPath(&fill, &pill);
-    Gdiplus::Pen edge(glassEdge, 1.0f);
-    g.DrawPath(&edge, &pill);
-  }
-  Text(hdc, EngineName(look.searchEngine), RECT{engine.left + P(14), engine.top, engine.right - P(26), engine.bottom},
-       smallFont, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
-  Text(hdc, L"\u25BE", RECT{engine.right - P(30), engine.top, engine.right - P(8), engine.bottom}, smallFont, soft,
-       DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+  PreviewCacheState& cache = CacheState();
+  const bool hit = cache.valid && cache.pw == w && cache.ph == h &&
+                   cache.pAccent == accent &&
+                   cache.pWallpaper == look.wallpaper &&
+                   cache.pGradient == look.gradient &&
+                   cache.pShortcutIcons == look.shortcutIcons &&
+                   cache.pSearchEngine == look.searchEngine &&
+                   cache.pActiveCustomId == look.activeCustomId &&
+                   cache.pShortcutCount == look.shortcuts.size() &&
+                   cache.pMinuteKey == minuteKey;
+  if (!hit) {
+    EnsureGdiplus();
+    if (!cache.preview.Create(hdc, w, h)) return;
+    HDC mem = CreateCompatibleDC(hdc);
+    HGDIOBJ oldBmp = SelectObject(mem, cache.preview.bitmap);
+    const RECT local{0, 0, w, h};
+    // The real page, 1917 x 924 at a typical window size, scaled to fit.
+    const double sc = w / 1917.0;
+    auto P = [&](double v) { return static_cast<int>(v * sc + 0.5); };
+    auto X = [&](double v) { return static_cast<int>(v * sc + 0.5); };
+    auto Y = [&](double v) { return static_cast<int>(v * sc + 0.5); };
+    const bool light = look.wallpaper == NewTabLook::Wallpaper::kGradient && look.gradient == 6;
+    const COLORREF ink = light ? RGB(30, 24, 60) : RGB(245, 243, 255);
+    const COLORREF soft = light ? RGB(70, 60, 110) : RGB(214, 208, 232);
+    const bool shadow = !light;
 
-  // Shortcuts.
-  std::vector<NewTabLook::Shortcut> shortcuts = look.shortcuts;
-  if (shortcuts.empty()) {
-    for (const wchar_t* name : {L"YouTube", L"GitHub", L"Gmail", L"Reddit", L"Maps", L"Wikipedia"}) {
-      NewTabLook::Shortcut s;
-      s.name = name;
-      shortcuts.push_back(s);
-    }
-  }
-  const int count = static_cast<int>(std::min<size_t>(shortcuts.size(), 8));
-  if (look.shortcutIcons) {
-    const double step = 122.6;
-    const double first = 960 - step * (count - 1) / 2.0;
-    const int tile = P(66);
-    HFONT letterFont = Font(P(26), FW_BOLD);
-    for (int i = 0; i < count; ++i) {
-      const NewTabLook::Shortcut& s = shortcuts[static_cast<size_t>(i)];
-      const int cx = X(first + step * i);
-      const RECT box{cx - tile / 2, Y(770), cx + tile / 2, Y(770) + tile};
-      Gdiplus::GraphicsPath path;
-      RoundedPath(&path, box, P(18));
-      Gdiplus::SolidBrush fill(glass);
-      g.FillPath(&fill, &path);
-      Gdiplus::Pen edge(glassEdge, 1.0f);
-      g.DrawPath(&edge, &path);
-      const int mx = (box.left + box.right) / 2, my = (box.top + box.bottom) / 2;
-      if (s.folder) {  // 2 x 2 mini tiles
-        const int q = P(14), gap = P(4);
-        for (int k = 0; k < 4; ++k) {
-          Gdiplus::SolidBrush mini(Rgb(RGB(255, 255, 255), light ? 150 : 90));
-          g.FillRectangle(&mini, mx - q - gap / 2 + (k % 2) * (q + gap), my - q - gap / 2 + (k / 2) * (q + gap), q, q);
-        }
-      } else if (!FaviconCache::Get().DrawPlain(hdc, s.host, mx, my, P(38))) {
-        std::wstring letter(1, s.name.empty() ? L'?' : static_cast<wchar_t>(towupper(s.name[0])));
-        Text(hdc, letter, box, letterFont, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+    // Wallpaper and a faint shade for legibility.
+    {
+      Gdiplus::Graphics g(mem);
+      g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+      if (look.wallpaper == NewTabLook::Wallpaper::kImage && DrawPictureRect(mem, L"newtab:wallpaper", local)) {
+      } else {
+        FillBackground(g, local, look.wallpaper == NewTabLook::Wallpaper::kGradient ? look.gradient : 0, accent);
       }
-      Text(hdc, s.name, RECT{cx - P(60), box.bottom + P(8), cx + P(60), box.bottom + P(32)}, smallFont, ink,
-           DT_CENTER | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
+      if (!light) {
+        Gdiplus::SolidBrush shade(Gdiplus::Color(48, 10, 10, 16));
+        g.FillRectangle(&shade, Gdiplus::Rect(0, 0, w, h));
+      }
     }
-    DeleteObject(letterFont);
-  } else {
-    // Text-only chips.
-    const int chipH = P(40), gap = P(12);
-    std::vector<int> widths;
-    int total = 0;
-    for (int i = 0; i < count; ++i) {
-      widths.push_back(std::min(MeasureText(hdc, shortcuts[static_cast<size_t>(i)].name, smallFont) + P(44), P(190)));
-      total += widths.back() + (i ? gap : 0);
-    }
-    int x = midX - total / 2;
-    const int y = Y(790);
-    for (int i = 0; i < count; ++i) {
-      const RECT box{x, y, x + widths[static_cast<size_t>(i)], y + chipH};
-      Gdiplus::GraphicsPath path;
-      RoundedPath(&path, box, chipH / 2);
+
+    Gdiplus::Graphics g(mem);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+    const Gdiplus::Color glass = Rgb(RGB(255, 255, 255), light ? 200 : 40);
+    const Gdiplus::Color glassEdge = Rgb(RGB(255, 255, 255), light ? 255 : 70);
+    const int midX = w / 2;
+
+    // Greeting and clock.
+    const wchar_t* greeting = now.wHour < 12 ? L"Good morning" : (now.wHour < 18 ? L"Good afternoon" : L"Good evening");
+    wchar_t clock[32];
+    swprintf_s(clock, L"%d:%02d %s", now.wHour % 12 == 0 ? 12 : now.wHour % 12, now.wMinute, now.wHour < 12 ? L"AM" : L"PM");
+    HFONT big = Font(P(26), FW_BOLD), mid = Font(P(22), FW_MEDIUM), smallFont = Font(P(15), FW_NORMAL),
+          tiny = Font(P(12), FW_NORMAL), bold13 = Font(P(13), FW_BOLD), nano = Font(P(9), FW_NORMAL);
+    Text(mem, greeting, RECT{0, Y(26), w, Y(70)}, big, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+    Text(mem, clock, RECT{0, Y(76), w, Y(112)}, mid, soft, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+
+    // Search engine logo, search bar and engine selector.
+    DrawIconPicture(mem, EngineLogo(look.searchEngine), RECT{midX - P(220), Y(126), midX + P(220), Y(126 + 140)});
+    const RECT bar{X(960 - 290), Y(290), X(960 + 160), Y(290 + 46)};
+    {
+      Gdiplus::GraphicsPath pill;
+      RoundedPath(&pill, bar, P(23));
       Gdiplus::SolidBrush fill(glass);
+      g.FillPath(&fill, &pill);
+      Gdiplus::Pen edge(glassEdge, 1.0f);
+      g.DrawPath(&edge, &pill);
+      const int d = P(34);
+      Gdiplus::SolidBrush go(Rgb(accent));
+      g.FillEllipse(&go, bar.right - P(6) - d, bar.top + (bar.bottom - bar.top - d) / 2, d, d);
+    }
+    Text(mem, L"Search the web...", RECT{bar.left + P(22), bar.top, bar.right - P(60), bar.bottom}, smallFont, soft,
+         DT_LEFT | DT_VCENTER | DT_SINGLELINE, shadow);
+    Text(mem, L"\u2192", RECT{bar.right - P(6) - P(34), bar.top, bar.right - P(6), bar.bottom}, smallFont, RGB(255, 255, 255),
+         DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+    const RECT engine{X(960 + 172), Y(290), X(960 + 172 + 150), Y(290 + 46)};
+    {
+      Gdiplus::GraphicsPath pill;
+      RoundedPath(&pill, engine, P(14));
+      Gdiplus::SolidBrush fill(glass);
+      g.FillPath(&fill, &pill);
+      Gdiplus::Pen edge(glassEdge, 1.0f);
+      g.DrawPath(&edge, &pill);
+    }
+    Text(mem, EngineName(look.searchEngine), RECT{engine.left + P(14), engine.top, engine.right - P(26), engine.bottom},
+         smallFont, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
+    Text(mem, L"\u25BE", RECT{engine.right - P(30), engine.top, engine.right - P(8), engine.bottom}, smallFont, soft,
+         DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+
+    // Shortcuts.
+    std::vector<NewTabLook::Shortcut> shortcuts = look.shortcuts;
+    if (shortcuts.empty()) {
+      for (const wchar_t* name : {L"YouTube", L"GitHub", L"Gmail", L"Reddit", L"Maps", L"Wikipedia"}) {
+        NewTabLook::Shortcut s;
+        s.name = name;
+        shortcuts.push_back(s);
+      }
+    }
+    const int count = static_cast<int>(std::min<size_t>(shortcuts.size(), 8));
+    if (look.shortcutIcons) {
+      const double step = 122.6;
+      const double first = 960 - step * (count - 1) / 2.0;
+      const int tile = P(66);
+      HFONT letterFont = Font(P(26), FW_BOLD);
+      for (int i = 0; i < count; ++i) {
+        const NewTabLook::Shortcut& s = shortcuts[static_cast<size_t>(i)];
+        const int cx = X(first + step * i);
+        const RECT box{cx - tile / 2, Y(770), cx + tile / 2, Y(770) + tile};
+        Gdiplus::GraphicsPath path;
+        RoundedPath(&path, box, P(18));
+        Gdiplus::SolidBrush fill(glass);
+        g.FillPath(&fill, &path);
+        Gdiplus::Pen edge(glassEdge, 1.0f);
+        g.DrawPath(&edge, &path);
+        const int mx = (box.left + box.right) / 2, my = (box.top + box.bottom) / 2;
+        if (s.folder) {  // 2 x 2 mini tiles
+          const int q = P(14), gap = P(4);
+          for (int k = 0; k < 4; ++k) {
+            Gdiplus::SolidBrush mini(Rgb(RGB(255, 255, 255), light ? 150 : 90));
+            g.FillRectangle(&mini, mx - q - gap / 2 + (k % 2) * (q + gap), my - q - gap / 2 + (k / 2) * (q + gap), q, q);
+          }
+        } else if (!FaviconCache::Get().DrawPlain(mem, s.host, mx, my, P(38))) {
+          std::wstring letter(1, s.name.empty() ? L'?' : static_cast<wchar_t>(towupper(s.name[0])));
+          Text(mem, letter, box, letterFont, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+        }
+        Text(mem, s.name, RECT{cx - P(60), box.bottom + P(8), cx + P(60), box.bottom + P(32)}, smallFont, ink,
+             DT_CENTER | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
+      }
+      DeleteObject(letterFont);
+    } else {
+      // Text-only chips.
+      const int chipH = P(40), gap = P(12);
+      std::vector<int> widths;
+      int total = 0;
+      for (int i = 0; i < count; ++i) {
+        widths.push_back(std::min(MeasureText(mem, shortcuts[static_cast<size_t>(i)].name, smallFont) + P(44), P(190)));
+        total += widths.back() + (i ? gap : 0);
+      }
+      int x = midX - total / 2;
+      const int y = Y(790);
+      for (int i = 0; i < count; ++i) {
+        const RECT box{x, y, x + widths[static_cast<size_t>(i)], y + chipH};
+        Gdiplus::GraphicsPath path;
+        RoundedPath(&path, box, chipH / 2);
+        Gdiplus::SolidBrush fill(glass);
+        g.FillPath(&fill, &path);
+        Gdiplus::Pen edge(glassEdge, 1.0f);
+        g.DrawPath(&edge, &path);
+        Text(mem, shortcuts[static_cast<size_t>(i)].name, box, smallFont, ink,
+             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, false);
+        x += widths[static_cast<size_t>(i)] + gap;
+      }
+    }
+
+    // Top right: isolation selector and theme button.
+    Text(mem, L"Isolation", RECT{X(1560), Y(30), X(1640), Y(70)}, tiny, soft, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, shadow);
+    const RECT select{X(1650), Y(30), X(1824), Y(70)};
+    {
+      Gdiplus::GraphicsPath path;
+      RoundedPath(&path, select, P(12));
+      Gdiplus::SolidBrush fill(Rgb(RGB(12, 12, 16), 150));
       g.FillPath(&fill, &path);
       Gdiplus::Pen edge(glassEdge, 1.0f);
       g.DrawPath(&edge, &path);
-      Text(hdc, shortcuts[static_cast<size_t>(i)].name, box, smallFont, ink,
-           DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, false);
-      x += widths[static_cast<size_t>(i)] + gap;
     }
+    Text(mem, L"Normal", RECT{select.left + P(14), select.top, select.right - P(28), select.bottom}, smallFont, RGB(245, 243, 255),
+         DT_LEFT | DT_VCENTER | DT_SINGLELINE, false);
+    Text(mem, L"\u2304", RECT{select.right - P(28), select.top, select.right - P(8), select.bottom}, smallFont, RGB(245, 243, 255),
+         DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+    {
+      Gdiplus::SolidBrush fill(Rgb(RGB(255, 255, 255), light ? 230 : 40));
+      g.FillEllipse(&fill, X(1846), Y(28), P(44), P(44));
+      Gdiplus::Pen edge(glassEdge, 1.0f);
+      g.DrawEllipse(&edge, X(1846), Y(28), P(44), P(44));
+      Gdiplus::SolidBrush dot(Rgb(RGB(255, 255, 255), 230));
+      g.FillEllipse(&dot, X(1868) - P(5), Y(50) - P(5), P(10), P(10));
+    }
+
+    // Bottom left: RAM / CPU gauges. Bottom right: edit button.
+    for (int i = 0; i < 2; ++i) {
+      const int cx = X(58 + i * 81), cy = Y(867), rad = P(28);
+      Gdiplus::Pen track(Rgb(RGB(255, 255, 255), 50), static_cast<float>(std::max(2, P(4))));
+      g.DrawEllipse(&track, cx - rad, cy - rad, rad * 2, rad * 2);
+      Text(mem, L"0%", RECT{cx - rad, cy - P(14), cx + rad, cy + P(2)}, bold13, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+      Text(mem, i == 0 ? L"RAM" : L"CPU", RECT{cx - rad, cy + P(2), cx + rad, cy + P(16)}, nano, soft,
+           DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+    }
+    {
+      const int cx = X(1868), cy = Y(873), rad = P(22);
+      Gdiplus::SolidBrush fill(Rgb(RGB(255, 255, 255), 230));
+      g.FillEllipse(&fill, cx - rad, cy - rad, rad * 2, rad * 2);
+      DrawIconPicture(mem, L"pencil.png", RECT{cx - P(11), cy - P(11), cx + P(11), cy + P(11)});
+    }
+    DeleteObject(big); DeleteObject(mid); DeleteObject(smallFont);
+    DeleteObject(tiny); DeleteObject(bold13); DeleteObject(nano);
+
+    GdiFlush();
+    ApplyOpaqueRoundedAlpha(cache.preview.bits, w, h, 14.0f);
+    SelectObject(mem, oldBmp);
+    DeleteDC(mem);
+
+    cache.pw = w;
+    cache.ph = h;
+    cache.pAccent = accent;
+    cache.pWallpaper = look.wallpaper;
+    cache.pGradient = look.gradient;
+    cache.pShortcutIcons = look.shortcutIcons;
+    cache.pSearchEngine = look.searchEngine;
+    cache.pActiveCustomId = look.activeCustomId;
+    cache.pShortcutCount = look.shortcuts.size();
+    cache.pMinuteKey = minuteKey;
+    cache.valid = true;
   }
 
-  // Top right: isolation selector and theme button.
-  Text(hdc, L"Isolation", RECT{X(1560), Y(30), X(1640), Y(70)}, tiny, soft, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, shadow);
-  const RECT select{X(1650), Y(30), X(1824), Y(70)};
-  {
-    Gdiplus::GraphicsPath path;
-    RoundedPath(&path, select, P(12));
-    Gdiplus::SolidBrush fill(Rgb(RGB(12, 12, 16), 150));
-    g.FillPath(&fill, &path);
-    Gdiplus::Pen edge(glassEdge, 1.0f);
-    g.DrawPath(&edge, &path);
-  }
-  Text(hdc, L"Normal", RECT{select.left + P(14), select.top, select.right - P(28), select.bottom}, smallFont, RGB(245, 243, 255),
-       DT_LEFT | DT_VCENTER | DT_SINGLELINE, false);
-  Text(hdc, L"\u2304", RECT{select.right - P(28), select.top, select.right - P(8), select.bottom}, smallFont, RGB(245, 243, 255),
-       DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
-  {
-    Gdiplus::SolidBrush fill(Rgb(RGB(255, 255, 255), light ? 230 : 40));
-    g.FillEllipse(&fill, X(1846), Y(28), P(44), P(44));
-    Gdiplus::Pen edge(glassEdge, 1.0f);
-    g.DrawEllipse(&edge, X(1846), Y(28), P(44), P(44));
-    Gdiplus::SolidBrush dot(Rgb(RGB(255, 255, 255), 230));
-    g.FillEllipse(&dot, X(1868) - P(5), Y(50) - P(5), P(10), P(10));
-  }
+  cache.preview.Blit(hdc, r.left, r.top);
 
-  // Bottom left: RAM / CPU gauges. Bottom right: edit button.
-  for (int i = 0; i < 2; ++i) {
-    const int cx = X(58 + i * 81), cy = Y(867), rad = P(28);
-    Gdiplus::Pen track(Rgb(RGB(255, 255, 255), 50), static_cast<float>(std::max(2, P(4))));
-    g.DrawEllipse(&track, cx - rad, cy - rad, rad * 2, rad * 2);
-    Text(hdc, L"0%", RECT{cx - rad, cy - P(14), cx + rad, cy + P(2)}, bold13, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
-    Text(hdc, i == 0 ? L"RAM" : L"CPU", RECT{cx - rad, cy + P(2), cx + rad, cy + P(16)}, nano, soft,
-         DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
-  }
-  {
-    const int cx = X(1868), cy = Y(873), rad = P(22);
-    Gdiplus::SolidBrush fill(Rgb(RGB(255, 255, 255), 230));
-    g.FillEllipse(&fill, cx - rad, cy - rad, rad * 2, rad * 2);
-    DrawIconPicture(hdc, L"pencil.png", RECT{cx - P(11), cy - P(11), cx + P(11), cy + P(11)});
-  }
-  DeleteObject(big); DeleteObject(mid); DeleteObject(smallFont);
-  DeleteObject(tiny); DeleteObject(bold13); DeleteObject(nano);
-  RestoreDC(hdc, saved);
-
+  EnsureGdiplus();
   Gdiplus::Graphics frame(hdc);
   frame.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
   Gdiplus::GraphicsPath outline;
-  RoundedPath(&outline, r, 14);
+  RoundedPathF(&outline, Gdiplus::RectF(r.left + 0.75f, r.top + 0.75f, w - 1.5f, h - 1.5f), 13.25f);
   Gdiplus::Pen border(Rgb(accent, 150), 1.5f);
   frame.DrawPath(&border, &outline);
 }

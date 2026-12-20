@@ -65,6 +65,9 @@ void DrawDefaultBackground(HDC hdc, const RECT& r, const std::string& id,
 void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look,
                        COLORREF accent);
 
+// Clears cached bitmaps for the new-tab preview and built-in backgrounds.
+void InvalidateNewTabPreviewCache();
+
 }  // namespace vibrium
 
 #endif  // VIBRIUM_NEWTAB_PREVIEW_H_

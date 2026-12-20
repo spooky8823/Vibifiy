@@ -169,30 +169,31 @@ inline COLORREF Mix(COLORREF a, COLORREF b, int amount) {
 // The light-mode counterpart of the neutral dark shades used across the UI.
 inline COLORREF LightOf(COLORREF dark) {
   switch (GetRValue(dark)) {
-    case 10: return RGB(238, 238, 241);
-    case 14: return RGB(234, 234, 238);
-    case 18: return RGB(240, 240, 244);  // page background
-    case 27: return RGB(252, 252, 254);  // cards
-    case 35: return RGB(247, 247, 250);
-    case 43: return RGB(241, 241, 245);
-    case 48: return RGB(226, 226, 232);
-    case 52: return RGB(218, 218, 226);
-    case 58: return RGB(212, 212, 220);
-    case 68: return RGB(204, 204, 212);
-    case 72: return RGB(196, 196, 206);
+    case 10: return RGB(228, 228, 232);
+    case 14: return RGB(224, 224, 228);
+    case 18: return RGB(230, 230, 234);  // page background
+    case 27: return RGB(240, 240, 244);  // cards
+    case 35: return RGB(235, 235, 240);
+    case 43: return RGB(228, 228, 234);
+    case 48: return RGB(214, 214, 220);
+    case 52: return RGB(206, 206, 214);
+    case 58: return RGB(198, 198, 208);
+    case 68: return RGB(190, 190, 200);
+    case 72: return RGB(182, 182, 194);
     default: {
       const int l = (GetRValue(dark) + GetGValue(dark) + GetBValue(dark)) / 3;
-      const int v = std::clamp(255 - l / 3, 150, 255);
+      const int v = std::clamp(245 - l / 3, 145, 245);
       return RGB(v, v, v);
     }
   }
 }
 // `base` is a neutral dark shade. Dark mode: it with a share of a darkened
-// accent mixed in. Light mode: its light counterpart with a share of a
-// pale accent. The share (percent) is the same in both.
+// accent mixed in. Light mode: its light counterpart with a stronger share of
+// a softly lightened accent so surfaces stay clearly tinted instead of white.
 inline COLORREF TintedFor(COLORREF acc, COLORREF base, int percent) {
   if (!IsLight()) return Mix(base, Mix(acc, RGB(0, 0, 0), 35), percent);
-  return Mix(LightOf(base), Mix(acc, RGB(255, 255, 255), 45), percent);
+  const int lightPercent = std::min(100, percent + 10);
+  return Mix(LightOf(base), Mix(acc, RGB(255, 255, 255), 32), lightPercent);
 }
 inline COLORREF Tinted(COLORREF base, int percent) { return TintedFor(accent, base, percent); }
 inline COLORREF TextColor() { return IsLight() ? RGB(28, 26, 38) : RGB(241, 237, 250); }

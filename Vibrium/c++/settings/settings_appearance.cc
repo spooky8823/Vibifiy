@@ -8,7 +8,10 @@ using std::max;
 #include <gdiplus.h>
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <cwchar>
+#include <map>
 
 #include <commdlg.h>
 
@@ -43,8 +46,8 @@ constexpr Pinned kPinned[20] = {
     {L"Rust", RGB(170, 70, 30)},     {L"Slate", RGB(70, 100, 130)}};
 constexpr int kPinnedCount = 20;
 
-constexpr double kPillMs = 340.0;
-constexpr double kFadeMs = 280.0;
+constexpr double kPillMs = 150.0;
+constexpr double kFadeMs = 160.0;
 constexpr ULONGLONG kPushMs = 33;  // how often the rest of the window follows a drag
 
 double EaseOut(double t) {
@@ -108,6 +111,143 @@ void RoundedPath(Gdiplus::GraphicsPath* path, const RECT& r, int radius) {
   path->CloseFigure();
 }
 
+void RoundedPathF(Gdiplus::GraphicsPath* path, const Gdiplus::RectF& r, float radius) {
+  const float d = std::max(1.0f, std::min(radius * 2.0f, std::min(r.Width, r.Height)));
+  path->AddArc(r.X, r.Y, d, d, 180.0f, 90.0f);
+  path->AddArc(r.X + r.Width - d, r.Y, d, d, 270.0f, 90.0f);
+  path->AddArc(r.X + r.Width - d, r.Y + r.Height - d, d, d, 0.0f, 90.0f);
+  path->AddArc(r.X, r.Y + r.Height - d, d, d, 90.0f, 90.0f);
+  path->CloseFigure();
+}
+
+// Forces interior pixels opaque (GDI text clears alpha) and applies a smooth
+// anti-aliased rounded-corner alpha mask on a top-down 32bpp PARGB DIB.
+void ApplyOpaqueRoundedAlpha(uint32_t* pixels, int w, int h, float radius) {
+  if (!pixels || w <= 0 || h <= 0) return;
+  const float r = std::max(0.0f, std::min(radius, 0.5f * std::min(w, h)));
+  const int xLimit = r > 0.0f ? std::min(w, static_cast<int>(std::ceil(r)) + 1) : 0;
+  auto maskPixel = [&](uint32_t p, float dx, float dy) -> uint32_t {
+    const float qx = std::max(dx, 0.0f);
+    const float qy = std::max(dy, 0.0f);
+    const float dist = std::sqrt(qx * qx + qy * qy) - r;
+    if (dist <= -0.5f) return p | 0xFF000000u;
+    const float cov = std::clamp(0.5f - dist, 0.0f, 1.0f);
+    const uint32_t a = static_cast<uint32_t>(std::lround(255.0f * cov));
+    const uint32_t red = static_cast<uint32_t>(std::lround(((p >> 16) & 0xFFu) * cov));
+    const uint32_t grn = static_cast<uint32_t>(std::lround(((p >> 8) & 0xFFu) * cov));
+    const uint32_t blu = static_cast<uint32_t>(std::lround((p & 0xFFu) * cov));
+    return (a << 24) | (red << 16) | (grn << 8) | blu;
+  };
+  for (int y = 0; y < h; ++y) {
+    uint32_t* row = pixels + static_cast<size_t>(y) * w;
+    const float dy = r > 0.0f ? std::max(r - (y + 0.5f), (y + 0.5f) - (h - r)) : -1.0f;
+    if (dy <= -1.0f) {
+      for (int x = 0; x < w; ++x) row[x] |= 0xFF000000u;
+      continue;
+    }
+    for (int x = 0; x < xLimit; ++x) {
+      const float dx = std::max(r - (x + 0.5f), (x + 0.5f) - (w - r));
+      row[x] = dx <= -1.0f ? (row[x] | 0xFF000000u) : maskPixel(row[x], dx, dy);
+    }
+    const int midEnd = std::max(xLimit, w - xLimit);
+    for (int x = xLimit; x < midEnd; ++x) row[x] |= 0xFF000000u;
+    for (int x = midEnd; x < w; ++x) {
+      const float dx = std::max(r - (x + 0.5f), (x + 0.5f) - (w - r));
+      row[x] = dx <= -1.0f ? (row[x] | 0xFF000000u) : maskPixel(row[x], dx, dy);
+    }
+  }
+}
+
+struct RoundedDib {
+  HBITMAP bitmap = nullptr;
+  uint32_t* bits = nullptr;
+  int w = 0;
+  int h = 0;
+  void Release() {
+    if (bitmap) DeleteObject(bitmap);
+    bitmap = nullptr;
+    bits = nullptr;
+    w = h = 0;
+  }
+  bool Create(HDC refDc, int width, int height) {
+    if (bitmap && w == width && h == height && bits) return true;
+    Release();
+    if (width <= 0 || height <= 0) return false;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;  // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* raw = nullptr;
+    bitmap = CreateDIBSection(refDc, &info, DIB_RGB_COLORS, &raw, nullptr, 0);
+    if (!bitmap || !raw) {
+      Release();
+      return false;
+    }
+    bits = static_cast<uint32_t*>(raw);
+    w = width;
+    h = height;
+    return true;
+  }
+  void Blit(HDC dst, int x, int y) const {
+    if (!bitmap || w <= 0 || h <= 0) return;
+    HDC mem = CreateCompatibleDC(dst);
+    HGDIOBJ old = SelectObject(mem, bitmap);
+    BLENDFUNCTION bf{};
+    bf.BlendOp = AC_SRC_OVER;
+    bf.SourceConstantAlpha = 255;
+    bf.AlphaFormat = AC_SRC_ALPHA;
+    AlphaBlend(dst, x, y, w, h, mem, 0, 0, w, h, bf);
+    SelectObject(mem, old);
+    DeleteDC(mem);
+  }
+};
+
+struct CardKey {
+  COLORREF accent = 0;
+  int w = 0;
+  int h = 0;
+  bool light = false;
+  bool operator<(const CardKey& o) const {
+    if (accent != o.accent) return accent < o.accent;
+    if (w != o.w) return w < o.w;
+    if (h != o.h) return h < o.h;
+    return light < o.light;
+  }
+};
+
+struct CustomThumbKey {
+  std::string id;
+  int w = 0;
+  int h = 0;
+  bool operator<(const CustomThumbKey& o) const {
+    if (id != o.id) return id < o.id;
+    if (w != o.w) return w < o.w;
+    return h < o.h;
+  }
+};
+
+struct AppearanceCacheState {
+  std::map<CardKey, RoundedDib> cards;
+  std::map<CustomThumbKey, RoundedDib> customThumbs;
+  RoundedDib svDib;
+  double svDibHue = -1.0;
+  int svDibW = 0;
+  int svDibH = 0;
+  RoundedDib hueDib;
+  void ClearCustomThumbs() {
+    for (auto& kv : customThumbs) kv.second.Release();
+    customThumbs.clear();
+  }
+};
+
+AppearanceCacheState& AppearanceCache() {
+  static AppearanceCacheState* state = new AppearanceCacheState();  // process lifetime
+  return *state;
+}
+
 int Width(const RECT& r) { return static_cast<int>(r.right - r.left); }
 int Height(const RECT& r) { return static_cast<int>(r.bottom - r.top); }
 
@@ -145,6 +285,8 @@ void AppearanceSection::OnHide() {
 
 void AppearanceSection::ReloadLook() {
   look_ = ReadNewTabLook(ProfileRoot());
+  AppearanceCache().ClearCustomThumbs();
+  InvalidateNewTabPreviewCache();
   // Shortcut icons are fetched in the background when they are missing.
   std::vector<std::wstring> hosts;
   for (const auto& s : look_.shortcuts) {
@@ -181,27 +323,28 @@ void AppearanceSection::Arrange() {
   const int mid = frame.cx + frame.cw / 2;
 
   // Navigation pill (fixed), centred.
-  HDC dc = GetDC(host_->window());
-  const wchar_t* navNames[2] = {L"Colours", L"New Tab"};
-  const wchar_t* optNames[2] = {L"New Tab Page with Icons", L"New Tab Page without Icons"};
-  int navW[2], optW[2];
-  for (int i = 0; i < 2; ++i) {
-    navW[i] = TextWidth(dc, f.ui, navNames[i]) + 50;
-    optW[i] = TextWidth(dc, f.ui, optNames[i]);
+  if (!metricsMeasured_) {
+    HDC dc = GetDC(host_->window());
+    const wchar_t* navNames[2] = {L"Colours", L"New Tab"};
+    const wchar_t* optNames[2] = {L"New Tab Page with Icons", L"New Tab Page without Icons"};
+    const wchar_t* bgTabNames[2] = {L"Default Vibrium Backgrounds", L"Custom Background"};
+    for (int i = 0; i < 2; ++i) {
+      navW_[i] = TextWidth(dc, f.ui, navNames[i]) + 50;
+      optW_[i] = TextWidth(dc, f.ui, optNames[i]);
+      bgW_[i] = TextWidth(dc, f.ui, bgTabNames[i]);
+    }
+    ReleaseDC(host_->window(), dc);
+    metricsMeasured_ = true;
   }
-  const wchar_t* bgTabNames[2] = {L"Default Vibrium Backgrounds", L"Custom Background"};
-  int bgW[2];
-  for (int i = 0; i < 2; ++i) bgW[i] = TextWidth(dc, f.ui, bgTabNames[i]);
-  ReleaseDC(host_->window(), dc);
-  const int inner = navW[0] + navW[1] + 6;
+  const int inner = navW_[0] + navW_[1] + 6;
   const int navTop = subtitle_.bottom + 18;
   navBox_ = RECT{mid - (inner + 12) / 2, navTop, mid + (inner + 12) / 2, navTop + 48};
   int x = navBox_.left + 6;
   hits_.Add(RECT{0, 0, 0, 0}, 0);  // keep the hit list non-empty
   for (int i = 0; i < 2; ++i) {
-    navButton_[i] = RECT{x, navBox_.top + 6, x + navW[i], navBox_.bottom - 6};
+    navButton_[i] = RECT{x, navBox_.top + 6, x + navW_[i], navBox_.bottom - 6};
     hits_.Add(navButton_[i], kHitNav + i);
-    x += navW[i] + 6;
+    x += navW_[i] + 6;
   }
   pillToX_ = navButton_[tab_].left;
   pillToW_ = navButton_[tab_].right - navButton_[tab_].left;
@@ -246,28 +389,31 @@ void AppearanceSection::Arrange() {
     AddHit(resetRect_, kHitResetAccent);
     y = picker_.bottom + 30;
 
-    // Pinned colours: miniature browsers, three per row.
-    pinnedLabel_ = RECT{left, y, left + colW, y + 26};
-    y += 36;
+    // Pinned colours: miniature browsers, fitting as many per row as fit across the page.
     const int cgap = 16;
-    const int cw = (colW - 2 * cgap) / 3;
+    constexpr int kCardBaseW = 260;
+    const int perRow = std::max(1, (frame.cw + cgap) / (kCardBaseW + cgap));
+    const int cw = (frame.cw - (perRow - 1) * cgap) / perRow;
     const int ch = cw * 60 / 100;
+    pinnedLabel_ = RECT{frame.cx, y, frame.right, y + 26};
+    y += 36;
     for (int i = 0; i < kPinnedCount; ++i) {
-      const int col = i % 3, row = i / 3;
-      const RECT r{left + col * (cw + cgap), y + row * (ch + 30 + cgap),
-                   left + col * (cw + cgap) + cw, y + row * (ch + 30 + cgap) + ch};
+      const int col = i % perRow, row = i / perRow;
+      const int rx = frame.cx + col * (cw + cgap);
+      const int ry = y + row * (ch + 30 + cgap);
+      const RECT r{rx, ry, rx + cw, ry + ch};
       card_.push_back(r);
       AddHit(r, kHitCard + i);
     }
-    y += ((kPinnedCount + 2) / 3) * (ch + 30 + cgap);
+    y += ((kPinnedCount + perRow - 1) / perRow) * (ch + 30 + cgap);
   } else {
     // New Tab: options, faithful preview, wallpaper picker.
-    const int total = optW[0] + optW[1] + 34;
+    const int total = optW_[0] + optW_[1] + 34;
     int ox = mid - total / 2;
     for (int i = 0; i < 2; ++i) {
-      option_[i] = RECT{ox, y, ox + optW[i], y + 32};
+      option_[i] = RECT{ox, y, ox + optW_[i], y + 32};
       AddHit(RECT{option_[i].left - 6, option_[i].top, option_[i].right + 6, option_[i].bottom}, kHitOption + i);
-      ox += optW[i] + 34;
+      ox += optW_[i] + 34;
     }
     y += 32 + 16;
     const int pw = std::min(frame.cw, 1100);
@@ -281,9 +427,9 @@ void AppearanceSection::Arrange() {
     y += 34;
     int tx = px;
     for (int i = 0; i < 2; ++i) {
-      bgTabRect_[i] = RECT{tx, y, tx + bgW[i], y + 32};
+      bgTabRect_[i] = RECT{tx, y, tx + bgW_[i], y + 32};
       AddHit(RECT{bgTabRect_[i].left - 6, bgTabRect_[i].top, bgTabRect_[i].right + 6, bgTabRect_[i].bottom}, kHitBgTab + i);
-      tx += bgW[i] + 34;
+      tx += bgW_[i] + 34;
     }
     y += 32 + 18;
     const int gap = 16;
@@ -511,14 +657,15 @@ void AppearanceSection::StopFrameTimerIfIdle() {
 
 void AppearanceSection::OnFrame() {
   const ULONGLONG now = GetTickCount64();
-  bool repaint = false;
+  bool repaintAll = false;
+  bool repaintPill = false;
   if (pillMoving_) {
     const double t = static_cast<double>(now - pillStart_) / kPillMs;
     const double e = EaseOut(t);
     pillX_ = pillFromX_ + (pillToX_ - pillFromX_) * e;
     pillW_ = pillFromW_ + (pillToW_ - pillFromW_) * e;
     if (t >= 1.0) pillMoving_ = false;
-    repaint = true;
+    repaintPill = true;
   }
   if (fading_) {
     const double t = static_cast<double>(now - fadeStart_) / kFadeMs;
@@ -533,11 +680,15 @@ void AppearanceSection::OnFrame() {
       SyncPickerFromAccent();
       PushThrottled();
     }
-    repaint = true;
+    repaintAll = true;
   }
   if (pendingPush_ && now - lastPush_ >= kPushMs) PushNow();
-  if (FaviconCache::Get().TakeUpdated()) repaint = true;  // icons arrived
-  if (repaint) RepaintContent();
+  if (FaviconCache::Get().TakeUpdated()) {
+    InvalidateNewTabPreviewCache();
+    repaintAll = true;  // icons arrived
+  }
+  if (repaintAll) RepaintContent();
+  else if (repaintPill) RepaintRect(Inflated(navBox_, 4, 4));
   StopFrameTimerIfIdle();
 }
 
@@ -660,114 +811,132 @@ void AppearanceSection::BuildSvPixels() {
   }
 }
 
-// A tiny browser window in the accent `acc`, drawn the way the real window is
-// coloured in the current mode: tab strip with the app icon, toolbar with the
-// address pill, and a new-tab page below.
+// A tiny browser window in the accent `acc`, rendered once into a cached
+// anti-aliased rounded-corner DIB and blitted on subsequent paints.
 void AppearanceSection::PaintMiniBrowser(HDC hdc, const RECT& r, COLORREF acc, bool selected, bool hover) {
   const bool light = Theme::IsLight();
   const int w = Width(r), h = Height(r);
-  const COLORREF pageBg = Theme::TintedFor(acc, RGB(18, 18, 20), 18);
-  const COLORREF pill = Theme::TintedFor(acc, RGB(35, 35, 39), 30);
-  const COLORREF barBg = Theme::Mix(light ? RGB(255, 255, 255) : RGB(0, 0, 0), acc, light ? 30 : 34);
-  const COLORREF ink = light ? RGB(28, 26, 38) : RGB(238, 238, 238);
-  const int stripH = h * 20 / 100;
-  const int toolH = h * 17 / 100;
+  if (w <= 0 || h <= 0) return;
 
-  const int saved = SaveDC(hdc);
-  HRGN region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, 20, 20);
-  SelectClipRgn(hdc, region);
-  DeleteObject(region);
-  {
-    Gdiplus::Graphics g(hdc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    // Tab strip.
-    Gdiplus::SolidBrush strip(Rgb(barBg));
-    g.FillRectangle(&strip, Gdiplus::Rect(r.left, r.top, w, stripH));
-    // Active tab merges into the toolbar.
-    const int tabX = r.left + w * 4 / 100, tabW = w * 34 / 100;
-    Gdiplus::PointF tab[4] = {
-        {static_cast<float>(tabX - stripH / 3), static_cast<float>(r.top + stripH)},
-        {static_cast<float>(tabX + stripH / 4), static_cast<float>(r.top + 3)},
-        {static_cast<float>(tabX + tabW - stripH / 4), static_cast<float>(r.top + 3)},
-        {static_cast<float>(tabX + tabW + stripH / 3), static_cast<float>(r.top + stripH)}};
-    Gdiplus::SolidBrush tabFill(Rgb(pageBg));
-    g.FillPolygon(&tabFill, tab, 4);
-    Gdiplus::Pen tabEdge(Rgb(Theme::Mix(pageBg, acc, 60)), 1.5f);
-    g.DrawLines(&tabEdge, tab, 4);
-    // "+" button.
-    Gdiplus::Pen plus(Rgb(ink, 200), 1.5f);
-    const int px = tabX + tabW + stripH, py = r.top + stripH / 2;
-    g.DrawLine(&plus, px - 4, py, px + 4, py);
-    g.DrawLine(&plus, px, py - 4, px, py + 4);
-    // Window buttons.
-    for (int i = 0; i < 3; ++i) {
-      const int bx = r.right - 14 - i * 16, by = r.top + stripH / 2;
-      if (i == 0) { g.DrawLine(&plus, bx - 3, by - 3, bx + 3, by + 3); g.DrawLine(&plus, bx - 3, by + 3, bx + 3, by - 3); }
-      else if (i == 1) g.DrawRectangle(&plus, bx - 3, by - 3, 6, 6);
-      else g.DrawLine(&plus, bx - 3, by, bx + 3, by);
+  const CardKey key{acc, w, h, light};
+  auto& cache = AppearanceCache().cards;
+  auto it = cache.find(key);
+  if (it == cache.end()) {
+    if (cache.size() > static_cast<size_t>(kPinnedCount * 2)) {
+      for (auto& kv : cache) kv.second.Release();
+      cache.clear();
     }
-    // Toolbar.
-    Gdiplus::SolidBrush tool(Rgb(pageBg));
-    g.FillRectangle(&tool, Gdiplus::Rect(r.left, r.top + stripH, w, toolH));
-    const RECT pillR{r.left + w * 17 / 100, r.top + stripH + 4, r.right - w * 8 / 100, r.top + stripH + toolH - 4};
-    Gdiplus::GraphicsPath pillPath;
-    RoundedPath(&pillPath, pillR, Height(pillR) / 2);
-    Gdiplus::SolidBrush pillFill(Rgb(pill));
-    g.FillPath(&pillFill, &pillPath);
-    Gdiplus::Pen nav(Rgb(acc), 1.6f);
-    for (int i = 0; i < 4; ++i) {  // back / home / reload / forward as dots in the accent
-      Gdiplus::SolidBrush dot(Rgb(acc));
-      g.FillEllipse(&dot, r.left + 10 + i * 12, r.top + stripH + toolH / 2 - 3, 6, 6);
+    RoundedDib dib;
+    if (!dib.Create(hdc, w, h)) return;
+    const COLORREF pageBg = Theme::TintedFor(acc, RGB(18, 18, 20), 18);
+    const COLORREF pill = Theme::TintedFor(acc, RGB(35, 35, 39), 30);
+    const COLORREF barBg = Theme::Mix(light ? RGB(240, 240, 244) : RGB(0, 0, 0), acc, light ? 36 : 34);
+    const COLORREF ink = light ? RGB(28, 26, 38) : RGB(238, 238, 238);
+    const int stripH = h * 20 / 100;
+    const int toolH = h * 17 / 100;
+    const int tabX = w * 4 / 100, tabW = w * 34 / 100;
+
+    HDC mem = CreateCompatibleDC(hdc);
+    HGDIOBJ oldBmp = SelectObject(mem, dib.bitmap);
+    {
+      Gdiplus::Graphics g(mem);
+      g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+      // Tab strip.
+      Gdiplus::SolidBrush strip(Rgb(barBg));
+      g.FillRectangle(&strip, Gdiplus::Rect(0, 0, w, stripH));
+      // Active tab merges into the toolbar.
+      Gdiplus::PointF tab[4] = {
+          {static_cast<float>(tabX - stripH / 3), static_cast<float>(stripH)},
+          {static_cast<float>(tabX + stripH / 4), 3.0f},
+          {static_cast<float>(tabX + tabW - stripH / 4), 3.0f},
+          {static_cast<float>(tabX + tabW + stripH / 3), static_cast<float>(stripH)}};
+      Gdiplus::SolidBrush tabFill(Rgb(pageBg));
+      g.FillPolygon(&tabFill, tab, 4);
+      Gdiplus::Pen tabEdge(Rgb(Theme::Mix(pageBg, acc, 60)), 1.5f);
+      g.DrawLines(&tabEdge, tab, 4);
+      // "+" button.
+      Gdiplus::Pen plus(Rgb(ink, 200), 1.5f);
+      const int px = tabX + tabW + stripH, py = stripH / 2;
+      g.DrawLine(&plus, px - 4, py, px + 4, py);
+      g.DrawLine(&plus, px, py - 4, px, py + 4);
+      // Window buttons.
+      for (int i = 0; i < 3; ++i) {
+        const int bx = w - 14 - i * 16, by = stripH / 2;
+        if (i == 0) { g.DrawLine(&plus, bx - 3, by - 3, bx + 3, by + 3); g.DrawLine(&plus, bx - 3, by + 3, bx + 3, by - 3); }
+        else if (i == 1) g.DrawRectangle(&plus, bx - 3, by - 3, 6, 6);
+        else g.DrawLine(&plus, bx - 3, by, bx + 3, by);
+      }
+      // Toolbar.
+      Gdiplus::SolidBrush tool(Rgb(pageBg));
+      g.FillRectangle(&tool, Gdiplus::Rect(0, stripH, w, toolH));
+      const RECT pillR{w * 17 / 100, stripH + 4, w - w * 8 / 100, stripH + toolH - 4};
+      Gdiplus::GraphicsPath pillPath;
+      RoundedPath(&pillPath, pillR, Height(pillR) / 2);
+      Gdiplus::SolidBrush pillFill(Rgb(pill));
+      g.FillPath(&pillFill, &pillPath);
+      for (int i = 0; i < 4; ++i) {  // back / home / reload / forward as dots in the accent
+        Gdiplus::SolidBrush dot(Rgb(acc));
+        g.FillEllipse(&dot, 10 + i * 12, stripH + toolH / 2 - 3, 6, 6);
+      }
+      // Page.
+      const RECT page{0, stripH + toolH, w, h};
+      Gdiplus::SolidBrush pageFill(Rgb(Theme::Mix(RGB(7, 16, 27), acc, 8)));
+      g.FillRectangle(&pageFill, Gdiplus::Rect(page.left, page.top, Width(page), Height(page)));
+      Gdiplus::GraphicsPath glow;
+      glow.AddEllipse(page.left - Width(page) / 8, page.top + Height(page) / 2, Width(page) * 5 / 4, Height(page));
+      Gdiplus::PathGradientBrush glowBrush(&glow);
+      glowBrush.SetCenterPoint(Gdiplus::Point(page.left + Width(page) / 2, page.bottom));
+      glowBrush.SetCenterColor(Rgb(acc, 230));
+      const Gdiplus::Color edge = Rgb(acc, 0);
+      int count = 1;
+      glowBrush.SetSurroundColors(&edge, &count);
+      g.FillRectangle(&glowBrush, Gdiplus::Rect(page.left, page.top, Width(page), Height(page)));
+      // Search bar and shortcut circles.
+      const RECT bar{page.left + Width(page) * 22 / 100, page.top + Height(page) * 30 / 100,
+                     page.right - Width(page) * 22 / 100, page.top + Height(page) * 30 / 100 + std::max(8, Height(page) / 7)};
+      Gdiplus::GraphicsPath barPath;
+      RoundedPath(&barPath, bar, Height(bar) / 2);
+      Gdiplus::SolidBrush barFill(Gdiplus::Color(70, 255, 255, 255));
+      g.FillPath(&barFill, &barPath);
+      Gdiplus::Pen barEdge(Rgb(acc), 1.0f);
+      g.DrawPath(&barEdge, &barPath);
+      for (int i = 0; i < 5; ++i) {
+        Gdiplus::SolidBrush circle(Gdiplus::Color(80, 255, 255, 255));
+        const int d = std::max(8, Height(page) / 9);
+        g.FillEllipse(&circle, page.left + Width(page) * 22 / 100 + i * (Width(page) * 56 / 100 / 4) - d / 2,
+                      page.bottom - Height(page) * 28 / 100, d, d);
+      }
     }
-    // Page.
-    const RECT page{r.left, r.top + stripH + toolH, r.right, r.bottom};
-    Gdiplus::SolidBrush pageFill(Rgb(Theme::Mix(RGB(7, 16, 27), acc, 8)));
-    g.FillRectangle(&pageFill, Gdiplus::Rect(page.left, page.top, Width(page), Height(page)));
-    Gdiplus::GraphicsPath glow;
-    glow.AddEllipse(page.left - Width(page) / 8, page.top + Height(page) / 2, Width(page) * 5 / 4, Height(page));
-    Gdiplus::PathGradientBrush glowBrush(&glow);
-    glowBrush.SetCenterPoint(Gdiplus::Point(page.left + Width(page) / 2, page.bottom));
-    glowBrush.SetCenterColor(Rgb(acc, 230));
-    const Gdiplus::Color edge = Rgb(acc, 0);
-    int count = 1;
-    glowBrush.SetSurroundColors(&edge, &count);
-    g.FillRectangle(&glowBrush, Gdiplus::Rect(page.left, page.top, Width(page), Height(page)));
-    // Search bar and shortcut circles.
-    const RECT bar{page.left + Width(page) * 22 / 100, page.top + Height(page) * 30 / 100,
-                   page.right - Width(page) * 22 / 100, page.top + Height(page) * 30 / 100 + std::max(8, Height(page) / 7)};
-    Gdiplus::GraphicsPath barPath;
-    RoundedPath(&barPath, bar, Height(bar) / 2);
-    Gdiplus::SolidBrush barFill(Gdiplus::Color(70, 255, 255, 255));
-    g.FillPath(&barFill, &barPath);
-    Gdiplus::Pen barEdge(Rgb(acc), 1.0f);
-    g.DrawPath(&barEdge, &barPath);
-    for (int i = 0; i < 5; ++i) {
-      Gdiplus::SolidBrush circle(Gdiplus::Color(80, 255, 255, 255));
-      const int d = std::max(8, Height(page) / 9);
-      g.FillEllipse(&circle, page.left + Width(page) * 22 / 100 + i * (Width(page) * 56 / 100 / 4) - d / 2,
-                    page.bottom - Height(page) * 28 / 100, d, d);
-    }
+    // The app icon and title in the active tab, as in the real tab strip.
+    const int icon = std::max(10, stripH - 8);
+    DrawIconPicture(mem, L"appicon.png", RECT{tabX + 6, (stripH - icon) / 2 + 1, tabX + 6 + icon, (stripH - icon) / 2 + 1 + icon});
+    HFONT tiny = CreateFontW(-std::max(8, stripH * 45 / 100), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    HGDIOBJ old = SelectObject(mem, tiny);
+    SetBkMode(mem, TRANSPARENT);
+    SetTextColor(mem, ink);
+    RECT label{tabX + 8 + icon, 2, tabX + tabW - 4, stripH};
+    DrawTextW(mem, L"New Tab", -1, &label, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SelectObject(mem, old);
+    DeleteObject(tiny);
+
+    GdiFlush();
+    ApplyOpaqueRoundedAlpha(dib.bits, w, h, 10.0f);
+    SelectObject(mem, oldBmp);
+    DeleteDC(mem);
+    it = cache.emplace(key, dib).first;
   }
-  // The app icon and title in the active tab, as in the real tab strip.
-  const int tabX = r.left + w * 4 / 100;
-  const int icon = std::max(10, stripH - 8);
-  DrawIconPicture(hdc, L"appicon.png", RECT{tabX + 6, r.top + (stripH - icon) / 2 + 1, tabX + 6 + icon, r.top + (stripH - icon) / 2 + 1 + icon});
-  HFONT tiny = CreateFontW(-std::max(8, stripH * 45 / 100), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-  HGDIOBJ old = SelectObject(hdc, tiny);
-  SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, ink);
-  RECT label{tabX + 8 + icon, r.top + 2, tabX + w * 34 / 100 - 4, r.top + stripH};
-  DrawTextW(hdc, L"New Tab", -1, &label, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
-  SelectObject(hdc, old);
-  DeleteObject(tiny);
-  RestoreDC(hdc, saved);
 
+  it->second.Blit(hdc, r.left, r.top);
+
+  const int stripH = h * 20 / 100;
   Gdiplus::Graphics g(hdc);
   g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  const float pw = selected ? 3.0f : (hover ? 2.0f : 1.0f);
+  const float half = pw * 0.5f;
   Gdiplus::GraphicsPath outline;
-  RoundedPath(&outline, r, 10);
-  Gdiplus::Pen border(selected ? Rgb(RGB(255, 255, 255)) : (hover ? Rgb(acc) : Rgb(kBorderStrong)), selected ? 3.0f : (hover ? 2.0f : 1.0f));
+  RoundedPathF(&outline, Gdiplus::RectF(r.left + half, r.top + half, w - pw, h - pw), std::max(1.0f, 10.0f - half));
+  Gdiplus::Pen border(selected ? Rgb(RGB(255, 255, 255)) : (hover ? Rgb(acc) : Rgb(kBorderStrong)), pw);
   g.DrawPath(&border, &outline);
   if (selected) {  // check badge
     const int bx = r.right - 24, by = r.top + stripH + 8;
@@ -855,22 +1024,37 @@ void AppearanceSection::Paint(HDC hdc) {
                         : entry.first == "accent-wave");
       } else {
         const NewTabLook::Saved& s = look_.saved[i];
-        const int sv = SaveDC(hdc);
-        HRGN region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, 24, 24);
-        SelectClipRgn(hdc, region);
-        DeleteObject(region);
-        IntersectClipRect(hdc, clip_.left, clip_.top, clip_.right, clip_.bottom);
-        DrawPictureRect(hdc, s.key, r);
-        RestoreDC(hdc, sv);
+        const int tw = Width(r), th = Height(r);
+        if (tw > 0 && th > 0) {
+          const CustomThumbKey key{s.id, tw, th};
+          auto& thumbs = AppearanceCache().customThumbs;
+          auto it = thumbs.find(key);
+          if (it == thumbs.end()) {
+            RoundedDib dib;
+            if (dib.Create(hdc, tw, th)) {
+              HDC mem = CreateCompatibleDC(hdc);
+              HGDIOBJ oldBmp = SelectObject(mem, dib.bitmap);
+              DrawPictureRect(mem, s.key, RECT{0, 0, tw, th});
+              GdiFlush();
+              ApplyOpaqueRoundedAlpha(dib.bits, tw, th, 12.0f);
+              SelectObject(mem, oldBmp);
+              DeleteDC(mem);
+              it = thumbs.emplace(key, dib).first;
+            }
+          }
+          if (it != thumbs.end()) it->second.Blit(hdc, r.left, r.top);
+        }
         name = s.name;
         selected = s.id == look_.activeCustomId;
       }
       Gdiplus::Graphics g(hdc);
       g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-      Gdiplus::GraphicsPath outline;
-      RoundedPath(&outline, r, 12);
       const bool hover = hoverId_ == (bgTab_ == 0 ? kHitBgDefault : kHitBgSaved) + static_cast<int>(i);
-      Gdiplus::Pen border(selected ? Rgb(accent) : (hover ? Rgb(RGB(255, 255, 255), 200) : Rgb(kBorderStrong)), selected ? 3.0f : 1.0f);
+      const float pw = selected ? 3.0f : 1.0f;
+      const float half = pw * 0.5f;
+      Gdiplus::GraphicsPath outline;
+      RoundedPathF(&outline, Gdiplus::RectF(r.left + half, r.top + half, Width(r) - pw, Height(r) - pw), std::max(1.0f, 12.0f - half));
+      Gdiplus::Pen border(selected ? Rgb(accent) : (hover ? Rgb(RGB(255, 255, 255), 200) : Rgb(kBorderStrong)), pw);
       g.DrawPath(&border, &outline);
       if (selected) {
         Gdiplus::SolidBrush badge(Rgb(accent));
@@ -935,7 +1119,21 @@ void AppearanceSection::Paint(HDC hdc) {
     // Picker card.
     FillRound(hdc, picker_, 14, kPanel, kBorder);
     BuildSvPixels();
-    if (huePixels_.empty() || hueH_ != Height(hue_) || hueW_ != Width(hue_)) {
+    AppearanceCacheState& pcache = AppearanceCache();
+    if (pcache.svDib.w != svW_ || pcache.svDib.h != svH_ || !pcache.svDib.bitmap) {
+      pcache.svDib.Create(hdc, svW_, svH_);
+    }
+    if (pcache.svDib.bits &&
+        (pcache.svDibHue != svHue_ || pcache.svDibW != svW_ || pcache.svDibH != svH_)) {
+      const size_t count = static_cast<size_t>(svW_) * svH_;
+      memcpy(pcache.svDib.bits, svPixels_.data(), count * sizeof(uint32_t));
+      ApplyOpaqueRoundedAlpha(pcache.svDib.bits, svW_, svH_, 10.0f);
+      pcache.svDibHue = svHue_;
+      pcache.svDibW = svW_;
+      pcache.svDibH = svH_;
+    }
+    if (huePixels_.empty() || hueH_ != Height(hue_) || hueW_ != Width(hue_) ||
+        !pcache.hueDib.bitmap || pcache.hueDib.w != hueW_ || pcache.hueDib.h != hueH_) {
       hueW_ = std::max(1, Width(hue_));
       hueH_ = std::max(1, Height(hue_));
       huePixels_.resize(static_cast<size_t>(hueW_) * hueH_);
@@ -944,28 +1142,25 @@ void AppearanceSection::Paint(HDC hdc) {
         const uint32_t px = 0xFF000000u | (GetRValue(c) << 16) | (GetGValue(c) << 8) | GetBValue(c);
         for (int x = 0; x < hueW_; ++x) huePixels_[static_cast<size_t>(y) * hueW_ + x] = px;
       }
+      if (pcache.hueDib.Create(hdc, hueW_, hueH_)) {
+        memcpy(pcache.hueDib.bits, huePixels_.data(), static_cast<size_t>(hueW_) * hueH_ * sizeof(uint32_t));
+        ApplyOpaqueRoundedAlpha(pcache.hueDib.bits, hueW_, hueH_, 10.0f);
+      }
     }
+    pcache.svDib.Blit(hdc, sv_.left, sv_.top);
+    pcache.hueDib.Blit(hdc, hue_.left, hue_.top);
     {
       Gdiplus::Graphics g(hdc);
       g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-      g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
       {
-        Gdiplus::Bitmap bmp(svW_, svH_, svW_ * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(svPixels_.data()));
         Gdiplus::GraphicsPath clip;
-        RoundedPath(&clip, sv_, 10);
-        g.SetClip(&clip);
-        g.DrawImage(&bmp, Gdiplus::Rect(sv_.left, sv_.top, svW_, svH_));
-        g.ResetClip();
+        RoundedPathF(&clip, Gdiplus::RectF(sv_.left + 0.5f, sv_.top + 0.5f, svW_ - 1.0f, svH_ - 1.0f), 9.5f);
         Gdiplus::Pen edge(Rgb(kBorderStrong), 1.0f);
         g.DrawPath(&edge, &clip);
       }
       {
-        Gdiplus::Bitmap bmp(hueW_, hueH_, hueW_ * 4, PixelFormat32bppRGB, reinterpret_cast<BYTE*>(huePixels_.data()));
         Gdiplus::GraphicsPath clip;
-        RoundedPath(&clip, hue_, 10);
-        g.SetClip(&clip);
-        g.DrawImage(&bmp, Gdiplus::Rect(hue_.left, hue_.top, hueW_, hueH_));
-        g.ResetClip();
+        RoundedPathF(&clip, Gdiplus::RectF(hue_.left + 0.5f, hue_.top + 0.5f, hueW_ - 1.0f, hueH_ - 1.0f), 9.5f);
         Gdiplus::Pen edge(Rgb(kBorderStrong), 1.0f);
         g.DrawPath(&edge, &clip);
       }
