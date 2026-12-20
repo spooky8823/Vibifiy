@@ -32,7 +32,11 @@ inline COLORREF kBorderStrong = RGB(72, 72, 78);
 inline COLORREF kSoft = RGB(48, 48, 54);
 inline COLORREF kSoftStrong = RGB(58, 58, 64);
 // Recomputed when the accent or "Tint the interface" changes (see theme.h).
+inline COLORREF kText = RGB(241, 237, 250);
+inline COLORREF kMuted = RGB(157, 148, 177);
 inline void RefreshPalette() {
+  kText = Theme::TextColor();
+  kMuted = Theme::MutedColor();
   kBg = Theme::Tinted(RGB(18, 18, 20), 18);
   kPanel = Theme::Tinted(RGB(27, 27, 30), 24);
   kPanel2 = Theme::Tinted(RGB(35, 35, 39), 30);
@@ -46,8 +50,6 @@ inline void RefreshPalette() {
 inline const bool kPaletteHooked =
     (Theme::paletteHooks.push_back(&RefreshPalette), RefreshPalette(), true);
 
-inline constexpr COLORREF kText = RGB(241, 237, 250);
-inline constexpr COLORREF kMuted = RGB(157, 148, 177);
 inline constexpr COLORREF kGood = RGB(95, 211, 154);
 inline constexpr COLORREF kBad = RGB(255, 122, 144);
 inline constexpr COLORREF kWarn = RGB(242, 184, 75);

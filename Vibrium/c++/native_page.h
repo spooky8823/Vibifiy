@@ -24,7 +24,11 @@ inline COLORREF kPanel = RGB(27, 27, 30);
 inline COLORREF kPanel2 = RGB(35, 35, 39);
 inline COLORREF kPanel3 = RGB(43, 43, 48);
 inline COLORREF kBorder = RGB(52, 52, 57);
+inline COLORREF kText = RGB(241, 237, 250);
+inline COLORREF kMuted = RGB(157, 148, 177);
 inline void RefreshPalette() {
+  kText = Theme::TextColor();
+  kMuted = Theme::MutedColor();
   kBg = Theme::Tinted(RGB(18, 18, 20), 18);
   kPanel = Theme::Tinted(RGB(27, 27, 30), 24);
   kPanel2 = Theme::Tinted(RGB(35, 35, 39), 30);
@@ -33,8 +37,6 @@ inline void RefreshPalette() {
 }
 inline const bool kPaletteHooked =
     (Theme::paletteHooks.push_back(&RefreshPalette), RefreshPalette(), true);
-inline constexpr COLORREF kText = RGB(241, 237, 250);
-inline constexpr COLORREF kMuted = RGB(157, 148, 177);
 inline constexpr COLORREF kGood = RGB(95, 211, 154);
 inline constexpr COLORREF kBad = RGB(255, 122, 144);
 }  // namespace pageui

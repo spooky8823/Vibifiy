@@ -44,6 +44,7 @@ class SettingsPage final : private SettingsHost {
   void SetOnThemeChanged(std::function<void(COLORREF)> callback) { onThemeChanged_ = std::move(callback); }
   // Called after the user confirms "Update Vibrium Browser". The owner starts
   // the updater and closes the browser.
+  void SetOnReloadNewTabs(std::function<void()> callback) { onReloadNewTabs_ = std::move(callback); }
   void SetOnShortcutIconsChanged(std::function<void(bool)> callback) { onShortcutIcons_ = std::move(callback); }
   void SetOnUpdateRequested(std::function<void()> callback) { onUpdateRequested_ = std::move(callback); }
 
@@ -71,6 +72,7 @@ class SettingsPage final : private SettingsHost {
   void StartFlashTimer() override;
   void NotifyAccentChanged(COLORREF color) override;
   void NotifyShortcutIcons(bool on) override;
+  void ReloadNewTabPages() override;
   void SetFrameTimer(bool on) override;
   void RepaintEverything() override;
   void RequestUpdate() override;
@@ -123,6 +125,7 @@ class SettingsPage final : private SettingsHost {
   std::function<void(COLORREF)> onThemeChanged_;
   std::function<void()> onUpdateRequested_;
   std::function<void(bool)> onShortcutIcons_;
+  std::function<void()> onReloadNewTabs_;
 };
 
 }  // namespace vibrium

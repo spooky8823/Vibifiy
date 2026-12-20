@@ -3,6 +3,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -13,10 +14,13 @@ inline constexpr COLORREF kDefaultAccent = RGB(0, 120, 215);
 inline COLORREF accent = kDefaultAccent;
 inline bool manual = false;
 inline std::filesystem::path profileDirectory;
-// "Tint the interface": panels and backgrounds take a dark shade of the accent
-// instead of neutral black/grey. Pages register a hook that recomputes their
-// palette; it runs whenever the accent or this option changes.
-inline bool tintUi = false;
+// The interface is always tinted by the accent: dark shades of it in dark mode,
+// pale shades in light mode. Pages register a hook that recomputes their
+// palette; it runs whenever the accent or the mode changes.
+inline bool tintUi = true;
+// 0 = follow Windows, 1 = dark, 2 = light.
+inline int themeMode = 1;
+inline bool systemDark = true;  // cached; see RefreshSystemTheme()
 inline std::vector<void (*)()> paletteHooks;
 inline void NotifyPaletteChanged() {
   for (void (*hook)() : paletteHooks) hook();
@@ -37,6 +41,8 @@ inline bool IsSystemDark() {
   const COLORREF window = GetSysColor(COLOR_WINDOW);
   return (GetRValue(window) + GetGValue(window) + GetBValue(window)) < 384;
 }
+inline void RefreshSystemTheme() { systemDark = IsSystemDark(); }
+inline bool IsLight() { return themeMode == 2 || (themeMode == 0 && !systemDark); }
 inline COLORREF Surface() { return IsSystemDark() ? RGB(0,0,0) : RGB(245,245,245); }
 inline COLORREF Panel() { return IsSystemDark() ? RGB(18,18,18) : RGB(232,232,232); }
 inline COLORREF RaisedPanel() { return IsSystemDark() ? RGB(30,30,30) : RGB(255,255,255); }
@@ -98,38 +104,41 @@ inline void ResetAccent() {
     RegDeleteValueW(key, L"Accent"); RegCloseKey(key);
   }
 }
-inline void SetTintUi(bool on) {
-  tintUi = on;
+inline void SetThemeMode(int mode) {
+  themeMode = mode < 0 || mode > 2 ? 1 : mode;
+  RefreshSystemTheme();
   NotifyPaletteChanged();
   const auto file = ProfileThemeFile();
   if (!file.empty()) {
-    WritePrivateProfileStringW(L"Appearance", L"TintUi", on ? L"1" : L"0", file.c_str());
+    WritePrivateProfileStringW(L"Appearance", L"Mode", std::to_wstring(themeMode).c_str(), file.c_str());
     return;
   }
   HKEY key = nullptr;
   if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Vibrium\\Appearance", 0,
       nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) == ERROR_SUCCESS) {
-    DWORD value = on ? 1 : 0;
-    RegSetValueExW(key, L"TintUi", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    DWORD value = static_cast<DWORD>(themeMode);
+    RegSetValueExW(key, L"Mode", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
     RegCloseKey(key);
   }
 }
 inline void LoadImpl() {
-  tintUi = false;
+  themeMode = 1;
   {
     const auto file = ProfileThemeFile();
     if (!file.empty()) {
-      tintUi = GetPrivateProfileIntW(L"Appearance", L"TintUi", 0, file.c_str()) != 0;
+      themeMode = static_cast<int>(GetPrivateProfileIntW(L"Appearance", L"Mode", 1, file.c_str()));
     } else {
       HKEY key = nullptr;
-      DWORD value = 0, size = sizeof(value), type = 0;
+      DWORD value = 1, size = sizeof(value), type = 0;
       if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Vibrium\\Appearance", 0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
-        if (RegQueryValueExW(key, L"TintUi", nullptr, &type, reinterpret_cast<BYTE*>(&value), &size) == ERROR_SUCCESS && type == REG_DWORD) {
-          tintUi = value != 0;
+        if (RegQueryValueExW(key, L"Mode", nullptr, &type, reinterpret_cast<BYTE*>(&value), &size) == ERROR_SUCCESS && type == REG_DWORD) {
+          themeMode = static_cast<int>(value);
         }
         RegCloseKey(key);
       }
     }
+    if (themeMode < 0 || themeMode > 2) themeMode = 1;
+    RefreshSystemTheme();
   }
   const auto file = ProfileThemeFile();
   if (!file.empty()) {
@@ -157,10 +166,35 @@ inline COLORREF Mix(COLORREF a, COLORREF b, int amount) {
              (GetGValue(a)*inv + GetGValue(b)*amount)/100,
              (GetBValue(a)*inv + GetBValue(b)*amount)/100);
 }
-// `base` (a neutral dark) with a share of a darkened accent mixed in when the
-// interface tint is on; `base` itself otherwise.
-inline COLORREF Tinted(COLORREF base, int percent) {
-  if (!tintUi) return base;
-  return Mix(base, Mix(accent, RGB(0, 0, 0), 35), percent);
+// The light-mode counterpart of the neutral dark shades used across the UI.
+inline COLORREF LightOf(COLORREF dark) {
+  switch (GetRValue(dark)) {
+    case 10: return RGB(238, 238, 241);
+    case 14: return RGB(234, 234, 238);
+    case 18: return RGB(240, 240, 244);  // page background
+    case 27: return RGB(252, 252, 254);  // cards
+    case 35: return RGB(247, 247, 250);
+    case 43: return RGB(241, 241, 245);
+    case 48: return RGB(226, 226, 232);
+    case 52: return RGB(218, 218, 226);
+    case 58: return RGB(212, 212, 220);
+    case 68: return RGB(204, 204, 212);
+    case 72: return RGB(196, 196, 206);
+    default: {
+      const int l = (GetRValue(dark) + GetGValue(dark) + GetBValue(dark)) / 3;
+      const int v = std::clamp(255 - l / 3, 150, 255);
+      return RGB(v, v, v);
+    }
+  }
 }
+// `base` is a neutral dark shade. Dark mode: it with a share of a darkened
+// accent mixed in. Light mode: its light counterpart with a share of a
+// pale accent. The share (percent) is the same in both.
+inline COLORREF TintedFor(COLORREF acc, COLORREF base, int percent) {
+  if (!IsLight()) return Mix(base, Mix(acc, RGB(0, 0, 0), 35), percent);
+  return Mix(LightOf(base), Mix(acc, RGB(255, 255, 255), 45), percent);
+}
+inline COLORREF Tinted(COLORREF base, int percent) { return TintedFor(accent, base, percent); }
+inline COLORREF TextColor() { return IsLight() ? RGB(28, 26, 38) : RGB(241, 237, 250); }
+inline COLORREF MutedColor() { return IsLight() ? RGB(98, 94, 116) : RGB(157, 148, 177); }
 }

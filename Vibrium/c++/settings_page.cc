@@ -217,6 +217,10 @@ void SettingsPage::SetFrameTimer(bool on) {
   else KillTimer(hwnd_, kFrameTimer);
 }
 
+void SettingsPage::ReloadNewTabPages() {
+  if (onReloadNewTabs_) onReloadNewTabs_();
+}
+
 void SettingsPage::NotifyShortcutIcons(bool on) {
   if (onShortcutIcons_) onShortcutIcons_(on);
 }

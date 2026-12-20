@@ -598,18 +598,16 @@ void TabBar::Paint(HDC hdc) {
     // Browser appearance is profile-controlled. Do not follow the Windows
     // system theme here; use the accent/theme selected by the user.
     const COLORREF accent = accentColor_;
-    const COLORREF black = RGB(0, 0, 0);
-    const COLORREF barBg = BlendColor(black, accent, 34);
-    const COLORREF inactiveFill = BlendColor(black, accent, 62);
+    const bool light = vibrium::Theme::IsLight();
+    const COLORREF base = light ? RGB(255, 255, 255) : RGB(0, 0, 0);
+    const COLORREF barBg = BlendColor(base, accent, light ? 30 : 34);
+    const COLORREF inactiveFill = BlendColor(base, accent, light ? 16 : 62);
     const COLORREF glow = GlowColor(accent);
     const COLORREF inactiveEdge = BlendColor(inactiveFill, glow, 50);
-    // With "tint the interface" the active tab shares the toolbar's colour so
-    // the two read as one surface.
-    const COLORREF activeFill = vibrium::Theme::TintUi()
-        ? vibrium::Theme::Tinted(RGB(18, 18, 20), 18)
-        : RGB(10, 10, 12);
-    const COLORREF foreground = RGB(238, 238, 238);
-    const COLORREF glyph = RGB(230, 230, 230);
+    // The active tab shares the toolbar's colour so the two read as one surface.
+    const COLORREF activeFill = vibrium::Theme::Tinted(RGB(18, 18, 20), 18);
+    const COLORREF foreground = light ? RGB(28, 26, 38) : RGB(238, 238, 238);
+    const COLORREF glyph = light ? RGB(48, 44, 62) : RGB(230, 230, 230);
 
     auto shapeOf = [&](int i) {
         const RECT r = GetTabRect(i);

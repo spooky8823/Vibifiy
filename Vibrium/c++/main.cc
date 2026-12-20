@@ -1255,6 +1255,15 @@ public:
                 // the newest build and starts Vibrium again.
                 RequestClose();
             });
+            settingsPage_->SetOnReloadNewTabs([this]() {
+                for (auto& tab : tabs_) {
+                    if (!tab.browser) continue;
+                    CefRefPtr<CefFrame> frame = tab.browser->GetMainFrame();
+                    if (frame && NewTabStateQueryHandler::IsNewTabPage(frame->GetURL().ToWString())) {
+                        frame->ExecuteJavaScript(L"location.reload();", frame->GetURL(), 0);
+                    }
+                }
+            });
             settingsPage_->SetOnShortcutIconsChanged([this](bool on) {
                 // Open new-tab pages switch at once (and save the choice into
                 // the shared newtab.json through their own sync); pages opened
@@ -3319,6 +3328,16 @@ private:
 
         case WM_SETTINGCHANGE:
             if (wParam == SPI_SETWORKAREA) self->ResizeUI();
+            // Windows switched between light and dark apps: "System default"
+            // follows it.
+            if (lParam && wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"ImmersiveColorSet") == 0 &&
+                Theme::themeMode == 0) {
+                Theme::RefreshSystemTheme();
+                Theme::NotifyPaletteChanged();
+                self->ApplyTitleBarTheme();
+                if (self->searchBar_) self->searchBar_->RefreshColours();
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+            }
             break;
 
         case WM_TIMER:

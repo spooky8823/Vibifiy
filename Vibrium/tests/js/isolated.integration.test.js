@@ -140,20 +140,17 @@ test('web pictures are cached for 24 hours, and the new-tab tab uses the app ico
   assert.match(isolation, /SaveSquareAvatar\(/);
 });
 
-test('Appearance can tint the whole interface with the accent colour', () => {
+test('Appearance has dark / light / system modes and always tints with the accent', () => {
   const theme = read('c++', 'theme.h');
   const appearance = read('c++', 'settings', 'settings_appearance.cc');
   const common = read('c++', 'settings', 'settings_common.h');
-  assert.match(theme, /SetTintUi/);
-  assert.match(theme, /TintUi/);
+  assert.match(theme, /SetThemeMode/);
+  assert.match(theme, /inline bool IsLight\(\)/);
   assert.match(theme, /inline COLORREF Tinted\(/);
-  assert.match(appearance, /Tint the interface with the accent colour/);
-  assert.match(appearance, /Theme::SetTintUi\(/);
-  // The picker is on the page itself and follows the mouse while dragging.
-  assert.match(appearance, /void AppearanceSection::MouseMove/);
-  assert.match(appearance, /FadeAccentTo\(/);
-  assert.doesNotMatch(appearance, /Custom colour/);
-  // The palette is recomputed from the accent, not fixed constants.
+  assert.doesNotMatch(appearance, /Tint the interface/);
+  assert.match(appearance, /System default/);
+  assert.match(appearance, /Pinned colours/);
+  assert.match(appearance, /PaintMiniBrowser/);
   assert.match(common, /inline COLORREF kBg\b/);
   assert.match(common, /RefreshPalette/);
 });
@@ -164,6 +161,8 @@ test('Appearance previews the new tab and can show shortcuts without icons', () 
   const newtab = read('js', 'newtab.js');
   const css = read('css', 'newtab.css');
   assert.match(appearance, /DrawNewTabPreview\(/);
+  assert.match(appearance, /UploadBackground/);
+  assert.match(appearance, /Default Vibrium Backgrounds/);
   assert.match(appearance, /New Tab Page with Icons/);
   assert.match(appearance, /New Tab Page without Icons/);
   assert.match(appearance, /WriteShortcutIcons\(/);

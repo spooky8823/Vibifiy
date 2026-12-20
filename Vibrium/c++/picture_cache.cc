@@ -245,7 +245,8 @@ bool DrawPicture(HDC hdc, const std::wstring& key,
 
 void ForgetPicture(const std::wstring& key) { Pictures().erase(key); }
 
-bool StorePictureBytes(const std::wstring& key, const void* data, size_t size) {
+bool StorePictureBytes(const std::wstring& key, const void* data, size_t size,
+                       int maxWidth) {
   Pictures().erase(key);
   if (!data || !size) return false;
   EnsureGdiplus();
@@ -262,9 +263,56 @@ bool StorePictureBytes(const std::wstring& key, const void* data, size_t size) {
   }
   stream->Release();
   if (!copy || copy->GetLastStatus() != Gdiplus::Ok) return false;
+  if (maxWidth > 0 && static_cast<int>(copy->GetWidth()) > maxWidth) {
+    const int w = maxWidth;
+    const int h = std::max(1, static_cast<int>(copy->GetHeight()) * maxWidth /
+                                  static_cast<int>(copy->GetWidth()));
+    auto small = std::make_unique<Gdiplus::Bitmap>(w, h, PixelFormat32bppPARGB);
+    {
+      Gdiplus::Graphics g(small.get());
+      g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+      g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+      g.DrawImage(copy.get(), Gdiplus::Rect(0, 0, w, h));
+    }
+    copy = std::move(small);
+  }
   Pictures()[key] = std::move(copy);
   return true;
 }
+
+bool DrawPictureFit(HDC hdc, const std::wstring& key,
+                    const std::filesystem::path& file, const RECT& dest) {
+  auto& pictures = Pictures();
+  auto it = pictures.find(key);
+  if (it == pictures.end()) {
+    it = pictures.emplace(key, file.empty() ? nullptr : DecodeFile(file)).first;
+  }
+  if (!it->second) return false;
+  const int sw = static_cast<int>(it->second->GetWidth());
+  const int sh = static_cast<int>(it->second->GetHeight());
+  const int dw = static_cast<int>(dest.right - dest.left);
+  const int dh = static_cast<int>(dest.bottom - dest.top);
+  if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return false;
+  int w = dw, h = sh * dw / sw;
+  if (h > dh) {
+    h = dh;
+    w = sw * dh / sh;
+  }
+  Gdiplus::Graphics g(hdc);
+  g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+  g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+  g.DrawImage(it->second.get(),
+              Gdiplus::Rect(dest.left + (dw - w) / 2, dest.top + (dh - h) / 2, w, h));
+  return true;
+}
+
+bool DrawIconPicture(HDC hdc, const wchar_t* name, const RECT& dest) {
+  const std::wstring path = IconFile(name);
+  if (path.empty()) return false;
+  return DrawPictureFit(hdc, std::wstring(L"icon:") + name, path, dest);
+}
+
+std::wstring FaviconHost(const std::wstring& url) { return HostOfUrl(url); }
 
 bool DrawPictureRect(HDC hdc, const std::wstring& key, const RECT& dest) {
   auto it = Pictures().find(key);
@@ -400,6 +448,18 @@ bool FaviconCache::Draw(HDC hdc, const std::wstring& host, int cx, int cy,
   }
   const int inner = size * 62 / 100;
   return DrawPicture(hdc, key, file, cx, cy, inner, false);
+}
+
+bool FaviconCache::DrawPlain(HDC hdc, const std::wstring& host, int cx, int cy,
+                             int size) {
+  State& s = state();
+  if (s.dir.empty() || !ValidHost(host)) return false;
+  const std::filesystem::path file = s.dir / (host + L".png");
+  const std::wstring key = L"fav:" + host;
+  if (Pictures().find(key) == Pictures().end() && !std::filesystem::exists(file)) {
+    return false;
+  }
+  return DrawPicture(hdc, key, file, cx, cy, size, false);
 }
 
 void FaviconCache::Request(const std::vector<std::wstring>& hosts) {

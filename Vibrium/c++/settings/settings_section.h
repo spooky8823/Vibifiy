@@ -51,6 +51,8 @@ class SettingsHost {
   virtual void SetFrameTimer(bool /*on*/) {}
   // Tells the open new-tab pages whether shortcuts show their icons.
   virtual void NotifyShortcutIcons(bool /*on*/) {}
+  // Reloads the open new-tab pages (after the wallpaper changed).
+  virtual void ReloadNewTabPages() {}
   // Repaints the settings window and every sibling window (after an accent
   // change, so the tab strip and address bar pick the new colour up).
   virtual void RepaintEverything() = 0;

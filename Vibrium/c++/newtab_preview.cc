@@ -14,6 +14,10 @@ using std::max;
 #include <memory>
 #include <sstream>
 
+#include <functional>
+#include <wincodec.h>
+#include <shlwapi.h>
+
 #include "icon_util.h"
 #include "picture_cache.h"
 
@@ -235,7 +239,239 @@ std::string StringOf(const Json* value) {
 // "id" can be a number or a string in the saved backgrounds.
 std::string IdOf(const Json* value) { return value ? value->text : std::string(); }
 
+
+std::string Base64Encode(const unsigned char* data, size_t size) {
+  static const char* chars =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((size + 2) / 3 * 4);
+  for (size_t i = 0; i < size; i += 3) {
+    unsigned v = static_cast<unsigned>(data[i]) << 16;
+    if (i + 1 < size) v |= static_cast<unsigned>(data[i + 1]) << 8;
+    if (i + 2 < size) v |= data[i + 2];
+    out.push_back(chars[(v >> 18) & 63]);
+    out.push_back(chars[(v >> 12) & 63]);
+    out.push_back(i + 1 < size ? chars[(v >> 6) & 63] : '=');
+    out.push_back(i + 2 < size ? chars[v & 63] : '=');
+  }
+  return out;
+}
+
+void Quote(const std::string& in, std::string* out) {
+  out->push_back('"');
+  for (unsigned char c : in) {
+    switch (c) {
+      case '"': *out += "\\\""; break;
+      case '\\': *out += "\\\\"; break;
+      case '\n': *out += "\\n"; break;
+      case '\r': *out += "\\r"; break;
+      case '\t': *out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          snprintf(buf, sizeof(buf), "\\u%04x", c);
+          *out += buf;
+        } else {
+          out->push_back(static_cast<char>(c));
+        }
+    }
+  }
+  out->push_back('"');
+}
+
+void Dump(const Json& v, std::string* out) {
+  switch (v.type) {
+    case Json::kString: Quote(v.text, out); break;
+    case Json::kObject: {
+      out->push_back('{');
+      bool first = true;
+      for (const auto& m : v.members) {
+        if (!first) out->push_back(',');
+        first = false;
+        Quote(m.first, out);
+        out->push_back(':');
+        Dump(m.second, out);
+      }
+      out->push_back('}');
+      break;
+    }
+    case Json::kArray: {
+      out->push_back('[');
+      for (size_t i = 0; i < v.items.size(); ++i) {
+        if (i) out->push_back(',');
+        Dump(v.items[i], out);
+      }
+      out->push_back(']');
+      break;
+    }
+    case Json::kOther: *out += v.text; break;
+    default: *out += "null"; break;
+  }
+}
+
+Json* Member(Json& object, const std::string& key) {
+  for (auto& m : object.members) {
+    if (m.first == key) return &m.second;
+  }
+  return nullptr;
+}
+
+void SetString(Json& object, const std::string& key, const std::string& value) {
+  Json* existing = Member(object, key);
+  if (!existing) {
+    object.members.emplace_back(key, Json{});
+    existing = &object.members.back().second;
+  }
+  existing->type = Json::kString;
+  existing->text = value;
+  existing->members.clear();
+  existing->items.clear();
+}
+
+void Erase(Json& object, const std::string& key) {
+  object.members.erase(
+      std::remove_if(object.members.begin(), object.members.end(),
+                     [&](const auto& m) { return m.first == key; }),
+      object.members.end());
+}
+
+Json StringJson(const std::string& text) {
+  Json j;
+  j.type = Json::kString;
+  j.text = text;
+  return j;
+}
+
+// Rewrites newtab.json. The page creates that file itself the first time it
+// is used; before that there is nothing to edit.
+bool EditState(const std::filesystem::path& root,
+               const std::function<bool(Json&)>& edit, std::wstring* error) {
+  auto fail = [&](const wchar_t* why) {
+    if (error) *error = why;
+    return false;
+  };
+  if (root.empty()) return fail(L"No profile folder.");
+  const std::filesystem::path file = root / L"newtab" / L"newtab.json";
+  std::string text;
+  if (!ReadFile(file, &text)) {
+    return fail(L"Open a new tab once first, so its settings exist.");
+  }
+  Json state;
+  if (!JsonReader(text).Parse(&state) || state.type != Json::kObject) {
+    return fail(L"The new-tab settings file could not be read.");
+  }
+  if (!edit(state)) return fail(L"That change could not be made.");
+  std::string out;
+  Dump(state, &out);
+  if (out.size() > 23u * 1024u * 1024u) {
+    return fail(L"Too many saved pictures. Remove one first.");
+  }
+  std::filesystem::path temp = file;
+  temp += L".tmp";
+  {
+    std::ofstream stream(temp, std::ios::binary | std::ios::trunc);
+    if (!stream) return fail(L"Could not write the settings file.");
+    stream.write(out.data(), static_cast<std::streamsize>(out.size()));
+    if (!stream) return fail(L"Could not write the settings file.");
+  }
+  if (!MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    return fail(L"Could not write the settings file.");
+  }
+  return true;
+}
+
+bool JpegDataUrl(const std::filesystem::path& source, std::string* url) {
+  EnsureGdiplus();
+  Gdiplus::Bitmap image(source.c_str());
+  if (image.GetLastStatus() != Gdiplus::Ok) return false;
+  int w = static_cast<int>(image.GetWidth());
+  int h = static_cast<int>(image.GetHeight());
+  if (w <= 0 || h <= 0) return false;
+  const double scale = std::min({1920.0 / w, 1080.0 / h, 1.0});
+  w = std::max(1, static_cast<int>(w * scale + 0.5));
+  h = std::max(1, static_cast<int>(h * scale + 0.5));
+  Gdiplus::Bitmap canvas(w, h, PixelFormat24bppRGB);
+  {
+    Gdiplus::Graphics g(&canvas);
+    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    g.Clear(Gdiplus::Color(255, 255, 255, 255));
+    g.DrawImage(&image, Gdiplus::Rect(0, 0, w, h));
+  }
+  UINT count = 0, bytes = 0;
+  Gdiplus::GetImageEncodersSize(&count, &bytes);
+  if (!bytes) return false;
+  std::vector<BYTE> buffer(bytes);
+  auto* codecs = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buffer.data());
+  Gdiplus::GetImageEncoders(count, bytes, codecs);
+  CLSID jpeg{};
+  bool found = false;
+  for (UINT i = 0; i < count; ++i) {
+    if (wcscmp(codecs[i].MimeType, L"image/jpeg") == 0) {
+      jpeg = codecs[i].Clsid;
+      found = true;
+    }
+  }
+  if (!found) return false;
+  ULONG quality = 82;
+  Gdiplus::EncoderParameters params{};
+  params.Count = 1;
+  params.Parameter[0].Guid = Gdiplus::EncoderQuality;
+  params.Parameter[0].Type = Gdiplus::EncoderParameterValueTypeLong;
+  params.Parameter[0].NumberOfValues = 1;
+  params.Parameter[0].Value = &quality;
+  IStream* stream = nullptr;
+  if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return false;
+  bool ok = canvas.Save(stream, &jpeg, &params) == Gdiplus::Ok;
+  if (ok) {
+    STATSTG stat{};
+    HGLOBAL global = nullptr;
+    if (SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME)) &&
+        SUCCEEDED(GetHGlobalFromStream(stream, &global)) && global) {
+      void* data = GlobalLock(global);
+      if (data) {
+        *url = "data:image/jpeg;base64," +
+               Base64Encode(static_cast<const unsigned char*>(data),
+                            static_cast<size_t>(stat.cbSize.QuadPart));
+        GlobalUnlock(global);
+      } else {
+        ok = false;
+      }
+    } else {
+      ok = false;
+    }
+  }
+  stream->Release();
+  return ok;
+}
+
+std::string NowMillisId() {
+  FILETIME ft{};
+  GetSystemTimeAsFileTime(&ft);
+  ULARGE_INTEGER t{};
+  t.LowPart = ft.dwLowDateTime;
+  t.HighPart = ft.dwHighDateTime;
+  return std::to_string((t.QuadPart - 116444736000000000ull) / 10000ull);
+}
+
+std::string Narrow(const std::wstring& w) {
+  if (w.empty()) return "";
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+  std::string out(static_cast<size_t>(std::max(n, 0)), '\0');
+  if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+  return out;
+}
+
 }  // namespace
+
+const std::vector<std::pair<std::string, std::wstring>>& DefaultBackgrounds() {
+  static const std::vector<std::pair<std::string, std::wstring>> list = {
+      {"default-1", L"Midnight Purple"}, {"default-2", L"Ocean Blue"},
+      {"default-3", L"Forest Green"},    {"default-4", L"Sunset"},
+      {"default-5", L"Dark Nebula"},     {"default-6", L"Minimal Light"},
+      {"accent-wave", L"Accent Wave"}};
+  return list;
+}
 
 NewTabLook ReadNewTabLook(const std::filesystem::path& profileRoot) {
   NewTabLook look;
@@ -249,86 +485,147 @@ NewTabLook ReadNewTabLook(const std::filesystem::path& profileRoot) {
   }
   look.dark = StringOf(Child(root, "dark")) == "1";
   look.shortcutIcons = StringOf(Child(root, "shortcutIcons")) != "0";
+  const std::string se = StringOf(Child(root, "se"));
+  if (!se.empty()) look.searchEngine = Widen(se);
 
-  // Shortcut names.
   Json apps;
   const std::string appsText = StringOf(Child(root, "appsV2"));
   if (!appsText.empty() && JsonReader(appsText).Parse(&apps) &&
       apps.type == Json::kArray) {
     for (const Json& app : apps.items) {
-      const std::wstring name = Widen(StringOf(Child(app, "name")));
-      if (!name.empty()) look.shortcuts.push_back(name);
+      NewTabLook::Shortcut shortcut;
+      shortcut.name = Widen(StringOf(Child(app, "name")));
+      const Json* folder = Child(app, "folder");
+      shortcut.folder = folder && folder->type == Json::kOther && folder->text == "true";
+      if (!shortcut.folder) shortcut.host = FaviconHost(Widen(StringOf(Child(app, "url"))));
+      look.shortcuts.push_back(std::move(shortcut));
       if (look.shortcuts.size() >= 8) break;
     }
   }
 
-  // Wallpaper.
+  // Wallpaper: the chosen one, plus a thumbnail of every saved picture.
   const std::string type = StringOf(Child(root, "backgroundType"));
-  if (type == "custom") {
-    const std::string activeId = StringOf(Child(root, "activeCustomBackground"));
-    Json list;
-    const std::string listText = StringOf(Child(root, "customBackgrounds"));
-    if (!activeId.empty() && !listText.empty() &&
-        JsonReader(listText).Parse(&list) && list.type == Json::kArray) {
-      for (const Json& entry : list.items) {
-        if (IdOf(Child(entry, "id")) != activeId) continue;
-        const std::string data = StringOf(Child(entry, "image"));
-        const size_t comma = data.find(',');
-        if (data.rfind("data:", 0) == 0 && comma != std::string::npos &&
-            data.find(";base64") < comma) {
-          const std::string bytes = Base64Decode(data.substr(comma + 1));
-          if (StorePictureBytes(L"newtab:wallpaper", bytes.data(), bytes.size())) {
-            look.wallpaper = NewTabLook::Wallpaper::kImage;
-            return look;
-          }
-        }
-        break;
+  const std::string activeId = StringOf(Child(root, "activeCustomBackground"));
+  Json list;
+  const std::string listText = StringOf(Child(root, "customBackgrounds"));
+  if (!listText.empty() && JsonReader(listText).Parse(&list) &&
+      list.type == Json::kArray) {
+    for (const Json& entry : list.items) {
+      const std::string id = IdOf(Child(entry, "id"));
+      const std::string data = StringOf(Child(entry, "image"));
+      const size_t comma = data.find(',');
+      if (id.empty() || data.rfind("data:", 0) != 0 || comma == std::string::npos ||
+          data.find(";base64") > comma) {
+        continue;
       }
+      const std::string bytes = Base64Decode(data.substr(comma + 1));
+      NewTabLook::Saved saved;
+      saved.id = id;
+      saved.name = Widen(StringOf(Child(entry, "name")));
+      saved.key = L"newtab:thumb:" + Widen(id);
+      if (!StorePictureBytes(saved.key, bytes.data(), bytes.size(), 480)) continue;
+      if (type == "custom" && id == activeId &&
+          StorePictureBytes(L"newtab:wallpaper", bytes.data(), bytes.size(), 1400)) {
+        look.wallpaper = NewTabLook::Wallpaper::kImage;
+        look.activeCustomId = id;
+      }
+      look.saved.push_back(std::move(saved));
     }
-  } else if (type == "default") {
+  }
+  if (look.wallpaper != NewTabLook::Wallpaper::kImage && type == "default") {
     const std::string id = StringOf(Child(root, "defaultBackground"));
-    if (id.rfind("default-", 0) == 0 && id.size() == 9 && id[8] >= '1' &&
-        id[8] <= '6') {
+    if (id.rfind("default-", 0) == 0 && id.size() == 9 && id[8] >= '1' && id[8] <= '6') {
       look.wallpaper = NewTabLook::Wallpaper::kGradient;
       look.gradient = id[8] - '0';
+      look.defaultId = id;
     }
   }
   return look;
 }
 
 bool WriteShortcutIcons(const std::filesystem::path& profileRoot, bool on) {
-  if (profileRoot.empty()) return false;
-  const std::filesystem::path file = profileRoot / L"newtab" / L"newtab.json";
-  std::string text;
-  if (!ReadFile(file, &text)) return false;  // nothing saved yet: the page seeds it
-  Json root;
-  if (!JsonReader(text).Parse(&root) || root.type != Json::kObject) return false;
+  return EditState(profileRoot, [&](Json& state) {
+    SetString(state, "shortcutIcons", on ? "1" : "0");
+    return true;
+  }, nullptr);
+}
 
-  const std::string value = on ? "1" : "0";
-  const std::string member = "\"shortcutIcons\":\"" + value + "\"";
-  // Replace the existing member in place, else insert one after the '{'.
-  const size_t at = text.find("\"shortcutIcons\"");
-  if (at != std::string::npos) {
-    const size_t colon = text.find(':', at);
-    const size_t open = colon == std::string::npos ? colon : text.find('"', colon);
-    const size_t close = open == std::string::npos ? open : text.find('"', open + 1);
-    if (close == std::string::npos) return false;
-    text.replace(at, close + 1 - at, member);
-  } else {
-    const size_t brace = text.find('{');
-    if (brace == std::string::npos) return false;
-    const bool empty = root.members.empty();
-    text.insert(brace + 1, member + (empty ? "" : ","));
+bool UseDefaultBackground(const std::filesystem::path& root, const std::string& id, std::wstring* error) {
+  return EditState(root, [&](Json& state) {
+    SetString(state, "backgroundType", "default");
+    SetString(state, "defaultBackground", id);
+    Erase(state, "bgImage");
+    return true;
+  }, error);
+}
+
+bool UseSavedBackground(const std::filesystem::path& root, const std::string& id, std::wstring* error) {
+  return EditState(root, [&](Json& state) {
+    SetString(state, "backgroundType", "custom");
+    SetString(state, "activeCustomBackground", id);
+    Erase(state, "defaultBackground");
+    Erase(state, "bgImage");
+    return true;
+  }, error);
+}
+
+bool AddSavedBackground(const std::filesystem::path& root, const std::filesystem::path& image, std::wstring* error) {
+  std::string url;
+  if (!JpegDataUrl(image, &url)) {
+    if (error) *error = L"That file is not a picture Vibrium can read.";
+    return false;
   }
-  std::filesystem::path temp = file;
-  temp += L".tmp";
-  {
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    if (!out) return false;
-  }
-  return MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+  const std::string id = NowMillisId();
+  const std::string name = Narrow(image.filename().wstring());
+  return EditState(root, [&](Json& state) {
+    Json list;
+    list.type = Json::kArray;
+    if (const Json* current = state.Find("customBackgrounds")) {
+      Json parsed;
+      if (current->type == Json::kString && JsonReader(current->text).Parse(&parsed) &&
+          parsed.type == Json::kArray) {
+        list = std::move(parsed);
+      }
+    }
+    Json entry;
+    entry.type = Json::kObject;
+    entry.members.emplace_back("id", StringJson(id));
+    entry.members.emplace_back("image", StringJson(url));
+    entry.members.emplace_back("name", StringJson(name));
+    list.items.insert(list.items.begin(), std::move(entry));  // newest first, like the page
+    std::string dumped;
+    Dump(list, &dumped);
+    SetString(state, "customBackgrounds", dumped);
+    SetString(state, "backgroundType", "custom");
+    SetString(state, "activeCustomBackground", id);
+    Erase(state, "defaultBackground");
+    Erase(state, "bgImage");
+    return true;
+  }, error);
+}
+
+bool RemoveSavedBackground(const std::filesystem::path& root, const std::string& id, std::wstring* error) {
+  return EditState(root, [&](Json& state) {
+    Json* current = Member(state, "customBackgrounds");
+    Json parsed;
+    if (!current || current->type != Json::kString ||
+        !JsonReader(current->text).Parse(&parsed) || parsed.type != Json::kArray) {
+      return false;
+    }
+    parsed.items.erase(
+        std::remove_if(parsed.items.begin(), parsed.items.end(),
+                       [&](const Json& e) { return IdOf(e.Find("id")) == id; }),
+        parsed.items.end());
+    std::string dumped;
+    Dump(parsed, &dumped);
+    SetString(state, "customBackgrounds", dumped);
+    const Json* active = state.Find("activeCustomBackground");
+    if (active && active->text == id) {  // the page then falls back to its default
+      Erase(state, "activeCustomBackground");
+      Erase(state, "backgroundType");
+    }
+    return true;
+  }, error);
 }
 
 // ---- Drawing -----------------------------------------------------------------
@@ -340,7 +637,7 @@ Gdiplus::Color Rgb(COLORREF c, BYTE a = 255) {
 }
 
 void RoundedPath(Gdiplus::GraphicsPath* path, const RECT& r, int radius) {
-  const int d = radius * 2;
+  const int d = std::max(2, radius * 2);
   path->AddArc(r.left, r.top, d, d, 180, 90);
   path->AddArc(r.right - d - 1, r.top, d, d, 270, 90);
   path->AddArc(r.right - d - 1, r.bottom - d - 1, d, d, 0, 90);
@@ -348,9 +645,7 @@ void RoundedPath(Gdiplus::GraphicsPath* path, const RECT& r, int radius) {
   path->CloseFigure();
 }
 
-struct Stops {
-  COLORREF a, b, c;
-};
+struct Stops { COLORREF a, b, c; };
 
 Stops GradientStops(int id) {
   switch (id) {
@@ -363,16 +658,21 @@ Stops GradientStops(int id) {
   }
 }
 
-void FillWallpaper(Gdiplus::Graphics& g, const RECT& r, const NewTabLook& look,
-                   COLORREF accent) {
-  const int w = r.right - r.left;
-  const int h = r.bottom - r.top;
+// "default-N" / "accent-wave" -> N (0 for the accent wave).
+int GradientNumber(const std::string& id) {
+  if (id.rfind("default-", 0) == 0 && id.size() == 9 && id[8] >= '1' && id[8] <= '6') {
+    return id[8] - '0';
+  }
+  return 0;
+}
+
+void FillBackground(Gdiplus::Graphics& g, const RECT& r, int gradient, COLORREF accent) {
+  const int w = static_cast<int>(r.right - r.left);
+  const int h = static_cast<int>(r.bottom - r.top);
   const Gdiplus::Rect rect(r.left, r.top, w, h);
-  using Wp = NewTabLook::Wallpaper;
-  if (look.wallpaper == Wp::kGradient && look.gradient != 5) {
-    const Stops s = GradientStops(look.gradient);
-    Gdiplus::LinearGradientBrush brush(Gdiplus::Point(r.left, r.top),
-                                       Gdiplus::Point(r.right, r.bottom),
+  if (gradient >= 1 && gradient != 5) {
+    const Stops s = GradientStops(gradient);
+    Gdiplus::LinearGradientBrush brush(Gdiplus::Point(r.left, r.top), Gdiplus::Point(r.right, r.bottom),
                                        Rgb(s.a), Rgb(s.c));
     const Gdiplus::Color colors[3] = {Rgb(s.a), Rgb(s.b), Rgb(s.c)};
     const Gdiplus::REAL pos[3] = {0.0f, 0.5f, 1.0f};
@@ -380,12 +680,12 @@ void FillWallpaper(Gdiplus::Graphics& g, const RECT& r, const NewTabLook& look,
     g.FillRectangle(&brush, rect);
     return;
   }
-  if (look.wallpaper == Wp::kGradient) {  // default-5: radial
+  if (gradient == 5) {
     const Stops s = GradientStops(5);
     Gdiplus::SolidBrush base(Rgb(s.c));
     g.FillRectangle(&base, rect);
     Gdiplus::GraphicsPath path;
-    path.AddEllipse(r.left - w / 3, r.top - h / 2, w * 4 / 3 + w / 3, h * 2);
+    path.AddEllipse(r.left - w / 3, r.top - h / 2, w * 5 / 3, h * 2);
     Gdiplus::PathGradientBrush brush(&path);
     brush.SetCenterPoint(Gdiplus::Point(r.left + w * 3 / 10, r.top + h * 4 / 10));
     brush.SetCenterColor(Rgb(s.a));
@@ -395,8 +695,6 @@ void FillWallpaper(Gdiplus::Graphics& g, const RECT& r, const NewTabLook& look,
     g.FillRectangle(&brush, rect);
     return;
   }
-  // Accent wave (the default): a dark base with a glow of the accent along the
-  // bottom edge, like the page's CSS.
   Gdiplus::SolidBrush base(Rgb(RGB(7, 16, 27)));
   g.FillRectangle(&base, rect);
   Gdiplus::GraphicsPath glow;
@@ -410,128 +708,266 @@ void FillWallpaper(Gdiplus::Graphics& g, const RECT& r, const NewTabLook& look,
   g.FillRectangle(&brush, rect);
 }
 
+HFONT Font(int px, int weight) {
+  return CreateFontW(-std::max(6, px), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                     DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+}
+
+// Text with a 1 px soft shadow so it reads on any wallpaper.
+void Text(HDC hdc, const std::wstring& text, RECT r, HFONT font, COLORREF color,
+          UINT flags, bool shadow) {
+  HGDIOBJ old = SelectObject(hdc, font);
+  SetBkMode(hdc, TRANSPARENT);
+  if (shadow) {
+    RECT s = r;
+    OffsetRect(&s, 1, 1);
+    SetTextColor(hdc, RGB(0, 0, 0));
+    DrawTextW(hdc, text.c_str(), -1, &s, flags | DT_NOPREFIX);
+  }
+  SetTextColor(hdc, color);
+  DrawTextW(hdc, text.c_str(), -1, &r, flags | DT_NOPREFIX);
+  SelectObject(hdc, old);
+}
+
+int MeasureText(HDC hdc, const std::wstring& text, HFONT font) {
+  HGDIOBJ old = SelectObject(hdc, font);
+  SIZE size{};
+  GetTextExtentPoint32W(hdc, text.c_str(), static_cast<int>(text.size()), &size);
+  SelectObject(hdc, old);
+  return size.cx;
+}
+
+const wchar_t* EngineLogo(const std::wstring& id) {
+  if (id == L"ddg") return L"duckduckgo.png";
+  if (id == L"bing") return L"bing.png";
+  if (id == L"brave") return L"brave.png";
+  if (id == L"yahoo") return L"yahoo.png";
+  return L"google.png";
+}
+
+const wchar_t* EngineName(const std::wstring& id) {
+  if (id == L"ddg") return L"DuckDuckGo";
+  if (id == L"bing") return L"Bing";
+  if (id == L"brave") return L"Brave Search";
+  if (id == L"yahoo") return L"Yahoo";
+  return L"Google";
+}
+
 }  // namespace
 
-void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look,
-                       COLORREF accent, HFONT labelFont) {
+void DrawDefaultBackground(HDC hdc, const RECT& r, const std::string& id,
+                           COLORREF accent, int radius) {
   EnsureGdiplus();
-  const int w = r.right - r.left;
-  const int h = r.bottom - r.top;
-  Gdiplus::GraphicsPath clip;
-  RoundedPath(&clip, r, 14);
+  const int saved = SaveDC(hdc);
+  HRGN region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, radius * 2, radius * 2);
+  SelectClipRgn(hdc, region);
+  DeleteObject(region);
   {
-    // Both GDI and GDI+ drawing below stay inside the rounded corners.
-    const int saved = SaveDC(hdc);
-    HRGN region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, 28, 28);
-    SelectClipRgn(hdc, region);
-    DeleteObject(region);
     Gdiplus::Graphics g(hdc);
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    if (look.wallpaper == NewTabLook::Wallpaper::kImage &&
-        DrawPictureRect(hdc, L"newtab:wallpaper", r)) {
-      // drawn by the picture cache (cover-fit)
+    FillBackground(g, r, GradientNumber(id), accent);
+  }
+  RestoreDC(hdc, saved);
+}
+
+void DrawNewTabPreview(HDC hdc, const RECT& r, const NewTabLook& look, COLORREF accent) {
+  EnsureGdiplus();
+  const int w = static_cast<int>(r.right - r.left);
+  const int h = static_cast<int>(r.bottom - r.top);
+  // The real page, 1917 x 924 at a typical window size, scaled to fit.
+  const double sc = w / 1917.0;
+  auto P = [&](double v) { return static_cast<int>(v * sc + 0.5); };
+  auto X = [&](double v) { return static_cast<int>(r.left + v * sc + 0.5); };
+  auto Y = [&](double v) { return static_cast<int>(r.top + v * sc + 0.5); };
+  const bool light = look.wallpaper == NewTabLook::Wallpaper::kGradient && look.gradient == 6;
+  const COLORREF ink = light ? RGB(30, 24, 60) : RGB(245, 243, 255);
+  const COLORREF soft = light ? RGB(70, 60, 110) : RGB(214, 208, 232);
+  const bool shadow = !light;
+
+  const int saved = SaveDC(hdc);
+  HRGN region = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, 28, 28);
+  SelectClipRgn(hdc, region);
+  DeleteObject(region);
+
+  // Wallpaper and a faint shade for legibility.
+  {
+    Gdiplus::Graphics g(hdc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    if (look.wallpaper == NewTabLook::Wallpaper::kImage && DrawPictureRect(hdc, L"newtab:wallpaper", r)) {
     } else {
-      FillWallpaper(g, r, look, accent);
+      FillBackground(g, r, look.wallpaper == NewTabLook::Wallpaper::kGradient ? look.gradient : 0, accent);
     }
-    Gdiplus::SolidBrush shade(Gdiplus::Color(look.wallpaper == NewTabLook::Wallpaper::kGradient && look.gradient == 6 ? 0 : 46, 10, 10, 16));
-    g.FillRectangle(&shade, Gdiplus::Rect(r.left, r.top, w, h));
-    RestoreDC(hdc, saved);
-  }
-  {
-    Gdiplus::Graphics g(hdc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    Gdiplus::Pen border(Rgb(accent, 150), 1.5f);
-    g.DrawPath(&border, &clip);
+    if (!light) {
+      Gdiplus::SolidBrush shade(Gdiplus::Color(48, 10, 10, 16));
+      g.FillRectangle(&shade, Gdiplus::Rect(r.left, r.top, w, h));
+    }
   }
 
-  const bool lightBackground = look.wallpaper == NewTabLook::Wallpaper::kGradient &&
-                               look.gradient == 6;
-  const COLORREF ink = lightBackground ? RGB(30, 24, 60) : RGB(245, 243, 255);
-
-  // Layout proportions follow the real page at a 520 px tall preview.
-  const double sc = std::clamp(h / 520.0, 0.5, 1.25);
-  auto px = [&](int v) { return static_cast<int>(v * sc + 0.5); };
-
-  // Mock search bar.
-  const int barW = std::min(w * 65 / 100, px(470));
-  const int barH = std::max(24, px(34));
-  const RECT bar{r.left + (w - barW) / 2, r.top + px(105),
-                 r.left + (w + barW) / 2, r.top + px(105) + barH};
-  {
-    Gdiplus::Graphics g(hdc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    Gdiplus::GraphicsPath pill;
-    RoundedPath(&pill, bar, barH / 2);
-    Gdiplus::SolidBrush fill(Rgb(lightBackground ? RGB(255, 255, 255) : RGB(31, 17, 27),
-                                 lightBackground ? 225 : 230));
-    g.FillPath(&fill, &pill);
-    Gdiplus::Pen pen(Rgb(accent), 1.5f);
-    g.DrawPath(&pen, &pill);
-  }
-  HGDIOBJ oldFont = SelectObject(hdc, labelFont);
-  SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, ink);
-  RECT hint{bar.left + 16, bar.top, bar.right - 10, bar.bottom};
-  DrawTextW(hdc, L"Search the web", -1, &hint,
-            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
-
-  // Shortcuts.
-  std::vector<std::wstring> names = look.shortcuts;
-  if (names.empty()) names = {L"YouTube", L"GitHub", L"Gmail", L"Reddit", L"Maps", L"Wikipedia"};
-  const int count = std::max(1, std::min<int>(static_cast<int>(names.size()), 6));
   Gdiplus::Graphics g(hdc);
   g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-  const Gdiplus::Color chipFill = Rgb(RGB(255, 255, 255), lightBackground ? 205 : 46);
-  const int bottomEdge = r.bottom - px(65);
-  if (look.shortcutIcons) {
-    const int tile = px(44);
-    const int left = r.left + w * 18 / 100;
-    const int span = (r.right - w * 18 / 100) - left;
-    const int top = bottomEdge - tile - px(26);
-    for (int i = 0; i < count; ++i) {
-      const int x = count == 1 ? left + (span - tile) / 2
-                               : left + i * (span - tile) / (count - 1);
-      Gdiplus::SolidBrush fill(chipFill);
-      g.FillEllipse(&fill, x, top, tile, tile);
-      Gdiplus::Pen pen(Rgb(accent, 110), 1.0f);
-      g.DrawEllipse(&pen, x, top, tile, tile);
-      std::wstring letter(1, static_cast<wchar_t>(towupper(names[static_cast<size_t>(i)][0])));
-      RECT lr{x, top, x + tile, top + tile};
-      DrawTextW(hdc, letter.c_str(), -1, &lr, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
-      const int labelW = std::max(tile + 24, span / std::max(1, count));
-      RECT label{x + tile / 2 - labelW / 2, top + tile + px(6), x + tile / 2 + labelW / 2, top + tile + px(26)};
-      DrawTextW(hdc, names[static_cast<size_t>(i)].c_str(), -1, &label,
-                DT_SINGLELINE | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-    }
-  } else {
-    // Text-only chips, side by side.
-    const int chipH = px(32), gap = px(12);
-    std::vector<int> widths;
-    int total = 0;
-    for (int i = 0; i < std::min(count, 5); ++i) {
-      RECT m{0, 0, 0, 0};
-      DrawTextW(hdc, names[static_cast<size_t>(i)].c_str(), -1, &m,
-                DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
-      widths.push_back(std::min<int>(static_cast<int>(m.right - m.left) + px(30), px(130)));
-      total += widths.back() + (i ? gap : 0);
-    }
-    int x = r.left + (w - total) / 2;
-    const int y = bottomEdge - chipH - px(8);
-    for (size_t i = 0; i < widths.size(); ++i) {
-      const RECT t{x, y, x + widths[i], y + chipH};
-      Gdiplus::GraphicsPath path;
-      RoundedPath(&path, t, chipH / 2);
-      Gdiplus::SolidBrush fill(chipFill);
-      g.FillPath(&fill, &path);
-      Gdiplus::Pen pen(Rgb(accent, 110), 1.0f);
-      g.DrawPath(&pen, &path);
-      RECT tr = t;
-      DrawTextW(hdc, names[i].c_str(), -1, &tr,
-                DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
-      x += widths[i] + gap;
+  g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+  const Gdiplus::Color glass = Rgb(RGB(255, 255, 255), light ? 200 : 40);
+  const Gdiplus::Color glassEdge = Rgb(RGB(255, 255, 255), light ? 255 : 70);
+  const int midX = r.left + w / 2;
+
+  // Greeting and clock.
+  SYSTEMTIME now{};
+  GetLocalTime(&now);
+  const wchar_t* greeting = now.wHour < 12 ? L"Good morning" : (now.wHour < 18 ? L"Good afternoon" : L"Good evening");
+  wchar_t clock[32];
+  swprintf_s(clock, L"%d:%02d %s", now.wHour % 12 == 0 ? 12 : now.wHour % 12, now.wMinute, now.wHour < 12 ? L"AM" : L"PM");
+  HFONT big = Font(P(26), FW_BOLD), mid = Font(P(22), FW_MEDIUM), small = Font(P(15), FW_NORMAL),
+        tiny = Font(P(12), FW_NORMAL), bold13 = Font(P(13), FW_BOLD), nano = Font(P(9), FW_NORMAL);
+  Text(hdc, greeting, RECT{r.left, Y(26), r.right, Y(70)}, big, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+  Text(hdc, clock, RECT{r.left, Y(76), r.right, Y(112)}, mid, soft, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+
+  // Search engine logo, search bar and engine selector.
+  DrawIconPicture(hdc, EngineLogo(look.searchEngine), RECT{midX - P(220), Y(126), midX + P(220), Y(126 + 140)});
+  const RECT bar{X(960 - 290), Y(290), X(960 + 160), Y(290 + 46)};
+  {
+    Gdiplus::GraphicsPath pill;
+    RoundedPath(&pill, bar, P(23));
+    Gdiplus::SolidBrush fill(glass);
+    g.FillPath(&fill, &pill);
+    Gdiplus::Pen edge(glassEdge, 1.0f);
+    g.DrawPath(&edge, &pill);
+    const int d = P(34);
+    Gdiplus::SolidBrush go(Rgb(accent));
+    g.FillEllipse(&go, bar.right - P(6) - d, bar.top + (bar.bottom - bar.top - d) / 2, d, d);
+  }
+  Text(hdc, L"Search the web...", RECT{bar.left + P(22), bar.top, bar.right - P(60), bar.bottom}, small, soft,
+       DT_LEFT | DT_VCENTER | DT_SINGLELINE, shadow);
+  Text(hdc, L"\u2192", RECT{bar.right - P(6) - P(34), bar.top, bar.right - P(6), bar.bottom}, small, RGB(255, 255, 255),
+       DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+  const RECT engine{X(960 + 172), Y(290), X(960 + 172 + 150), Y(290 + 46)};
+  {
+    Gdiplus::GraphicsPath pill;
+    RoundedPath(&pill, engine, P(14));
+    Gdiplus::SolidBrush fill(glass);
+    g.FillPath(&fill, &pill);
+    Gdiplus::Pen edge(glassEdge, 1.0f);
+    g.DrawPath(&edge, &pill);
+  }
+  Text(hdc, EngineName(look.searchEngine), RECT{engine.left + P(14), engine.top, engine.right - P(26), engine.bottom},
+       small, ink, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
+  Text(hdc, L"\u25BE", RECT{engine.right - P(30), engine.top, engine.right - P(8), engine.bottom}, small, soft,
+       DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+
+  // Shortcuts.
+  std::vector<NewTabLook::Shortcut> shortcuts = look.shortcuts;
+  if (shortcuts.empty()) {
+    for (const wchar_t* name : {L"YouTube", L"GitHub", L"Gmail", L"Reddit", L"Maps", L"Wikipedia"}) {
+      NewTabLook::Shortcut s;
+      s.name = name;
+      shortcuts.push_back(s);
     }
   }
-  SelectObject(hdc, oldFont);
+  const int count = static_cast<int>(std::min<size_t>(shortcuts.size(), 8));
+  if (look.shortcutIcons) {
+    const double step = 122.6;
+    const double first = 960 - step * (count - 1) / 2.0;
+    const int tile = P(66);
+    HFONT letterFont = Font(P(26), FW_BOLD);
+    for (int i = 0; i < count; ++i) {
+      const NewTabLook::Shortcut& s = shortcuts[static_cast<size_t>(i)];
+      const int cx = X(first + step * i);
+      const RECT box{cx - tile / 2, Y(770), cx + tile / 2, Y(770) + tile};
+      Gdiplus::GraphicsPath path;
+      RoundedPath(&path, box, P(18));
+      Gdiplus::SolidBrush fill(glass);
+      g.FillPath(&fill, &path);
+      Gdiplus::Pen edge(glassEdge, 1.0f);
+      g.DrawPath(&edge, &path);
+      const int mx = (box.left + box.right) / 2, my = (box.top + box.bottom) / 2;
+      if (s.folder) {  // 2 x 2 mini tiles
+        const int q = P(14), gap = P(4);
+        for (int k = 0; k < 4; ++k) {
+          Gdiplus::SolidBrush mini(Rgb(RGB(255, 255, 255), light ? 150 : 90));
+          g.FillRectangle(&mini, mx - q - gap / 2 + (k % 2) * (q + gap), my - q - gap / 2 + (k / 2) * (q + gap), q, q);
+        }
+      } else if (!FaviconCache::Get().DrawPlain(hdc, s.host, mx, my, P(38))) {
+        std::wstring letter(1, s.name.empty() ? L'?' : static_cast<wchar_t>(towupper(s.name[0])));
+        Text(hdc, letter, box, letterFont, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+      }
+      Text(hdc, s.name, RECT{cx - P(60), box.bottom + P(8), cx + P(60), box.bottom + P(32)}, small, ink,
+           DT_CENTER | DT_TOP | DT_SINGLELINE | DT_END_ELLIPSIS, shadow);
+    }
+    DeleteObject(letterFont);
+  } else {
+    // Text-only chips.
+    const int chipH = P(40), gap = P(12);
+    std::vector<int> widths;
+    int total = 0;
+    for (int i = 0; i < count; ++i) {
+      widths.push_back(std::min(MeasureText(hdc, shortcuts[static_cast<size_t>(i)].name, small) + P(44), P(190)));
+      total += widths.back() + (i ? gap : 0);
+    }
+    int x = midX - total / 2;
+    const int y = Y(790);
+    for (int i = 0; i < count; ++i) {
+      const RECT box{x, y, x + widths[static_cast<size_t>(i)], y + chipH};
+      Gdiplus::GraphicsPath path;
+      RoundedPath(&path, box, chipH / 2);
+      Gdiplus::SolidBrush fill(glass);
+      g.FillPath(&fill, &path);
+      Gdiplus::Pen edge(glassEdge, 1.0f);
+      g.DrawPath(&edge, &path);
+      Text(hdc, shortcuts[static_cast<size_t>(i)].name, box, small, ink,
+           DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, false);
+      x += widths[static_cast<size_t>(i)] + gap;
+    }
+  }
+
+  // Top right: isolation selector and theme button.
+  Text(hdc, L"Isolation", RECT{X(1560), Y(30), X(1640), Y(70)}, tiny, soft, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, shadow);
+  const RECT select{X(1650), Y(30), X(1824), Y(70)};
+  {
+    Gdiplus::GraphicsPath path;
+    RoundedPath(&path, select, P(12));
+    Gdiplus::SolidBrush fill(Rgb(RGB(12, 12, 16), 150));
+    g.FillPath(&fill, &path);
+    Gdiplus::Pen edge(glassEdge, 1.0f);
+    g.DrawPath(&edge, &path);
+  }
+  Text(hdc, L"Normal", RECT{select.left + P(14), select.top, select.right - P(28), select.bottom}, small, RGB(245, 243, 255),
+       DT_LEFT | DT_VCENTER | DT_SINGLELINE, false);
+  Text(hdc, L"\u2304", RECT{select.right - P(28), select.top, select.right - P(8), select.bottom}, small, RGB(245, 243, 255),
+       DT_CENTER | DT_VCENTER | DT_SINGLELINE, false);
+  {
+    Gdiplus::SolidBrush fill(Rgb(RGB(255, 255, 255), light ? 230 : 40));
+    g.FillEllipse(&fill, X(1846), Y(28), P(44), P(44));
+    Gdiplus::Pen edge(glassEdge, 1.0f);
+    g.DrawEllipse(&edge, X(1846), Y(28), P(44), P(44));
+    Gdiplus::SolidBrush dot(Rgb(RGB(255, 255, 255), 230));
+    g.FillEllipse(&dot, X(1868) - P(5), Y(50) - P(5), P(10), P(10));
+  }
+
+  // Bottom left: RAM / CPU gauges. Bottom right: edit button.
+  for (int i = 0; i < 2; ++i) {
+    const int cx = X(58 + i * 81), cy = Y(867), rad = P(28);
+    Gdiplus::Pen track(Rgb(RGB(255, 255, 255), 50), static_cast<float>(std::max(2, P(4))));
+    g.DrawEllipse(&track, cx - rad, cy - rad, rad * 2, rad * 2);
+    Text(hdc, L"0%", RECT{cx - rad, cy - P(14), cx + rad, cy + P(2)}, bold13, ink, DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+    Text(hdc, i == 0 ? L"RAM" : L"CPU", RECT{cx - rad, cy + P(2), cx + rad, cy + P(16)}, nano, soft,
+         DT_CENTER | DT_VCENTER | DT_SINGLELINE, shadow);
+  }
+  {
+    const int cx = X(1868), cy = Y(873), rad = P(22);
+    Gdiplus::SolidBrush fill(Rgb(RGB(255, 255, 255), 230));
+    g.FillEllipse(&fill, cx - rad, cy - rad, rad * 2, rad * 2);
+    DrawIconPicture(hdc, L"pencil.png", RECT{cx - P(11), cy - P(11), cx + P(11), cy + P(11)});
+  }
+  DeleteObject(big); DeleteObject(mid); DeleteObject(small);
+  DeleteObject(tiny); DeleteObject(bold13); DeleteObject(nano);
+  RestoreDC(hdc, saved);
+
+  Gdiplus::Graphics frame(hdc);
+  frame.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  Gdiplus::GraphicsPath outline;
+  RoundedPath(&outline, r, 14);
+  Gdiplus::Pen border(Rgb(accent, 150), 1.5f);
+  frame.DrawPath(&border, &outline);
 }
 
 }  // namespace vibrium

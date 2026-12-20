@@ -32,8 +32,8 @@ constexpr int kAddressControlId = 1001;
 inline COLORREF Background() { return vibrium::Theme::Tinted(RGB(18, 18, 20), 18); }
 inline COLORREF PillColor() { return vibrium::Theme::Tinted(RGB(35, 35, 39), 30); }
 inline COLORREF PillBorder() { return vibrium::Theme::Tinted(RGB(68, 68, 74), 48); }
-constexpr COLORREF kTextColor = RGB(245, 245, 247);
-constexpr COLORREF kPlaceholderColor = RGB(155, 155, 162);
+inline COLORREF TextColor() { return vibrium::Theme::IsLight() ? RGB(28, 26, 38) : RGB(245, 245, 247); }
+inline COLORREF PlaceholderColor() { return vibrium::Theme::IsLight() ? RGB(110, 106, 126) : RGB(155, 155, 162); }
 
 constexpr int kOuterPadding = 1;
 constexpr int kNavigationWidth = 154;
@@ -910,7 +910,7 @@ void SearchEngine::Paint(HDC hdc) {
         DeleteObject(dotBrush);
 
         SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, kTextColor);
+        SetTextColor(hdc, TextColor());
         HGDIOBJ oldFont = SelectObject(hdc, font_);
         RECT textRect{chip.left + kChipPad + kChipDot + 8, chip.top,
                       chip.right - kChipPad - 20, chip.bottom};
@@ -919,7 +919,7 @@ void SearchEngine::Paint(HDC hdc) {
                   DT_END_ELLIPSIS);
         SelectObject(hdc, oldFont);
 
-        HPEN arrowPen = CreatePen(PS_SOLID, 2, kTextColor);
+        HPEN arrowPen = CreatePen(PS_SOLID, 2, TextColor());
         oldPen = SelectObject(hdc, arrowPen);
         const int arrowX = chip.right - kChipPad - 5;
         MoveToEx(hdc, arrowX - 4, midY - 2, nullptr);
@@ -932,7 +932,7 @@ void SearchEngine::Paint(HDC hdc) {
     const RECT gear = GearRect(client);
 
     // "More" button: three dots (3dots.png) that open a small menu.
-    const COLORREF dotsColor = kTextColor;
+    const COLORREF dotsColor = TextColor();
     const int dotsX = (gear.left + gear.right) / 2;
     const int dotsY = (gear.top + gear.bottom) / 2;
     if (!DrawPngIcon(hdc, L"3dots.png", dotsColor, dotsX, dotsY, kMoreIconSize)) {
@@ -1202,7 +1202,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
     case WM_CTLCOLOREDIT: {
         HDC editDC = reinterpret_cast<HDC>(wParam);
 
-        SetTextColor(editDC, kTextColor);
+        SetTextColor(editDC, TextColor());
         SetBkColor(editDC, PillColor());
 
         return reinterpret_cast<LRESULT>(self->editBrush_);
@@ -1288,7 +1288,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
             SetBkMode(item->hDC, TRANSPARENT);
             SetTextColor(item->hDC, entry->kind == Kind::kInfo
                                         ? RGB(150, 150, 158)
-                                        : kTextColor);
+                                        : TextColor());
             HGDIOBJ oldFont = SelectObject(item->hDC, self->font_);
             RECT textRect = item->rcItem;
             textRect.left += 44;
@@ -1298,7 +1298,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                       DT_END_ELLIPSIS);
             SelectObject(item->hDC, oldFont);
             if (entry->checked) {  // the container in use right now
-                HPEN tick = CreatePen(PS_SOLID, 2, kTextColor);
+                HPEN tick = CreatePen(PS_SOLID, 2, TextColor());
                 HGDIOBJ oldTick = SelectObject(item->hDC, tick);
                 const int tickX = item->rcItem.right - 20;
                 MoveToEx(item->hDC, tickX - 5, midY, nullptr);
@@ -1334,11 +1334,11 @@ LRESULT CALLBACK SearchEngine::WindowProc(
             }
 
             const int midY = (item->rcItem.top + item->rcItem.bottom) / 2;
-            DrawPngIcon(item->hDC, iconName, kTextColor,
+            DrawPngIcon(item->hDC, iconName, TextColor(),
                         item->rcItem.left + 22, midY, 18);
             if (IsIsolatedParent(item->itemData)) {
                 // Chevron: this row expands to the container list.
-                HPEN pen = CreatePen(PS_SOLID, 2, kTextColor);
+                HPEN pen = CreatePen(PS_SOLID, 2, TextColor());
                 HGDIOBJ oldPen = SelectObject(item->hDC, pen);
                 const int cx = item->rcItem.right - 18;
                 MoveToEx(item->hDC, cx - 3, midY - 5, nullptr);
@@ -1349,7 +1349,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
             }
 
             SetBkMode(item->hDC, TRANSPARENT);
-            SetTextColor(item->hDC, kTextColor);
+            SetTextColor(item->hDC, TextColor());
             HGDIOBJ oldFont = SelectObject(item->hDC, self->font_);
             RECT textRect = item->rcItem;
             textRect.left += 44;
