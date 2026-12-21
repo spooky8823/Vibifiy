@@ -44,6 +44,7 @@
 #include "include/cef_context_menu_handler.h"
 #include "include/cef_display_handler.h"
 #include "include/cef_download_handler.h"
+#include "include/cef_focus_handler.h"
 #include "include/cef_audio_handler.h"
 #include "include/cef_life_span_handler.h"
 #include "include/cef_request_context.h"
@@ -53,6 +54,8 @@
 #include "profile_storage.h"
 #include "tabbar.h"
 #include "searchengine.h"
+#include "split_layout.h"
+#include "split_view.h"
 #include "settings_page.h"
 #include "history.h"
 #include "downloads.h"
@@ -770,6 +773,7 @@ class BrowserClient final
       public CefDownloadHandler,
       public CefContextMenuHandler,
       public CefAudioHandler,
+      public CefFocusHandler,
       public CefLoadHandler {
 public:
     BrowserClient(MainWindow* owner, int tabId,
@@ -804,6 +808,13 @@ public:
     CefRefPtr<CefLoadHandler> GetLoadHandler() override {
         return this;
     }
+
+    // Split screen: clicking into a pane makes its tab the active one.
+    CefRefPtr<CefFocusHandler> GetFocusHandler() override {
+        return this;
+    }
+
+    void OnGotFocus(CefRefPtr<CefBrowser> browser) override;
 
     // window.cefQuery calls from page scripts (generic cosmetic selectors).
     bool OnProcessMessageReceived(
@@ -1365,6 +1376,22 @@ public:
             searchBar_->SetOnDownloadIndicator([this]() {
                 if (downloadPopup_) downloadPopup_->Toggle();
             });
+        }
+
+        // Split screen: the button next to the three dots opens the picker.
+        splitPicker_ = std::make_unique<SplitPicker>();
+        if (!splitPicker_->Create(hwnd_, instance_)) {
+            splitPicker_.reset();
+        } else {
+            splitPicker_->SetOnChoose(
+                [this](int presetId) { ApplySplitPreset(presetId); });
+            if (searchBar_) {
+                searchBar_->SetOnSplit([this]() {
+                    if (splitPicker_ && searchBar_) {
+                        splitPicker_->Toggle(searchBar_->SplitAnchorScreen());
+                    }
+                });
+            }
         }
 
         // "Retry" on a failed download requests the same file again.
@@ -2012,11 +2039,22 @@ public:
     void EnforceSingleVisibleView() {
         if (!hwnd_) return;
 
-        HWND keep = nullptr;
-        if (TabRecord* active = GetActiveTab()) {
-            if (!active->internalPage && active->browser) {
-                keep = active->browser->GetHost()->GetWindowHandle();
+        // The browser windows that may stay visible: the active tab's, or all
+        // the panes' while split screen is showing.
+        std::vector<HWND> keep;
+        auto keepBrowserOf = [&keep](TabRecord* tab) {
+            if (tab && !tab->internalPage && tab->browser) {
+                if (HWND window = tab->browser->GetHost()->GetWindowHandle()) {
+                    keep.push_back(window);
+                }
             }
+        };
+        if (SplitVisible()) {
+            for (int pane = 0; pane < SplitPaneCount(); ++pane) {
+                keepBrowserOf(FindTab(splitPane_[pane]));
+            }
+        } else {
+            keepBrowserOf(GetActiveTab());
         }
 
         const HWND known[] = {
@@ -2030,7 +2068,7 @@ public:
 
         for (HWND child = GetWindow(hwnd_, GW_CHILD); child;
              child = GetWindow(child, GW_HWNDNEXT)) {
-            if (child == keep) continue;
+            if (std::find(keep.begin(), keep.end(), child) != keep.end()) continue;
             bool ours = false;
             for (HWND h : known) {
                 if (h && h == child) ours = true;
@@ -2057,9 +2095,26 @@ public:
             return;
         }
 
+        // Split screen: a page tab picked from the tab strip goes into the
+        // focused pane, or takes the focus when it already has a pane.
+        if (SplitOn() && !tabs_[index].internalPage) {
+            const int selectedId = tabs_[index].id;
+            const int pane = PaneOfTab(selectedId);
+            if (pane >= 0) {
+                splitFocus_ = pane;
+            } else {
+                splitPane_[splitFocus_] = selectedId;
+            }
+        }
+        const bool splitShown = SplitOn() &&
+            !tabs_[index].internalPage && !videoFullscreen_;
+
         for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
             if (i == index) continue;
             TabRecord& other = tabs_[i];
+
+            // The other panes stay on screen.
+            if (splitShown && PaneOfTab(other.id) >= 0) continue;
 
             if (other.browser) {
                 HWND otherWindow =
@@ -2083,6 +2138,7 @@ public:
 
         UpdateAddressBar();
         SyncContainerFromActiveTab();
+        SyncSplitUi();
 
         if (selected.internalPage) {
             ShowInternalPage(selected.internalPage);
@@ -2091,7 +2147,9 @@ public:
 
         HideInternalPages();
 
-        if (selected.browser) {
+        if (splitShown) {
+            ShowSplitPanes();
+        } else if (selected.browser) {
             ShowBrowser(selected);
         } else if (!selected.browserCreating &&
                    !selected.closingBrowser) {
@@ -2137,7 +2195,7 @@ public:
         tab.browserCreating = true;
 
         RECT rect{};
-        GetBrowserBounds(rect);
+        GetBoundsForTab(tab.id, rect);
 
         CefWindowInfo windowInfo;
         windowInfo.SetAsChild(
@@ -2249,7 +2307,9 @@ public:
         return;
     }
 
-    if (tabId == GetActiveTabId() && !tab->internalPage) {
+    if (!tab->internalPage &&
+        (tabId == GetActiveTabId() ||
+         (SplitVisible() && PaneOfTab(tabId) >= 0))) {
         ShowBrowser(*tab);
     } else {
         browser->GetHost()->WasHidden(true);
@@ -2270,7 +2330,7 @@ public:
         }
 
         RECT rect{};
-        GetBrowserBounds(rect);
+        GetBoundsForTab(tab.id, rect);
 
         HWND window =
             tab.browser->GetHost()->GetWindowHandle();
@@ -2405,6 +2465,10 @@ public:
         tabs_.erase(tabs_.begin() + index);
         tabBar_->RemoveTab(index);
 
+        // Split screen: the closed tab leaves its pane.
+        const bool hadSplit = SplitOn();
+        const int splitSurvivor = hadSplit ? RemoveTabFromSplit(closingId) : -1;
+
         if (tabs_.empty()) {
             activeTab_ = -1;
             CreateNewTab();
@@ -2417,6 +2481,20 @@ public:
                 static_cast<int>(tabs_.size()) - 1);
         } else if (activeTab_ > index) {
             --activeTab_;
+        }
+
+        if (hadSplit) {
+            // Land on the neighbouring pane (or on the one tab left when split
+            // screen turned itself off) rather than on a tab outside the panes.
+            if (wasActive) {
+                const int landing =
+                    SplitOn() ? splitPane_[splitFocus_] : splitSurvivor;
+                const int landingIndex =
+                    landing >= 0 ? IndexOfTab(landing) : -1;
+                if (landingIndex >= 0) activeTab_ = landingIndex;
+            }
+            SelectTab(activeTab_);
+            return;
         }
 
         tabBar_->SetActiveTab(activeTab_);
@@ -2488,7 +2566,7 @@ public:
             // blinking, instead of its long file:// URL.
             if (!tab->internalPage && IsNewTabPageUrl(tab->url)) {
                 searchBar_->SetText(L"");
-                searchBar_->FocusAddress();
+                if (!suppressAddressFocus_) searchBar_->FocusAddress();
             } else {
                 searchBar_->SetText(tab->url);
             }
@@ -2716,6 +2794,11 @@ public:
                 continue;
             }
 
+            // A page that is on screen in a split pane is in use.
+            if (SplitVisible() && PaneOfTab(tab.id) >= 0) {
+                continue;
+            }
+
             const ULONGLONG inactiveFor =
                 now - tab.lastActiveTime;
 
@@ -2883,11 +2966,23 @@ public:
                 width, kSearchBarHeight);
         }
 
-        for (auto& tab : tabs_) {
-            if (tab.browser &&
-                tab.id == GetActiveTabId()) {
-                ShowBrowser(tab);
+        if (splitPicker_) splitPicker_->Hide();
+
+        if (SplitVisible()) {
+            for (int pane = 0; pane < SplitPaneCount(); ++pane) {
+                TabRecord* paneTab = FindTab(splitPane_[pane]);
+                if (paneTab && paneTab->browser) ShowBrowser(*paneTab);
             }
+            InvalidateSplitFrame();
+        } else {
+            for (auto& tab : tabs_) {
+                if (tab.browser &&
+                    tab.id == GetActiveTabId()) {
+                    ShowBrowser(tab);
+                }
+            }
+            // Full-screen video: the other panes must not stay on screen.
+            if (SplitOn()) EnforceSingleVisibleView();
         }
 
         if (TabRecord* active = GetActiveTab()) {
@@ -3034,6 +3129,245 @@ public:
         passwordBubble_->Prompt(pendingLogin_.origin, pendingLogin_.username,
                                 pendingLogin_.password, scope, update);
         ClearPendingLogin();
+    }
+
+    // --------------------------------------------------------
+    // Split screen
+    // --------------------------------------------------------
+    //
+    // Up to four pages share the page area. Each pane shows one tab, kept by
+    // tab id so closing or moving tabs never confuses the layout. The active
+    // tab is always the one in the focused pane. A built-in page (Settings and
+    // so on) covers the whole area while it is the active tab; the panes come
+    // back as soon as a page tab is selected again.
+
+    static constexpr int kSplitGap = 8;         // pixels between panes
+    static constexpr int kSplitFrameInset = 3;  // room for the focus ring
+
+    bool SplitOn() const { return splitPreset_ != split::kPresetOff; }
+
+    int SplitPaneCount() const {
+        const split::Preset* preset = split::FindPreset(splitPreset_);
+        return preset ? preset->panes : 1;
+    }
+
+    // True while the panes are on screen.
+    bool SplitVisible() const {
+        if (!SplitOn() || videoFullscreen_) return false;
+        if (activeTab_ < 0 || activeTab_ >= static_cast<int>(tabs_.size())) {
+            return false;
+        }
+        return !tabs_[activeTab_].internalPage;
+    }
+
+    int PaneOfTab(int tabId) const {
+        if (!SplitOn() || tabId < 0) return -1;
+        for (int pane = 0; pane < SplitPaneCount(); ++pane) {
+            if (splitPane_[pane] == tabId) return pane;
+        }
+        return -1;
+    }
+
+    int IndexOfTab(int tabId) const {
+        for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
+            if (tabs_[i].id == tabId) return i;
+        }
+        return -1;
+    }
+
+    // The page area the panes share (a little smaller than a single page, to
+    // leave room for the focus ring around the outer panes).
+    void GetSplitArea(RECT& area) const {
+        GetBrowserBounds(area);
+        area.left += kSplitFrameInset;
+        area.top += kSplitFrameInset;
+        area.right -= kSplitFrameInset;
+        area.bottom -= kSplitFrameInset;
+        if (area.right < area.left) area.right = area.left;
+        if (area.bottom < area.top) area.bottom = area.top;
+    }
+
+    // Where tab `tabId` is drawn: its pane while split screen is showing,
+    // otherwise the whole page area.
+    void GetBoundsForTab(int tabId, RECT& rect) const {
+        GetBrowserBounds(rect);
+        if (!SplitVisible()) return;
+
+        const int pane = PaneOfTab(tabId);
+        const split::Preset* preset = split::FindPreset(splitPreset_);
+        if (pane < 0 || !preset) return;
+
+        RECT area{};
+        GetSplitArea(area);
+        const split::PixelRect r = split::PaneRect(
+            *preset, pane,
+            split::PixelRect{area.left, area.top, area.right, area.bottom},
+            kSplitGap);
+        rect = RECT{r.left, r.top, r.right, r.bottom};
+    }
+
+    // Shows every pane's page, creating the ones that are not loaded yet.
+    void ShowSplitPanes() {
+        for (int pane = 0; pane < SplitPaneCount(); ++pane) {
+            TabRecord* paneTab = FindTab(splitPane_[pane]);
+            if (!paneTab || paneTab->internalPage) continue;
+            if (paneTab->browser) {
+                ShowBrowser(*paneTab);
+            } else if (!paneTab->browserCreating && !paneTab->closingBrowser) {
+                CreateBrowserForTab(*paneTab);
+            }
+        }
+    }
+
+    // Keeps the toolbar button, the picker and the focus ring in step.
+    void SyncSplitUi() {
+        if (searchBar_) searchBar_->SetSplitActive(SplitOn());
+        if (splitPicker_) splitPicker_->SetCurrentPreset(splitPreset_);
+        InvalidateSplitFrame();
+    }
+
+    // Repaints the gaps between the panes (where the focus ring is drawn).
+    // The panes themselves are separate windows and are left alone.
+    void InvalidateSplitFrame() {
+        if (!hwnd_ || !SplitVisible()) return;
+
+        RECT outer{};
+        GetSplitArea(outer);
+        InflateRect(&outer, kSplitFrameInset + 1, kSplitFrameInset + 1);
+        HRGN region = CreateRectRgnIndirect(&outer);
+        if (!region) return;
+        for (int pane = 0; pane < SplitPaneCount(); ++pane) {
+            RECT paneRect{};
+            GetBoundsForTab(splitPane_[pane], paneRect);
+            HRGN paneRegion = CreateRectRgnIndirect(&paneRect);
+            if (paneRegion) {
+                CombineRgn(region, region, paneRegion, RGN_DIFF);
+                DeleteObject(paneRegion);
+            }
+        }
+        RedrawWindow(hwnd_, nullptr, region, RDW_INVALIDATE | RDW_ERASE);
+        DeleteObject(region);
+    }
+
+    // Accent outline around the focused pane, drawn into the gap around it.
+    void PaintSplitFrame(HDC hdc) {
+        if (!SplitVisible()) return;
+        RECT ring{};
+        GetBoundsForTab(splitPane_[splitFocus_], ring);
+        InflateRect(&ring, kSplitFrameInset, kSplitFrameInset);
+
+        HPEN pen = CreatePen(PS_SOLID, 2, Theme::Accent());
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, 18, 18);
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(pen);
+    }
+
+    // The user picked a layout in the picker.
+    void ApplySplitPreset(int presetId) {
+        const split::Preset* preset = split::FindPreset(presetId);
+        if (!preset || !hwnd_ || closeRequested_) return;
+
+        if (preset->panes <= 1) {
+            ExitSplit();
+            return;
+        }
+
+        // Keep the tabs already in panes (in order); otherwise the page being
+        // viewed goes into the first pane.
+        int ids[split::kMaxPanes] = {-1, -1, -1, -1};
+        const int keep =
+            SplitOn() ? std::min(SplitPaneCount(), preset->panes) : 0;
+        for (int i = 0; i < keep; ++i) ids[i] = splitPane_[i];
+        if (keep == 0) {
+            const TabRecord* active = GetActiveTab();
+            if (active && !active->internalPage) ids[0] = active->id;
+        }
+        const int previousActiveId = GetActiveTabId();
+
+        // Panes that have no tab yet start on a new tab page.
+        for (int i = 0; i < preset->panes; ++i) {
+            if (ids[i] >= 0 && FindTab(ids[i])) continue;
+            CreateTab(GetNewTabUrl(), L"New Tab", kPageNone, false,
+                      ValidCurrentContainer());
+            ids[i] = tabs_.back().id;
+        }
+
+        splitPreset_ = presetId;
+        for (int i = 0; i < split::kMaxPanes; ++i) {
+            splitPane_[i] = i < preset->panes ? ids[i] : -1;
+        }
+
+        const int focus = PaneOfTab(previousActiveId);
+        splitFocus_ = focus >= 0 ? focus : 0;
+
+        const int index = IndexOfTab(splitPane_[splitFocus_]);
+        if (index >= 0) SelectTab(index);
+    }
+
+    // Back to one page. The tabs that were in panes stay open as normal tabs.
+    void ExitSplit() {
+        if (!SplitOn()) return;
+        splitPreset_ = split::kPresetOff;
+        for (int& id : splitPane_) id = -1;
+        splitFocus_ = 0;
+        if (activeTab_ >= 0) {
+            SelectTab(activeTab_);
+        } else {
+            SyncSplitUi();
+        }
+    }
+
+    // Takes a closed tab out of the panes. Fewer panes means the standard
+    // layout for that count; with a single pane left split screen turns off,
+    // and the id of the tab that is left is returned (-1 otherwise).
+    int RemoveTabFromSplit(int tabId) {
+        const int pane = PaneOfTab(tabId);
+        if (pane < 0) return -1;
+
+        const int count = SplitPaneCount();
+        const int focusedId = splitPane_[splitFocus_];
+        for (int i = pane; i < count - 1; ++i) {
+            splitPane_[i] = splitPane_[i + 1];
+        }
+        splitPane_[count - 1] = -1;
+
+        const int remaining = count - 1;
+        if (remaining <= 1) {
+            const int survivor = splitPane_[0];
+            splitPreset_ = split::kPresetOff;
+            for (int& id : splitPane_) id = -1;
+            splitFocus_ = 0;
+            return survivor;
+        }
+
+        splitPreset_ = split::DefaultPresetForCount(remaining);
+        const int newFocus = PaneOfTab(focusedId);
+        splitFocus_ = newFocus >= 0 ? newFocus : std::min(pane, remaining - 1);
+        return -1;
+    }
+
+    // A page in a pane received the keyboard focus (the user clicked into
+    // it), so its tab becomes the active one.
+    void OnPageFocused(int tabId) {
+        if (!SplitVisible() || tabId == GetActiveTabId()) return;
+        if (PaneOfTab(tabId) < 0) return;
+
+        // CEF also gives a page the focus on its own when it is created or
+        // shown. Only a real click into the pane should change the active tab.
+        const bool mouseDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 ||
+                               (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+        if (!mouseDown) return;
+
+        const int index = IndexOfTab(tabId);
+        if (index < 0) return;
+
+        // Do not pull the focus away from the page the user just clicked.
+        suppressAddressFocus_ = true;
+        SelectTab(index);
+        suppressAddressFocus_ = false;
     }
 
     void GetBrowserBounds(RECT& rect) const {
@@ -3293,6 +3627,7 @@ private:
             HBRUSH contentBrush = CreateSolidBrush(Theme::Tinted(RGB(18, 18, 20), 18));
             FillRect(hdc, &client, contentBrush);
             DeleteObject(contentBrush);
+            self->PaintSplitFrame(hdc);
             return 1;
         }
 
@@ -3522,6 +3857,13 @@ private:
     std::unique_ptr<HistoryPage> historyPage_;
     std::unique_ptr<DownloadsPage> downloadsPage_;
     std::unique_ptr<DownloadPopup> downloadPopup_;
+    std::unique_ptr<SplitPicker> splitPicker_;
+    // Split screen: the layout (split::kPresetOff = off), the id of the tab
+    // shown in each pane, and the pane that has the focus.
+    int splitPreset_ = split::kPresetOff;
+    int splitPane_[split::kMaxPanes] = {-1, -1, -1, -1};
+    int splitFocus_ = 0;
+    bool suppressAddressFocus_ = false;
     std::unique_ptr<PasswordsPage> passwordsPage_;
     std::unique_ptr<SavePasswordBubble> passwordBubble_;
     std::unique_ptr<PasswordQueryHandler> passwordHandler_;
@@ -3841,6 +4183,11 @@ void BrowserClient::OnAfterCreated(
     if (browser->GetIdentifier() != primaryBrowserId_) {
         browser->GetHost()->CloseBrowser(true);
     }
+}
+
+void BrowserClient::OnGotFocus(CefRefPtr<CefBrowser> browser) {
+    (void)browser;
+    if (owner_) owner_->OnPageFocused(tabId_);
 }
 
 void BrowserClient::OnFullscreenModeChange(

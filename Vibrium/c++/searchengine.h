@@ -88,6 +88,15 @@ public:
     // three-dots button. progress is 0-100, or -1 when the size is unknown.
     void SetDownloadIndicator(bool visible, int progress);
     void SetOnDownloadIndicator(SettingsCallback callback);
+
+    // Split-screen button between the address pill and the three dots. The
+    // callback opens the layout picker; SplitAnchorScreen() is where that
+    // picker's top-right corner goes (screen coordinates). `active` draws the
+    // icon in the accent colour while a split layout is on.
+    void SetOnSplit(SettingsCallback callback);
+    void SetSplitActive(bool active);
+    POINT SplitAnchorScreen() const;
+
     void SetSearchProvider(const std::wstring& provider);
 
     void Navigate();
@@ -166,8 +175,9 @@ private:
     bool editFocused_ = false;
     // Chrome-style circular hover highlight for the toolbar buttons.
     // Buttons 0-3 are back, home, reload, forward; 4 is the three-dots menu;
-    // 5 is the download indicator (only present while it is visible).
-    static constexpr int kButtonCount = 6;
+    // 5 is the download indicator (only present while it is visible); 6 is the
+    // split-screen button.
+    static constexpr int kButtonCount = 7;
     int HitButton(int x, int y) const;
     POINT ButtonCenter(int index, const RECT& client) const;
     void SetHot(int index);
@@ -183,4 +193,6 @@ private:
     int dlProgress_ = -1;
     int dlPhase_ = 0;  // moves the bar when the size is unknown
     SettingsCallback onDownloadIndicator_;
+    SettingsCallback onSplit_;
+    bool splitActive_ = false;
 };

@@ -50,6 +50,9 @@ constexpr int kEditRightPadding = 1;
 // Settings (gear) button, to the right of the address pill.
 constexpr int kGearAreaWidth = 52;
 constexpr int kGearSize = 32;
+// Split-screen button, between the address pill and the three dots.
+constexpr int kSplitAreaWidth = 36;
+constexpr int kSplitIconSize = 22;
 inline COLORREF GearHoverFill() { return vibrium::Theme::Tinted(RGB(52, 52, 58), 40); }
 
 constexpr int kNavIconSize = 22;     // back / home / forward PNGs
@@ -602,8 +605,12 @@ POINT SearchEngine::ButtonCenter(int index, const RECT& client) const {
         return POINT{kNavCenters[index], client.bottom / 2};
     }
     if (index == 5) {
-        return POINT{client.right - kGearAreaWidth - ChipSpace() -
-                         kIndicatorWidth / 2 - 2,
+        return POINT{client.right - kGearAreaWidth - kSplitAreaWidth -
+                         ChipSpace() - kIndicatorWidth / 2 - 2,
+                     client.bottom / 2};
+    }
+    if (index == 6) {
+        return POINT{client.right - kGearAreaWidth - kSplitAreaWidth / 2,
                      client.bottom / 2};
     }
     const RECT gear = GearRect(client);
@@ -652,7 +659,7 @@ void SearchEngine::StepHover() {
 }
 
 int SearchEngine::RightReserve() const {
-    return (dlVisible_ ? kIndicatorWidth : 0) + ChipSpace();
+    return kSplitAreaWidth + (dlVisible_ ? kIndicatorWidth : 0) + ChipSpace();
 }
 
 int SearchEngine::ChipSpace() const {
@@ -660,7 +667,7 @@ int SearchEngine::ChipSpace() const {
 }
 
 RECT SearchEngine::ChipRect(const RECT& client) const {
-    const int right = client.right - kGearAreaWidth;
+    const int right = client.right - kGearAreaWidth - kSplitAreaWidth;
     const int top = (client.bottom - kChipHeight) / 2;
     return RECT{right - chipWidth_, top, right, top + kChipHeight};
 }
@@ -727,6 +734,26 @@ void SearchEngine::ShowChipMenu() {
 
 void SearchEngine::SetOnDownloadIndicator(SettingsCallback callback) {
     onDownloadIndicator_ = std::move(callback);
+}
+
+void SearchEngine::SetOnSplit(SettingsCallback callback) {
+    onSplit_ = std::move(callback);
+}
+
+void SearchEngine::SetSplitActive(bool active) {
+    if (splitActive_ == active) return;
+    splitActive_ = active;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+POINT SearchEngine::SplitAnchorScreen() const {
+    POINT anchor{0, 0};
+    if (!hwnd_) return anchor;
+    RECT client{};
+    GetClientRect(hwnd_, &client);
+    anchor = POINT{client.right - 10, client.bottom + 4};
+    ClientToScreen(hwnd_, &anchor);
+    return anchor;
 }
 
 void SearchEngine::SetDownloadIndicator(bool visible, int progress) {
@@ -927,6 +954,27 @@ void SearchEngine::Paint(HDC hdc) {
         LineTo(hdc, arrowX + 5, midY - 3);
         SelectObject(hdc, oldPen);
         DeleteObject(arrowPen);
+    }
+
+    // Split-screen button (split_screen.png): accent while a layout is on.
+    {
+        const POINT c = ButtonCenter(6, client);
+        const COLORREF color =
+            splitActive_ ? vibrium::Theme::Accent() : TextColor();
+        if (!DrawPngIcon(hdc, L"split_screen.png", color, c.x, c.y,
+                         kSplitIconSize)) {
+            HPEN pen = CreatePen(PS_SOLID, 2, color);
+            HGDIOBJ oldPen = SelectObject(hdc, pen);
+            HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, c.x - 8, c.y - 7, c.x + 9, c.y + 8);
+            MoveToEx(hdc, c.x, c.y - 7, nullptr);
+            LineTo(hdc, c.x, c.y + 8);
+            MoveToEx(hdc, c.x - 8, c.y, nullptr);
+            LineTo(hdc, c.x + 9, c.y);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(pen);
+        }
     }
 
     const RECT gear = GearRect(client);
@@ -1379,6 +1427,8 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                 self->ShowMoreMenu();
             } else if (button == 5) {
                 if (self->onDownloadIndicator_) self->onDownloadIndicator_();
+            } else if (button == 6) {
+                if (self->onSplit_) self->onSplit_();
             } else if (self->onNavigation_) {
                 self->onNavigation_(button);
             }

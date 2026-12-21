@@ -128,6 +128,10 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -Ic++ \
               tests/native/isolated_containers_tests.cc -o isolated_tests
           ./isolated_tests
+          # Split-screen layout maths (header-only, no CEF).
+          g++ -std=c++17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -Ic++ \
+              tests/native/split_layout_tests.cc -o split_layout_tests
+          ./split_layout_tests
 
   # ---------------------------------------------------------------------------
   # Windows: build Vibrium against the pinned CEF, package it, and run the

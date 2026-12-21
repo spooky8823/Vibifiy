@@ -77,6 +77,9 @@ add_executable(vibrium WIN32
     c++/name_prompt.h
     c++/searchengine.cc
     c++/searchengine.h
+    c++/split_layout.h
+    c++/split_view.cc
+    c++/split_view.h
     c++/settings_page.cc
     c++/settings_page.h
     c++/settings/settings_adblock.cc
