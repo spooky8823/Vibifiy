@@ -37,7 +37,7 @@ body.dark{
   --glass-blur:none;
 }
 *{margin:0;padding:0;box-sizing:border-box;}
-body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;display:flex;flex-direction:column;align-items:center;overflow:hidden;transition:color .3s;user-select:none;background-size:cover;background-position:center;background-attachment:fixed;}
+body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;display:flex;flex-direction:column;align-items:center;overflow-x:hidden;overflow-y:auto;transition:color .3s;user-select:none;background-size:cover;background-position:center;background-attachment:fixed;}
 body.has-bg-image::before{
   content:'';
   position:fixed;
@@ -1282,3 +1282,11 @@ body.no-shortcut-icons .app-add-wrap{
   background:var(--glass-bg);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);}
 body.no-shortcut-icons .app-nm{width:auto;white-space:nowrap;}
 body.no-shortcut-icons .app-add{width:auto;height:auto;border:0;font-size:20px;}
+
+/* Thin scrollbar that matches the page; the page scrolls when a window or split
+   pane is shorter than its content. */
+html{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent;}
+::-webkit-scrollbar{width:8px;}
+::-webkit-scrollbar-track{background:transparent;}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.28);border-radius:8px;}
+::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.45);}

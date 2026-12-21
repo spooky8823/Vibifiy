@@ -268,6 +268,7 @@ void TabBar::RemoveTab(int index) {
         return;
     }
 
+    hoverTab_ = -1;
     if (closingTab_ == index) closingTab_ = -1;
     else if (closingTab_ > index) --closingTab_;
     if (tabs_[index].iconBitmap) {
@@ -321,6 +322,20 @@ void TabBar::SetOnTabClosed(TabCallback callback) {
 
 void TabBar::SetOnNewTab(std::function<void()> callback) {
     onNewTab_ = std::move(callback);
+}
+
+void TabBar::SetOnTabHover(std::function<void(int)> callback) {
+    onTabHover_ = std::move(callback);
+}
+
+RECT TabBar::GetTabScreenRect(int index) const {
+    RECT rect = GetTabRect(index);
+    if (!hwnd_) return rect;
+    POINT topLeft{rect.left, rect.top};
+    POINT bottomRight{rect.right, rect.bottom};
+    ClientToScreen(hwnd_, &topLeft);
+    ClientToScreen(hwnd_, &bottomRight);
+    return RECT{topLeft.x, topLeft.y, bottomRight.x, bottomRight.y};
 }
 
 HWND TabBar::GetHandle() const {
@@ -549,6 +564,35 @@ LRESULT TabBar::HandleMessage(
             return 0;
         }
         break;
+
+    case WM_MOUSEMOVE: {
+        const int mx = GET_X_LPARAM(lParam);
+        const int my = GET_Y_LPARAM(lParam);
+        int hovered = -1;
+        for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
+            if (!tabs_[i].closing && TabContains(i, mx, my)) {
+                hovered = i;
+                break;
+            }
+        }
+        if (!trackingMouse_) {
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd_, 0};
+            if (TrackMouseEvent(&track)) trackingMouse_ = true;
+        }
+        if (hovered != hoverTab_) {
+            hoverTab_ = hovered;
+            if (onTabHover_) onTabHover_(hovered);
+        }
+        break;
+    }
+
+    case WM_MOUSELEAVE:
+        trackingMouse_ = false;
+        if (hoverTab_ != -1) {
+            hoverTab_ = -1;
+            if (onTabHover_) onTabHover_(-1);
+        }
+        return 0;
 
     case WM_LBUTTONDOWN:
         HandleClick(

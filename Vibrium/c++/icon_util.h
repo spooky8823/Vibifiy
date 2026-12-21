@@ -17,6 +17,11 @@ void EnsureGdiplus();
 bool DrawTintedIcon(HDC hdc, const wchar_t* name, COLORREF tint, int cx,
                     int cy, int size);
 
+// Draws a favicon (the 32-bit bitmap CEF hands over) scaled to `size` x
+// `size` with its top-left corner at (x, y). Keeps transparency. Does nothing
+// for a null bitmap.
+void DrawFavicon(HDC hdc, HBITMAP bitmap, int x, int y, int size);
+
 // Soft white disc used as the hover highlight behind round icon buttons.
 // `alpha` is 0-255.
 void DrawHoverCircle(HDC hdc, int cx, int cy, int diameter, int alpha);

@@ -746,6 +746,13 @@ void SearchEngine::SetSplitActive(bool active) {
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+std::wstring SearchEngine::ResolveInput(const std::wstring& text) const {
+    const std::wstring input = Trim(text);
+    if (input.empty()) return L"";
+    return LooksLikeURL(input) ? NormalizeURL(input)
+                               : searchProvider_ + EncodeURL(input);
+}
+
 POINT SearchEngine::SplitAnchorScreen() const {
     POINT anchor{0, 0};
     if (!hwnd_) return anchor;

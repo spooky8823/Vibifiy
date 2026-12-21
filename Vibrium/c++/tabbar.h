@@ -42,6 +42,11 @@ public:
     void SetOnTabSelected(TabCallback callback);
     void SetOnTabClosed(TabCallback callback);
     void SetOnNewTab(std::function<void()> callback);
+    // Called with the index of the tab under the mouse, and with -1 when the
+    // mouse leaves the tab strip or moves onto empty space.
+    void SetOnTabHover(std::function<void(int)> callback);
+    // The tab's rectangle in screen coordinates.
+    RECT GetTabScreenRect(int index) const;
     void SetTabTitle(int index, const std::wstring& title);
     void SetTabIconText(int index, const std::wstring& text);
     void SetTabIconBitmap(int index, HBITMAP bitmap);
@@ -76,6 +81,9 @@ private:
     TabCallback onTabSelected_;
     TabCallback onTabClosed_;
     std::function<void()> onNewTab_;
+    std::function<void(int)> onTabHover_;
+    int hoverTab_ = -1;
+    bool trackingMouse_ = false;
 
     static constexpr int TAB_MIN_WIDTH = 130;
     static constexpr int TAB_MAX_WIDTH = 250;

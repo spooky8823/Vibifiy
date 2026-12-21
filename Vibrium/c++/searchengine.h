@@ -97,6 +97,11 @@ public:
     void SetSplitActive(bool active);
     POINT SplitAnchorScreen() const;
 
+    // Turns what the user typed into a page address: a web address is
+    // completed (https:// added), anything else becomes a search. Empty input
+    // gives an empty string.
+    std::wstring ResolveInput(const std::wstring& text) const;
+
     void SetSearchProvider(const std::wstring& provider);
 
     void Navigate();

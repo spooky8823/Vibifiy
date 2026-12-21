@@ -108,6 +108,31 @@ bool DrawTintedIcon(HDC hdc, const wchar_t* name, COLORREF tint, int cx,
   return true;
 }
 
+void DrawFavicon(HDC hdc, HBITMAP bitmap, int x, int y, int size) {
+  if (!bitmap || size <= 0) return;
+  EnsureGdiplus();
+
+  // Bitmap(HBITMAP) throws the alpha channel away (transparent icons get a
+  // black box), so wrap the DIB's own premultiplied pixels when possible.
+  DIBSECTION dib{};
+  std::unique_ptr<Gdiplus::Bitmap> image;
+  if (GetObjectW(bitmap, sizeof(dib), &dib) == sizeof(dib) &&
+      dib.dsBm.bmBits && dib.dsBm.bmBitsPixel == 32 &&
+      dib.dsBmih.biHeight < 0) {
+    image = std::make_unique<Gdiplus::Bitmap>(
+        dib.dsBm.bmWidth, dib.dsBm.bmHeight, dib.dsBm.bmWidthBytes,
+        PixelFormat32bppPARGB, static_cast<BYTE*>(dib.dsBm.bmBits));
+  } else {
+    image = std::make_unique<Gdiplus::Bitmap>(bitmap, nullptr);
+  }
+  if (image->GetLastStatus() != Gdiplus::Ok) return;
+
+  Gdiplus::Graphics g(hdc);
+  g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+  g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+  g.DrawImage(image.get(), x, y, size, size);
+}
+
 void DrawHoverCircle(HDC hdc, int cx, int cy, int diameter, int alpha) {
   if (alpha <= 0) return;
   EnsureGdiplus();
