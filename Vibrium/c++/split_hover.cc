@@ -1,5 +1,7 @@
 #include "split_hover.h"
 
+#include <windowsx.h>
+
 #include <algorithm>
 
 #include "icon_util.h"
@@ -11,13 +13,23 @@ namespace vibrium {
 namespace {
 
 constexpr wchar_t kCardClass[] = L"VibriumSplitHoverCard";
-constexpr int kCardWidth = 320;
-constexpr int kCardHeight = 204;
+constexpr int kCardWidth = 360;
+constexpr int kCardHeight = 232;
 constexpr int kCardPad = 12;
 constexpr int kCardRadius = 16;
 constexpr int kPaneGap = 6;
 constexpr int kPaneRadius = 10;
+constexpr int kButtonSize = 20;
+constexpr int kButtonMargin = 5;
+constexpr int kMenuWidth = 204;
+constexpr int kMenuRowHeight = 32;
+constexpr int kMenuPad = 6;
 constexpr COLORREF kCardBg = RGB(0, 0, 0);
+constexpr COLORREF kMenuBg = RGB(28, 28, 32);
+constexpr COLORREF kButtonHot = RGB(66, 66, 72);
+
+const wchar_t* const kMenuLabels[3] = {L"Close", L"Remove from split view",
+                                       L"Change page"};
 
 HFONT MakeFont(int pixels, int weight) {
   return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE,
@@ -54,6 +66,7 @@ SplitHoverCard::~SplitHoverCard() {
   if (hwnd_) DestroyWindow(hwnd_);
   if (fontBold_) DeleteObject(fontBold_);
   if (fontSmall_) DeleteObject(fontSmall_);
+  if (fontMenu_) DeleteObject(fontMenu_);
 }
 
 bool SplitHoverCard::Create(HWND owner, HINSTANCE instance) {
@@ -70,6 +83,7 @@ bool SplitHoverCard::Create(HWND owner, HINSTANCE instance) {
     return false;
   }
 
+  // Not activating, so clicking a button never takes the focus from the page.
   hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kCardClass, L"",
                           WS_POPUP, 0, 0, kCardWidth, kCardHeight, owner_,
                           nullptr, instance, this);
@@ -77,7 +91,17 @@ bool SplitHoverCard::Create(HWND owner, HINSTANCE instance) {
 
   fontBold_ = MakeFont(12, FW_SEMIBOLD);
   fontSmall_ = MakeFont(11, FW_NORMAL);
+  fontMenu_ = MakeFont(13, FW_NORMAL);
   return true;
+}
+
+bool SplitHoverCard::ContainsCursor() const {
+  if (!hwnd_ || !visible_) return false;
+  POINT cursor{};
+  GetCursorPos(&cursor);
+  RECT rect{};
+  GetWindowRect(hwnd_, &rect);
+  return PtInRect(&rect, cursor) != FALSE;
 }
 
 void SplitHoverCard::Show(POINT topLeftScreen, const split::Layout& layout,
@@ -85,6 +109,8 @@ void SplitHoverCard::Show(POINT topLeftScreen, const split::Layout& layout,
   if (!hwnd_) return;
   layout_ = layout;
   panes_ = std::move(panes);
+  menuPane_ = -1;
+  hot_ = -1;
 
   int x = topLeftScreen.x;
   int y = topLeftScreen.y;
@@ -102,15 +128,82 @@ void SplitHoverCard::Show(POINT topLeftScreen, const split::Layout& layout,
                                    kCardRadius, kCardRadius);
   if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
 
+  BuildHits();
   visible_ = true;
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void SplitHoverCard::Hide() {
+  menuPane_ = -1;
+  hot_ = -1;
   if (!hwnd_ || !visible_) return;
   visible_ = false;
   ShowWindow(hwnd_, SW_HIDE);
+}
+
+// Works out where the panes and their buttons are, and the open menu's rows.
+void SplitHoverCard::BuildHits() {
+  hits_.clear();
+  paneRects_.clear();
+
+  const split::PixelRect inner{kCardPad, kCardPad, kCardWidth - kCardPad,
+                               kCardHeight - kCardPad};
+  const int count = std::min<int>(layout_.panes, static_cast<int>(panes_.size()));
+  for (int i = 0; i < count; ++i) {
+    const split::PixelRect r = split::PaneRect(layout_, i, inner, kPaneGap);
+    const RECT pane{r.left, r.top, r.right, r.bottom};
+    paneRects_.push_back(pane);
+
+    const int width = pane.right - pane.left;
+    const int height = pane.bottom - pane.top;
+    if (width < 52 || height < 34) continue;  // too small for buttons
+
+    const RECT close{pane.right - kButtonMargin - kButtonSize,
+                     pane.top + kButtonMargin, pane.right - kButtonMargin,
+                     pane.top + kButtonMargin + kButtonSize};
+    hits_.push_back({close, Kind::kClose, i, 0});
+    if (!panes_[i].empty) {
+      const RECT menu{close.left - 3 - kButtonSize, close.top, close.left - 3,
+                      close.bottom};
+      hits_.push_back({menu, Kind::kMenu, i, 0});
+    }
+  }
+
+  // The open menu goes last so it wins the hit test.
+  if (menuPane_ >= 0) {
+    RECT anchor{};
+    for (const Hit& hit : hits_) {
+      if (hit.kind == Kind::kMenu && hit.pane == menuPane_) anchor = hit.rect;
+    }
+    const int height = 3 * kMenuRowHeight + 2 * kMenuPad;
+    int left = anchor.right - kMenuWidth;
+    int top = anchor.bottom + 4;
+    left = std::max(6, std::min<int>(left, kCardWidth - kMenuWidth - 6));
+    if (top + height > kCardHeight - 6) top = anchor.top - 4 - height;
+    top = std::max(6, top);
+    menuRect_ = RECT{left, top, left + kMenuWidth, top + height};
+    for (int row = 0; row < 3; ++row) {
+      const RECT item{left + 4, top + kMenuPad + row * kMenuRowHeight,
+                      left + kMenuWidth - 4,
+                      top + kMenuPad + (row + 1) * kMenuRowHeight};
+      hits_.push_back({item, Kind::kMenuItem, menuPane_, row});
+    }
+  }
+}
+
+int SplitHoverCard::HitAt(int x, int y) const {
+  const POINT point{x, y};
+  for (int i = static_cast<int>(hits_.size()) - 1; i >= 0; --i) {
+    if (PtInRect(&hits_[i].rect, point)) return i;
+  }
+  return -1;
+}
+
+void SplitHoverCard::Fire(int pane, PaneAction action) {
+  const auto callback = onAction_;
+  Hide();
+  if (callback) callback(pane, action);
 }
 
 void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
@@ -122,11 +215,8 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
   RoundBox(hdc, RECT{1, 1, client.right - 1, client.bottom - 1}, kCardRadius,
            kCardBg, accent, 2);
 
-  const split::PixelRect inner{kCardPad, kCardPad, client.right - kCardPad,
-                               client.bottom - kCardPad};
-  for (int i = 0; i < layout_.panes && i < static_cast<int>(panes_.size()); ++i) {
-    const split::PixelRect r = split::PaneRect(layout_, i, inner, kPaneGap);
-    const RECT pane{r.left, r.top, r.right, r.bottom};
+  for (int i = 0; i < static_cast<int>(paneRects_.size()); ++i) {
+    const RECT& pane = paneRects_[i];
     const PaneInfo& info = panes_[i];
     RoundBox(hdc, pane, kPaneRadius, pageui::kPanel2,
              info.focused ? accent : pageui::kPanel2, info.focused ? 2 : 1);
@@ -134,6 +224,13 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
     const int width = pane.right - pane.left;
     const int height = pane.bottom - pane.top;
     if (width < 28 || height < 28) continue;
+
+    // Room taken by the buttons in the top right corner.
+    const bool hasButtons = width >= 52 && height >= 34;
+    const int buttonsWidth =
+        hasButtons ? (info.empty ? 1 : 2) * kButtonSize + (info.empty ? 0 : 3) +
+                         kButtonMargin + 4
+                   : 0;
 
     if (info.empty) {
       PaintText(hdc, L"Empty",
@@ -144,13 +241,13 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
     }
 
     if (info.icon) {
-      DrawFavicon(hdc, info.icon, pane.left + 8, pane.top + 8, 16);
+      DrawFavicon(hdc, info.icon, pane.left + 7, pane.top + 8, 14);
     } else {
       HBRUSH dot = CreateSolidBrush(accent);
       HPEN pen = CreatePen(PS_SOLID, 1, accent);
       HGDIOBJ oldBrush = SelectObject(hdc, dot);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
-      Ellipse(hdc, pane.left + 9, pane.top + 9, pane.left + 23, pane.top + 23);
+      Ellipse(hdc, pane.left + 8, pane.top + 9, pane.left + 20, pane.top + 21);
       SelectObject(hdc, oldBrush);
       SelectObject(hdc, oldPen);
       DeleteObject(dot);
@@ -158,11 +255,13 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
     }
 
     // The title sits beside the icon in a wide pane, below it in a narrow one.
-    const bool beside = width >= 120;
+    const bool beside = width >= 150;
     RECT titleRect = beside
-        ? RECT{pane.left + 30, pane.top + 6, pane.right - 8, pane.top + 26}
-        : RECT{pane.left + 8, pane.top + 28, pane.right - 8,
-               std::min<int>(pane.bottom - 6, pane.top + 28 + 30)};
+        ? RECT{pane.left + 26, pane.top + 6,
+               std::max<int>(pane.left + 40, pane.right - buttonsWidth),
+               pane.top + 26}
+        : RECT{pane.left + 8, pane.top + 30, pane.right - 8,
+               std::min<int>(pane.bottom - 6, pane.top + 30 + 30)};
     PaintText(hdc, info.title.empty() ? std::wstring(L"New Tab") : info.title,
               titleRect, fontBold_, pageui::kText,
               beside ? (DT_LEFT | DT_VCENTER | DT_SINGLELINE)
@@ -173,6 +272,57 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
       PaintText(hdc, info.host,
                 RECT{pane.left + 8, hostTop, pane.right - 8, hostTop + 16},
                 fontSmall_, pageui::kMuted, DT_LEFT | DT_SINGLELINE);
+    }
+  }
+
+  // Buttons.
+  for (int i = 0; i < static_cast<int>(hits_.size()); ++i) {
+    const Hit& hit = hits_[i];
+    if (hit.kind == Kind::kMenuItem) continue;
+    const bool hot = i == hot_ || (hit.kind == Kind::kMenu && menuPane_ == hit.pane);
+    const RECT& r = hit.rect;
+    const int cx = (r.left + r.right) / 2;
+    const int cy = (r.top + r.bottom) / 2;
+    if (hot) RoundBox(hdc, r, kButtonSize, kButtonHot, kButtonHot, 1);
+
+    if (hit.kind == Kind::kClose) {
+      HPEN pen = CreatePen(PS_SOLID, 2, hot ? pageui::kText : pageui::kMuted);
+      HGDIOBJ oldPen = SelectObject(hdc, pen);
+      MoveToEx(hdc, cx - 4, cy - 4, nullptr);
+      LineTo(hdc, cx + 5, cy + 5);
+      MoveToEx(hdc, cx + 4, cy - 4, nullptr);
+      LineTo(hdc, cx - 5, cy + 5);
+      SelectObject(hdc, oldPen);
+      DeleteObject(pen);
+    } else {
+      const COLORREF color = hot ? pageui::kText : pageui::kMuted;
+      if (!DrawTintedIcon(hdc, L"3dots.png", color, cx, cy, 14)) {
+        HBRUSH brush = CreateSolidBrush(color);
+        HGDIOBJ oldBrush = SelectObject(hdc, brush);
+        HPEN pen = CreatePen(PS_SOLID, 1, color);
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        for (int dy = -5; dy <= 5; dy += 5) Ellipse(hdc, cx - 1, cy + dy - 1, cx + 2, cy + dy + 2);
+        SelectObject(hdc, oldPen);
+        SelectObject(hdc, oldBrush);
+        DeleteObject(pen);
+        DeleteObject(brush);
+      }
+    }
+  }
+
+  // The open three-dot menu, on top of everything.
+  if (menuPane_ >= 0) {
+    RoundBox(hdc, menuRect_, 14, kMenuBg, accent, 1);
+    for (int i = 0; i < static_cast<int>(hits_.size()); ++i) {
+      const Hit& hit = hits_[i];
+      if (hit.kind != Kind::kMenuItem) continue;
+      if (i == hot_) {
+        RoundBox(hdc, hit.rect, 10, pageui::kPanel2, pageui::kPanel2, 1);
+      }
+      PaintText(hdc, kMenuLabels[hit.index],
+                RECT{hit.rect.left + 12, hit.rect.top, hit.rect.right - 8,
+                     hit.rect.bottom},
+                fontMenu_, pageui::kText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
   }
 }
@@ -197,12 +347,67 @@ LRESULT SplitHoverCard::HandleMessage(UINT message, WPARAM wParam,
     case WM_MOUSEACTIVATE:
       return MA_NOACTIVATE;
 
-    // Purely informative: let the mouse fall through to what is underneath.
-    case WM_NCHITTEST:
-      return HTTRANSPARENT;
-
     case WM_ERASEBKGND:
       return 1;
+
+    case WM_MOUSEMOVE: {
+      if (!tracking_) {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd_, 0};
+        if (TrackMouseEvent(&track)) tracking_ = true;
+      }
+      const int hit = HitAt(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+      if (hit != hot_) {
+        hot_ = hit;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+      }
+      return 0;
+    }
+
+    case WM_MOUSELEAVE:
+      tracking_ = false;
+      if (hot_ != -1) {
+        hot_ = -1;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+      }
+      return 0;
+
+    case WM_SETCURSOR:
+      if (LOWORD(lParam) == HTCLIENT && hot_ >= 0) {
+        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+        return TRUE;
+      }
+      break;
+
+    case WM_LBUTTONDOWN: {
+      const int hit = HitAt(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+      const Hit target = hit >= 0 ? hits_[hit] : Hit{};
+
+      if (menuPane_ >= 0) {
+        if (hit >= 0 && target.kind == Kind::kMenuItem) {
+          static const PaneAction actions[3] = {
+              PaneAction::kClose, PaneAction::kRemove, PaneAction::kChange};
+          Fire(target.pane, actions[target.index]);
+          return 0;
+        }
+        // Anything else just closes the menu (so the dots button toggles it).
+        menuPane_ = -1;
+        BuildHits();
+        hot_ = -1;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+        return 0;
+      }
+
+      if (hit < 0) return 0;
+      if (target.kind == Kind::kClose) {
+        Fire(target.pane, PaneAction::kClose);
+      } else if (target.kind == Kind::kMenu) {
+        menuPane_ = target.pane;
+        BuildHits();
+        hot_ = -1;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+      }
+      return 0;
+    }
 
     case WM_PAINT: {
       PAINTSTRUCT ps{};

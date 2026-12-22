@@ -385,6 +385,16 @@ void TabBar::SetTabBadge(int index, COLORREF color) {
     }
 }
 
+void TabBar::ClearTabBadge(int index) {
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) {
+        return;
+    }
+    tabs_[index].hasBadge = false;
+    if (hwnd_) {
+        InvalidateRect(hwnd_, nullptr, TRUE);
+    }
+}
+
 void TabBar::SetTabIconBitmap(int index, HBITMAP bitmap) {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) {
         if (bitmap) DeleteObject(bitmap);

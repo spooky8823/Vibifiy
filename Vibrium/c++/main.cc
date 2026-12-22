@@ -95,6 +95,7 @@ constexpr UINT_PTR kSelfTestTimer = 2;
 constexpr UINT_PTR kDownloadIndicatorTimer = 3;
 constexpr UINT_PTR kPasswordPromptTimer = 9;
 constexpr UINT_PTR kSplitHoverTimer = 10;
+constexpr UINT_PTR kSplitHoverHideTimer = 11;
 constexpr UINT kFinalizeShutdownMessage = WM_APP + 1;
 // Posted by BrowserClient when a page asks for a new window/tab. lParam is
 // an OpenTabRequest* (owned by the receiver).
@@ -1084,14 +1085,18 @@ struct TabRecord {
     // pages live in MainWindow::splitChildren_, not in the tab strip.
     bool isSplitChild = false;
 
-    // Split screen. A tab can host up to four panes. Pane 0 is always the
-    // tab's own page; the other panes hold the id of a page in splitChildren_,
-    // or -1 while the pane still shows the chooser. splitLayout is the live
-    // layout, which the user can resize by dragging the dividers.
+    // Split screen. A tab can host up to four panes. The tab's own page sits
+    // in one of them (its id is in splitPane); the other panes hold the id of
+    // a page in splitChildren_, or -1 while the pane still shows the chooser.
+    // splitLayout is the live layout, which the user can resize by dragging
+    // the dividers.
     int splitPreset = split::kPresetOff;
     split::Layout splitLayout;
     int splitPane[split::kMaxPanes] = {-1, -1, -1, -1};
     int splitFocus = 0;
+    // The pane is showing the chooser to change its page. The old page is
+    // kept (hidden) until the new one has loaded.
+    bool splitChanging[split::kMaxPanes] = {false, false, false, false};
 };
 
 // ------------------------------------------------------------
@@ -1416,7 +1421,14 @@ public:
             }
         }
         hoverCard_ = std::make_unique<SplitHoverCard>();
-        if (!hoverCard_->Create(hwnd_, instance_)) hoverCard_.reset();
+        if (!hoverCard_->Create(hwnd_, instance_)) {
+            hoverCard_.reset();
+        } else {
+            hoverCard_->SetOnAction(
+                [this](int pane, SplitHoverCard::PaneAction action) {
+                    OnSplitPaneAction(hoverCardHostId_, pane, action);
+                });
+        }
         tabBar_->SetOnTabHover([this](int index) { OnTabHover(index); });
 
         // "Retry" on a failed download requests the same file again.
@@ -1495,6 +1507,7 @@ public:
     TabRecord* GetActiveTab() {
         TabRecord* host = GetHostTab();
         if (host && SplitVisible()) {
+            if (host->splitChanging[host->splitFocus]) return nullptr;
             return FindTab(host->splitPane[host->splitFocus]);
         }
         return host;
@@ -2105,6 +2118,7 @@ public:
         if (SplitVisible()) {
             TabRecord* host = GetHostTab();
             for (int pane = 0; host && pane < host->splitLayout.panes; ++pane) {
+                if (host->splitChanging[pane]) continue;
                 keepBrowserOf(FindTab(host->splitPane[pane]));
             }
         } else {
@@ -2498,6 +2512,7 @@ public:
             return -1;
         }
         if (SplitVisible()) {
+            if (host->splitChanging[host->splitFocus]) return -1;
             return host->splitPane[host->splitFocus];  // -1 on the chooser
         }
 
@@ -2521,9 +2536,11 @@ public:
 
         // A split tab takes the pages of its other panes with it.
         if (tabs_[index].splitPreset != split::kPresetOff) {
-            for (int p = 1; p < tabs_[index].splitLayout.panes; ++p) {
-                if (tabs_[index].splitPane[p] >= 0) {
-                    DestroySplitChild(tabs_[index].splitPane[p]);
+            FlushPendingReplacements(index);
+            for (int p = 0; p < tabs_[index].splitLayout.panes; ++p) {
+                const int pageId = tabs_[index].splitPane[p];
+                if (pageId >= 0 && pageId != tabs_[index].id) {
+                    DestroySplitChild(pageId);
                 }
             }
             if (wasActive) HideChoosers();
@@ -2679,6 +2696,8 @@ public:
     // taken keyboard focus while loading, so give it back to the address bar
     // when this is the visible new tab page.
     void OnTabLoadEnd(int tabId) {
+        CompletePendingReplacement(tabId);
+
         // Only the tab the sign-in happened in decides when to offer to save.
         if (pendingLogin_.active) {
             const TabRecord* signedIn = FindTab(tabId);
@@ -3262,8 +3281,8 @@ public:
     // --------------------------------------------------------
     //
     // One tab can be split into up to four panes that share the page area. The
-    // split belongs to that tab (the "host"): the tab keeps its own page in
-    // pane 0 and holds the pages of the other panes in splitChildren_, so the
+    // split belongs to that tab (the "host"): the tab's own page sits in one
+    // pane and the pages of the other panes are held in splitChildren_, so the
     // tab strip still shows a single tab. A pane without a page shows the
     // chooser (URL box, isolation, open tabs). The gaps between panes are
     // dividers the user can drag. A built-in page (Settings...) covers the
@@ -3373,6 +3392,7 @@ public:
             chooser->SetOnPickTab(
                 [this](int p, int tabId) { MoveTabIntoPane(p, tabId); });
             chooser->SetOnFocus([this](int p) { SetSplitFocus(p); });
+            chooser->SetOnBack([this](int p) { CancelChange(p); });
             choosers_[pane] = std::move(chooser);
             chooserCreated_ = true;
         }
@@ -3392,7 +3412,9 @@ public:
 
         bool anyEmpty = false;
         for (int pane = 0; pane < host->splitLayout.panes; ++pane) {
-            if (host->splitPane[pane] < 0) anyEmpty = true;
+            if (host->splitPane[pane] < 0 || host->splitChanging[pane]) {
+                anyEmpty = true;
+            }
         }
         if (!anyEmpty) return;
 
@@ -3419,7 +3441,7 @@ public:
         }
 
         for (int pane = 0; pane < host->splitLayout.panes; ++pane) {
-            if (host->splitPane[pane] >= 0) continue;
+            if (host->splitPane[pane] >= 0 && !host->splitChanging[pane]) continue;
             if (SplitChooser* chooser = EnsureChooser(pane)) {
                 chooser->RefreshColours();
                 chooser->SetData(isolations, openTabs, ValidCurrentContainer());
@@ -3435,8 +3457,9 @@ public:
 
         for (int pane = 0; pane < host->splitLayout.panes; ++pane) {
             const int pageId = host->splitPane[pane];
+            const bool changing = host->splitChanging[pane];
             TabRecord* page = pageId >= 0 ? FindTab(pageId) : nullptr;
-            if (page && !page->internalPage) {
+            if (page && !page->internalPage && !changing) {
                 if (choosers_[pane]) choosers_[pane]->Hide();
                 if (page->browser) {
                     ShowBrowser(*page);
@@ -3444,6 +3467,15 @@ public:
                     CreateBrowserForTab(*page);
                 }
             } else if (SplitChooser* chooser = EnsureChooser(pane)) {
+                // Empty, or the user chose "Change page": the old page waits
+                // out of sight behind the chooser.
+                if (changing && page && page->browser) {
+                    if (HWND window = page->browser->GetHost()->GetWindowHandle()) {
+                        ShowWindow(window, SW_HIDE);
+                    }
+                    page->browser->GetHost()->WasHidden(true);
+                }
+                chooser->SetBackVisible(changing);
                 RECT rect{};
                 GetPaneBounds(*host, pane, rect);
                 chooser->Place(rect);
@@ -3525,23 +3557,46 @@ public:
             return;
         }
 
-        // Pane 0 is the tab's own page. Pages already in panes keep their
-        // place; pages in panes that no longer exist go back to the strip.
-        const int oldPanes =
-            host->splitPreset != split::kPresetOff ? host->splitLayout.panes : 1;
-        int ids[split::kMaxPanes] = {host->id, -1, -1, -1};
-        for (int i = 1; i < oldPanes && i < preset->panes; ++i) {
-            ids[i] = host->splitPane[i];
+        FlushPendingReplacements(activeTab_);
+        host = GetHostTab();
+
+        // Pages already in panes keep their place. The tab's own page has to
+        // stay in some pane, so it moves to the first one if its pane is gone.
+        const bool wasSplit = host->splitPreset != split::kPresetOff;
+        const int oldPanes = wasSplit ? host->splitLayout.panes : 1;
+        int ids[split::kMaxPanes] = {-1, -1, -1, -1};
+        if (wasSplit) {
+            for (int i = 0; i < oldPanes && i < preset->panes; ++i) {
+                ids[i] = host->splitPane[i];
+            }
+        } else {
+            ids[0] = host->id;
         }
+        bool hostKept = false;
+        for (int i = 0; i < preset->panes; ++i) {
+            if (ids[i] == host->id) hostKept = true;
+        }
+        if (!hostKept) ids[0] = host->id;
+
+        // Pages that lost their pane go back to the tab strip.
         std::vector<int> dropped;
-        for (int i = preset->panes; i < oldPanes; ++i) {
-            if (host->splitPane[i] >= 0) dropped.push_back(host->splitPane[i]);
+        if (wasSplit) {
+            for (int i = 0; i < oldPanes; ++i) {
+                const int id = host->splitPane[i];
+                if (id < 0 || id == host->id) continue;
+                bool stillThere = false;
+                for (int j = 0; j < preset->panes; ++j) {
+                    if (ids[j] == id) stillThere = true;
+                }
+                if (!stillThere) dropped.push_back(id);
+            }
         }
 
         host->splitPreset = presetId;
         host->splitLayout = split::LayoutFromPreset(*preset);
         for (int i = 0; i < split::kMaxPanes; ++i) {
             host->splitPane[i] = i < preset->panes ? ids[i] : -1;
+            host->splitChanging[i] = false;
         }
         if (host->splitFocus >= preset->panes) host->splitFocus = 0;
 
@@ -3552,23 +3607,31 @@ public:
 
     // Back to one page. The pages that were in other panes return to the tab
     // strip as normal tabs.
-    void ExitSplit() {
-        TabRecord* host = GetHostTab();
-        if (!host || host->splitPreset == split::kPresetOff) return;
+    void ExitSplit() { ExitSplitAt(activeTab_); }
 
-        std::vector<int> pages;
-        for (int p = 1; p < host->splitLayout.panes; ++p) {
-            if (host->splitPane[p] >= 0) pages.push_back(host->splitPane[p]);
+    void ExitSplitAt(int hostIndex) {
+        if (hostIndex < 0 || hostIndex >= static_cast<int>(tabs_.size()) ||
+            tabs_[hostIndex].splitPreset == split::kPresetOff) {
+            return;
         }
-        host->splitPreset = split::kPresetOff;
-        host->splitLayout = split::Layout();
-        for (int& id : host->splitPane) id = -1;
-        host->splitFocus = 0;
+        FlushPendingReplacements(hostIndex);
 
-        HideChoosers();
+        TabRecord& host = tabs_[hostIndex];
+        std::vector<int> pages;
+        for (int p = 0; p < host.splitLayout.panes; ++p) {
+            const int id = host.splitPane[p];
+            if (id >= 0 && id != host.id) pages.push_back(id);
+        }
+        host.splitPreset = split::kPresetOff;
+        host.splitLayout = split::Layout();
+        for (int& id : host.splitPane) id = -1;
+        for (bool& changing : host.splitChanging) changing = false;
+        host.splitFocus = 0;
+
+        const bool isActive = hostIndex == activeTab_;
+        if (isActive) HideChoosers();
         for (int id : pages) ReleaseSplitChild(id);  // may move tabs_
-
-        SelectTab(activeTab_);
+        if (isActive) SelectTab(activeTab_);
     }
 
     // A pane's page becomes an ordinary tab at the end of the tab strip.
@@ -3634,13 +3697,17 @@ public:
     // ---- filling a pane ----
 
     // Loads `url` in a new page inside pane `pane` of the selected split tab.
+    // On a pane that is changing its page, the old page closes once the new
+    // one has loaded.
     void OpenInPane(int pane, const std::wstring& url,
                     const std::string& containerId) {
         TabRecord* host = GetHostTab();
-        if (!host || !SplitVisible() || pane <= 0 ||
-            pane >= host->splitLayout.panes || host->splitPane[pane] >= 0) {
+        if (!host || !SplitVisible() || pane < 0 ||
+            pane >= host->splitLayout.panes) {
             return;
         }
+        const int existing = host->splitPane[pane];
+        if (existing >= 0 && !host->splitChanging[pane]) return;
 
         const std::wstring target = IsNewTabAlias(url) ? GetNewTabUrl() : url;
         const int internal = InternalPageForUrl(target);
@@ -3659,8 +3726,10 @@ public:
         page.lastActiveTime = GetTickCount64();
         const int pageId = page.id;
         splitChildren_.push_back(std::move(page));
+        if (existing >= 0) pendingReplace_.push_back({pageId, existing});
 
         host = GetHostTab();
+        host->splitChanging[pane] = false;
         host->splitPane[pane] = pageId;
         host->splitFocus = pane;
         if (choosers_[pane]) choosers_[pane]->Hide();
@@ -3673,13 +3742,18 @@ public:
         InvalidateSplitFrame();
     }
 
-    // Takes an open tab out of the tab strip and shows it in pane `pane`.
+    // Takes an open tab out of the tab strip and shows it in pane `pane`. On a
+    // pane that is changing its page the old page closes right away (the tab
+    // is already loaded).
     void MoveTabIntoPane(int pane, int tabId) {
         TabRecord* host = GetHostTab();
-        if (!host || !SplitVisible() || pane <= 0 ||
-            pane >= host->splitLayout.panes || host->splitPane[pane] >= 0) {
+        if (!host || !SplitVisible() || pane < 0 ||
+            pane >= host->splitLayout.panes) {
             return;
         }
+        const int existing = host->splitPane[pane];
+        if (existing >= 0 && !host->splitChanging[pane]) return;
+
         const int index = FindTabIndex(tabId);
         if (index < 0 || index == activeTab_ ||
             tabs_[index].internalPage != kPageNone ||
@@ -3696,9 +3770,12 @@ public:
         splitChildren_.push_back(std::move(moved));
 
         host = GetHostTab();
+        host->splitChanging[pane] = false;
         host->splitPane[pane] = tabId;
         host->splitFocus = pane;
         if (choosers_[pane]) choosers_[pane]->Hide();
+
+        if (existing >= 0) ReplaceFinished(activeTab_, tabId, existing);
 
         ShowSplitPanes();
         suppressAddressFocus_ = true;
@@ -3706,6 +3783,268 @@ public:
         suppressAddressFocus_ = false;
         SyncContainerFromActiveTab();
         InvalidateSplitFrame();
+    }
+
+    // ---- close / remove / change a pane (the hover card's buttons) ----
+
+    void OnSplitPaneAction(int hostTabId, int pane,
+                           SplitHoverCard::PaneAction action) {
+        const int index = IndexOfTab(hostTabId);
+        if (index < 0) return;
+        switch (action) {
+            case SplitHoverCard::PaneAction::kClose:
+                DetachPane(index, pane, true);
+                break;
+            case SplitHoverCard::PaneAction::kRemove:
+                DetachPane(index, pane, false);
+                break;
+            case SplitHoverCard::PaneAction::kChange:
+                BeginChangePage(hostTabId, pane);
+                break;
+        }
+    }
+
+    // Closes the pane's page (close = true) or turns it into a tab of its own
+    // (close = false). An empty pane is simply taken away.
+    void DetachPane(int hostIndex, int pane, bool close) {
+        if (hostIndex < 0 || hostIndex >= static_cast<int>(tabs_.size()) ||
+            tabs_[hostIndex].splitPreset == split::kPresetOff || pane < 0 ||
+            pane >= tabs_[hostIndex].splitLayout.panes) {
+            return;
+        }
+        FlushPendingReplacements(hostIndex);
+
+        TabRecord* host = &tabs_[hostIndex];
+        const int page = host->splitPane[pane];
+
+        if (page < 0) {
+            RemovePaneSlot(hostIndex, pane);
+            AfterSplitChange(hostIndex);
+            return;
+        }
+
+        if (page == host->id) {
+            // The tab's own page: another page takes over the tab first.
+            int other = -1;
+            for (int j = 0; j < host->splitLayout.panes; ++j) {
+                if (j != pane && host->splitPane[j] >= 0 &&
+                    host->splitPane[j] != host->id) {
+                    other = host->splitPane[j];
+                    break;
+                }
+            }
+            if (other < 0) {
+                // Nothing else is loaded in the split.
+                if (close) {
+                    CloseTab(hostIndex);
+                } else {
+                    ExitSplitAt(hostIndex);
+                }
+                return;
+            }
+            PromoteToHost(hostIndex, other);
+            host = &tabs_[hostIndex];
+            // `page` is now an ordinary page in splitChildren_.
+        }
+
+        if (close) {
+            DestroySplitChild(page);
+            host->splitPane[pane] = -1;
+            host->splitChanging[pane] = false;
+        } else {
+            ReleaseSplitChild(page);  // appends to tabs_
+            RemovePaneSlot(hostIndex, pane);
+        }
+        AfterSplitChange(hostIndex);
+    }
+
+    // Takes pane `pane` out of the layout. Fewer panes means the standard
+    // layout for that count; with one pane left the split ends.
+    void RemovePaneSlot(int hostIndex, int pane) {
+        TabRecord& host = tabs_[hostIndex];
+        const int count = host.splitLayout.panes;
+        for (int i = pane; i < count - 1; ++i) {
+            host.splitPane[i] = host.splitPane[i + 1];
+            host.splitChanging[i] = host.splitChanging[i + 1];
+        }
+        host.splitPane[count - 1] = -1;
+        host.splitChanging[count - 1] = false;
+
+        const int remaining = count - 1;
+        if (remaining <= 1) {
+            ExitSplitAt(hostIndex);
+            return;
+        }
+        const split::Preset* preset =
+            split::FindPreset(split::DefaultPresetForCount(remaining));
+        if (!preset) return;
+        host.splitPreset = preset->id;
+        host.splitLayout = split::LayoutFromPreset(*preset);
+        if (host.splitFocus > pane) --host.splitFocus;
+        if (host.splitFocus >= remaining) host.splitFocus = remaining - 1;
+    }
+
+    void AfterSplitChange(int hostIndex) {
+        if (hoverCard_) hoverCard_->Hide();
+        if (hostIndex >= 0 && hostIndex < static_cast<int>(tabs_.size()) &&
+            hostIndex == activeTab_) {
+            SelectTab(activeTab_);
+        }
+    }
+
+    // The page in `childId` takes over the tab strip entry of the host tab
+    // (title, icon, isolation) and the split. The page the tab had becomes an
+    // ordinary pane page in splitChildren_.
+    void PromoteToHost(int hostIndex, int childId) {
+        size_t childPos = splitChildren_.size();
+        for (size_t i = 0; i < splitChildren_.size(); ++i) {
+            if (splitChildren_[i].id == childId) childPos = i;
+        }
+        if (childPos == splitChildren_.size() || hostIndex < 0 ||
+            hostIndex >= static_cast<int>(tabs_.size())) {
+            return;
+        }
+
+        TabRecord& host = tabs_[hostIndex];
+        TabRecord& child = splitChildren_[childPos];
+        std::swap(host, child);  // ids, browsers and icons travel with pages
+
+        // The split belongs to the tab: copy it to the promoted page.
+        host.splitPreset = child.splitPreset;
+        host.splitLayout = child.splitLayout;
+        host.splitFocus = child.splitFocus;
+        for (int i = 0; i < split::kMaxPanes; ++i) {
+            host.splitPane[i] = child.splitPane[i];
+            host.splitChanging[i] = child.splitChanging[i];
+            child.splitPane[i] = -1;
+            child.splitChanging[i] = false;
+        }
+        child.splitPreset = split::kPresetOff;
+        child.splitLayout = split::Layout();
+        child.splitFocus = 0;
+        host.isSplitChild = false;
+        child.isSplitChild = true;
+
+        if (!tabBar_) return;
+        tabBar_->SetTabTitle(hostIndex, host.title);
+        HBITMAP icon = nullptr;
+        if (host.icon) {
+            icon = reinterpret_cast<HBITMAP>(
+                CopyImage(host.icon, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
+        } else if (NewTabStateQueryHandler::IsNewTabPage(host.url)) {
+            icon = vibrium::LoadIconBitmap(L"appicon.png", 64);
+        }
+        tabBar_->SetTabIconBitmap(hostIndex, icon);
+        if (host.containerId.empty()) {
+            tabBar_->ClearTabBadge(hostIndex);
+        } else {
+            ApplyIsolatedBadge(hostIndex, host.containerId);
+        }
+    }
+
+    // ---- "Change page" ----
+
+    // Shows the chooser (with a back arrow) over the pane. The pane's page is
+    // only closed after the replacement has loaded.
+    void BeginChangePage(int hostTabId, int pane) {
+        int index = IndexOfTab(hostTabId);
+        if (index < 0) return;
+        FlushPendingReplacements(index);
+        index = IndexOfTab(hostTabId);
+        if (index < 0) return;
+        if (index != activeTab_) SelectTab(index);
+
+        TabRecord* host = GetHostTab();
+        if (!host || host->splitPreset == split::kPresetOff || pane < 0 ||
+            pane >= host->splitLayout.panes || host->splitPane[pane] < 0) {
+            return;
+        }
+        host->splitChanging[pane] = true;
+        host->splitFocus = pane;
+
+        ShowSplitPanes();
+        if (choosers_[pane]) choosers_[pane]->FocusUrl();
+        suppressAddressFocus_ = true;
+        UpdateAddressBar();
+        suppressAddressFocus_ = false;
+        InvalidateSplitFrame();
+    }
+
+    // The back arrow: keep the page the pane had.
+    void CancelChange(int pane) {
+        TabRecord* host = GetHostTab();
+        if (!host || !SplitVisible() || pane < 0 ||
+            pane >= host->splitLayout.panes || !host->splitChanging[pane]) {
+            return;
+        }
+        host->splitChanging[pane] = false;
+        ShowSplitPanes();  // the old page comes back, the chooser goes
+        suppressAddressFocus_ = true;
+        UpdateAddressBar();
+        suppressAddressFocus_ = false;
+        SyncContainerFromActiveTab();
+        InvalidateSplitFrame();
+    }
+
+    // The new page of a "Change page" finished loading: now the old one goes.
+    void CompletePendingReplacement(int newId) {
+        for (size_t i = 0; i < pendingReplace_.size(); ++i) {
+            if (pendingReplace_[i].first != newId) continue;
+            const int oldId = pendingReplace_[i].second;
+            pendingReplace_.erase(pendingReplace_.begin() + i);
+
+            for (int h = 0; h < static_cast<int>(tabs_.size()); ++h) {
+                for (int p = 0; p < tabs_[h].splitLayout.panes; ++p) {
+                    if (tabs_[h].splitPane[p] == newId) {
+                        ReplaceFinished(h, newId, oldId);
+                        return;
+                    }
+                }
+            }
+            DestroySplitChild(oldId);  // the new page is gone; tidy up
+            return;
+        }
+    }
+
+    // Finishes every replacement still waiting in this tab's split (before
+    // something else changes the split).
+    void FlushPendingReplacements(int hostIndex) {
+        for (;;) {
+            bool didOne = false;
+            for (size_t i = 0; i < pendingReplace_.size() && !didOne; ++i) {
+                if (hostIndex < 0 ||
+                    hostIndex >= static_cast<int>(tabs_.size())) {
+                    return;
+                }
+                const int newId = pendingReplace_[i].first;
+                const int oldId = pendingReplace_[i].second;
+                const TabRecord& host = tabs_[hostIndex];
+                for (int p = 0; p < host.splitLayout.panes; ++p) {
+                    if (host.splitPane[p] == newId) {
+                        pendingReplace_.erase(pendingReplace_.begin() + i);
+                        ReplaceFinished(hostIndex, newId, oldId);
+                        didOne = true;
+                        break;
+                    }
+                }
+            }
+            if (!didOne) break;
+        }
+    }
+
+    // Closes the page that `newId` replaced. If that was the tab's own page,
+    // the new page takes over the tab first.
+    void ReplaceFinished(int hostIndex, int newId, int oldId) {
+        if (hostIndex < 0 || hostIndex >= static_cast<int>(tabs_.size())) return;
+        if (oldId == tabs_[hostIndex].id) PromoteToHost(hostIndex, newId);
+        DestroySplitChild(oldId);
+        if (hostIndex == activeTab_) {
+            suppressAddressFocus_ = true;
+            UpdateAddressBar();
+            suppressAddressFocus_ = false;
+            SyncContainerFromActiveTab();
+            InvalidateSplitFrame();
+        }
     }
 
     // ---- focus ----
@@ -3792,9 +4131,18 @@ public:
     void OnTabHover(int index) {
         hoverTabIndex_ = index;
         KillTimer(hwnd_, kSplitHoverTimer);
+        KillTimer(hwnd_, kSplitHoverHideTimer);
+
+        if (index < 0) {
+            // The mouse left the strip: give it a moment to reach the card.
+            if (hoverCard_ && hoverCard_->IsShown()) {
+                SetTimer(hwnd_, kSplitHoverHideTimer, 280, nullptr);
+            }
+            return;
+        }
 
         const bool splitTab =
-            index >= 0 && index < static_cast<int>(tabs_.size()) &&
+            index < static_cast<int>(tabs_.size()) &&
             tabs_[index].splitPreset != split::kPresetOff &&
             !tabs_[index].internalPage;
         if (!splitTab) {
@@ -3808,6 +4156,21 @@ public:
         }
     }
 
+    // The card stays while the mouse is on it (or on its open menu); it goes
+    // once the mouse is on neither the card nor a split tab.
+    void MaybeHideSplitHover() {
+        if (!hoverCard_ || !hoverCard_->IsShown()) return;
+        if (hoverCard_->IsBusy() || hoverCard_->ContainsCursor()) {
+            SetTimer(hwnd_, kSplitHoverHideTimer, 280, nullptr);
+            return;
+        }
+        const bool onSplitTab =
+            hoverTabIndex_ >= 0 &&
+            hoverTabIndex_ < static_cast<int>(tabs_.size()) &&
+            tabs_[hoverTabIndex_].splitPreset != split::kPresetOff;
+        if (!onSplitTab) hoverCard_->Hide();
+    }
+
     void ShowSplitHoverFor(int index) {
         if (!hoverCard_ || !tabBar_ || index < 0 ||
             index >= static_cast<int>(tabs_.size()) ||
@@ -3815,6 +4178,7 @@ public:
             return;
         }
         const TabRecord& host = tabs_[index];
+        hoverCardHostId_ = host.id;
 
         std::vector<SplitHoverCard::PaneInfo> panes;
         for (int pane = 0; pane < host.splitLayout.panes; ++pane) {
@@ -3840,7 +4204,7 @@ public:
         }
 
         const RECT tab = tabBar_->GetTabScreenRect(index);
-        hoverCard_->Show(POINT{tab.left, tab.bottom + 6}, host.splitLayout,
+        hoverCard_->Show(POINT{tab.left, tab.bottom + 2}, host.splitLayout,
                          std::move(panes));
     }
 
@@ -4165,6 +4529,9 @@ private:
             } else if (wParam == kSplitHoverTimer) {
                 KillTimer(hwnd, kSplitHoverTimer);
                 self->ShowSplitHoverFor(self->hoverTabIndex_);
+            } else if (wParam == kSplitHoverHideTimer) {
+                KillTimer(hwnd, kSplitHoverHideTimer);
+                self->MaybeHideSplitHover();
             } else if (wParam == kPasswordPromptTimer) {
                 self->MaybeShowPasswordPrompt(false);
             } else if (wParam == kSelfTestTimer) {
@@ -4405,6 +4772,10 @@ private:
     bool splitDragging_ = false;
     split::Divider splitDrag_;
     int hoverTabIndex_ = -1;
+    int hoverCardHostId_ = -1;  // tab the hover card is showing
+    // "Change page": {new page, old page}. The old page closes once the new
+    // one has finished loading.
+    std::vector<std::pair<int, int>> pendingReplace_;
     bool suppressAddressFocus_ = false;
     bool chooserCreated_ = false;  // a new chooser still needs its lists
     std::unique_ptr<PasswordsPage> passwordsPage_;

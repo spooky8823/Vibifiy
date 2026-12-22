@@ -177,6 +177,16 @@ void SplitChooser::SetData(std::vector<Isolation> isolations,
   }
 }
 
+void SplitChooser::SetBackVisible(bool visible) {
+  if (backVisible_ == visible) return;
+  backVisible_ = visible;
+  dirty_ = true;
+  if (hwnd_ && IsShown()) {
+    BuildItems();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+}
+
 void SplitChooser::FocusUrl() {
   if (edit_) SetFocus(edit_);
 }
@@ -216,6 +226,10 @@ void SplitChooser::BuildItems() {
   goButton_ = RECT{urlPill_.right - 36, urlPill_.top + 6, urlPill_.right - 8,
                    urlPill_.bottom - 6};
   items_.push_back({goButton_, Kind::kGo, 0});
+  if (backVisible_) {
+    backButton_ = RECT{kPad - 6, kTitleTop - 2, kPad + 26, kTitleTop + 30};
+    items_.push_back({backButton_, Kind::kBack, 0});
+  }
 
   // The edit control sits inside the pill, left of the go button.
   const int editHeight = 22;
@@ -267,7 +281,7 @@ int SplitChooser::HitItem(int x, int y) const {
   const POINT point{x, y};
   for (int i = static_cast<int>(items_.size()) - 1; i >= 0; --i) {
     const Item& item = items_[i];
-    if (item.kind == Kind::kGo) {
+    if (item.kind == Kind::kGo || item.kind == Kind::kBack) {
       if (PtInRect(&item.rect, point)) return i;
       continue;
     }
@@ -302,9 +316,34 @@ void SplitChooser::Paint(HDC hdc, const RECT& client) {
   DeleteObject(background);
 
   // Heading and the URL box stay put while the lists scroll.
-  PaintText(hdc, L"Open a page in this panel",
-            RECT{kPad, kTitleTop, client.right - kPad, kTitleTop + kTitleHeight},
-            fontTitle_, pageui::kText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+  {
+    const int titleLeft = backVisible_ ? kPad + 34 : kPad;
+    PaintText(hdc, backVisible_ ? L"Change page" : L"Open a page in this panel",
+              RECT{titleLeft, kTitleTop, client.right - kPad,
+                   kTitleTop + kTitleHeight},
+              fontTitle_, pageui::kText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+  }
+  if (backVisible_) {
+    const bool backHot = hot_ >= 0 && hot_ < static_cast<int>(items_.size()) &&
+                         items_[hot_].kind == Kind::kBack;
+    const int cx = (backButton_.left + backButton_.right) / 2;
+    const int cy = (backButton_.top + backButton_.bottom) / 2;
+    if (backHot) {
+      RoundBox(hdc, backButton_, backButton_.bottom - backButton_.top,
+               pageui::kPanel2, pageui::kPanel2, 1);
+    }
+    if (!DrawTintedIcon(hdc, L"backward.png", pageui::kText, cx, cy, 20)) {
+      HPEN pen = CreatePen(PS_SOLID, 2, pageui::kText);
+      HGDIOBJ oldPen = SelectObject(hdc, pen);
+      MoveToEx(hdc, cx + 5, cy, nullptr);
+      LineTo(hdc, cx - 5, cy);
+      MoveToEx(hdc, cx - 1, cy - 4, nullptr);
+      LineTo(hdc, cx - 5, cy);
+      LineTo(hdc, cx - 1, cy + 5);
+      SelectObject(hdc, oldPen);
+      DeleteObject(pen);
+    }
+  }
 
   RoundBox(hdc, urlPill_, urlPill_.bottom - urlPill_.top, PillColor(),
            PillBorder(), 1);
@@ -351,7 +390,7 @@ void SplitChooser::Paint(HDC hdc, const RECT& client) {
 
   for (int i = 0; i < static_cast<int>(items_.size()); ++i) {
     const Item& item = items_[i];
-    if (item.kind == Kind::kGo) continue;
+    if (item.kind == Kind::kGo || item.kind == Kind::kBack) continue;
     RECT r = item.rect;
     OffsetRect(&r, 0, shift);
     if (r.bottom < top || r.top > client.bottom) continue;
@@ -531,7 +570,9 @@ LRESULT SplitChooser::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) 
       const int hit = HitItem(x, y);
       if (hit >= 0) {
         const Item item = items_[hit];
-        if (item.kind == Kind::kGo) {
+        if (item.kind == Kind::kBack) {
+          if (onBack_) onBack_(pane_);  // may hide this window
+        } else if (item.kind == Kind::kGo) {
           Submit();
         } else if (item.kind == Kind::kChip) {
           selectedIsolation_ = isolations_[item.index].id;

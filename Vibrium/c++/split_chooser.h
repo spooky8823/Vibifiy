@@ -35,6 +35,7 @@ class SplitChooser {
       int pane, const std::wstring& input, const std::string& isolationId)>;
   using PickTabCallback = std::function<void(int pane, int tabId)>;
   using FocusCallback = std::function<void(int pane)>;
+  using BackCallback = std::function<void(int pane)>;
 
   explicit SplitChooser(int pane) : pane_(pane) {}
   ~SplitChooser();
@@ -56,15 +57,20 @@ class SplitChooser {
   void SetData(std::vector<Isolation> isolations, std::vector<OpenTab> tabs,
                const std::string& defaultIsolationId);
 
+  // "Change page" mode: a back arrow at the top left returns to the page the
+  // pane was showing.
+  void SetBackVisible(bool visible);
+
   void FocusUrl();
   void RefreshColours();
 
   void SetOnOpenUrl(OpenUrlCallback callback) { onOpenUrl_ = std::move(callback); }
   void SetOnPickTab(PickTabCallback callback) { onPickTab_ = std::move(callback); }
   void SetOnFocus(FocusCallback callback) { onFocus_ = std::move(callback); }
+  void SetOnBack(BackCallback callback) { onBack_ = std::move(callback); }
 
  private:
-  enum class Kind { kChip, kTab, kGo };
+  enum class Kind { kChip, kTab, kGo, kBack };
   struct Item {
     RECT rect;  // in content coordinates (before scrolling); kGo: client
     Kind kind;
@@ -111,10 +117,13 @@ class SplitChooser {
   int hot_ = -1;
   bool tracking_ = false;
   bool dirty_ = true;
+  bool backVisible_ = false;
+  RECT backButton_{};
 
   OpenUrlCallback onOpenUrl_;
   PickTabCallback onPickTab_;
   FocusCallback onFocus_;
+  BackCallback onBack_;
 };
 
 }  // namespace vibrium

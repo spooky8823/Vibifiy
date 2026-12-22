@@ -52,6 +52,7 @@ public:
     void SetTabIconBitmap(int index, HBITMAP bitmap);
     // Small coloured dot on the tab's icon: marks a tab running in an isolated container.
     void SetTabBadge(int index, COLORREF color);
+    void ClearTabBadge(int index);
 
     HWND GetHandle() const;
     static void SetAccentColor(COLORREF color);
