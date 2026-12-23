@@ -424,4 +424,4 @@ void Shutdown(COLORREF accent, bool patchExe) {
     if (patchExe) StartExePatch(accent);
 }
 
-}  // namespace vibrium::AccentIcon
+}  // namespace vibrium::AccentIcon 
