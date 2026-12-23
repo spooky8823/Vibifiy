@@ -32,7 +32,8 @@ class SplitHoverCard {
   struct PaneInfo {
     std::wstring title;
     std::wstring host;
-    HBITMAP icon = nullptr;  // not owned; may be null
+    HBITMAP icon = nullptr;   // not owned; may be null
+    HBITMAP thumb = nullptr;  // snapshot of the page, not owned; may be null
     bool empty = false;      // the pane still shows the chooser
     bool focused = false;
   };
