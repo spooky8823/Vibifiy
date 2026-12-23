@@ -79,6 +79,8 @@ add_executable(vibrium WIN32
     c++/searchengine.h
     c++/split_chooser.cc
     c++/split_chooser.h
+    c++/split_corner.cc
+    c++/split_corner.h
     c++/split_hover.cc
     c++/split_hover.h
     c++/split_layout.h

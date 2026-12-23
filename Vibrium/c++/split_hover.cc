@@ -13,8 +13,9 @@ namespace vibrium {
 namespace {
 
 constexpr wchar_t kCardClass[] = L"VibriumSplitHoverCard";
-constexpr int kCardWidth = 360;
-constexpr int kCardHeight = 232;
+constexpr int kCardWidth = 440;
+constexpr int kCardHeight = 292;
+constexpr int kHeaderHeight = 28;  // icon, title and buttons above a snapshot
 constexpr int kCardPad = 12;
 constexpr int kCardRadius = 16;
 constexpr int kPaneGap = 6;
@@ -58,6 +59,49 @@ void PaintText(HDC hdc, const std::wstring& text, RECT rect, HFONT font,
   DrawTextW(hdc, text.c_str(), static_cast<int>(text.size()), &rect,
             flags | DT_NOPREFIX | DT_END_ELLIPSIS);
   SelectObject(hdc, old);
+}
+
+// Draws `thumb` so that it fills `target` (scaled to cover it, anchored at the
+// top, the way a browser shows the top of a page).
+void DrawSnapshot(HDC hdc, HBITMAP thumb, const RECT& target) {
+  BITMAP info{};
+  if (!thumb || GetObjectW(thumb, sizeof(info), &info) != sizeof(info) ||
+      info.bmWidth <= 0 || info.bmHeight <= 0) {
+    return;
+  }
+  const int dstW = target.right - target.left;
+  const int dstH = target.bottom - target.top;
+  if (dstW <= 0 || dstH <= 0) return;
+
+  // Source rectangle with the target's aspect ratio.
+  int srcW = info.bmWidth;
+  int srcH = static_cast<int>(static_cast<long long>(srcW) * dstH / dstW);
+  if (srcH > info.bmHeight) {
+    srcH = info.bmHeight;
+    srcW = static_cast<int>(static_cast<long long>(srcH) * dstW / dstH);
+  }
+  const int srcX = (info.bmWidth - srcW) / 2;
+
+  HDC mem = CreateCompatibleDC(hdc);
+  if (!mem) return;
+  HGDIOBJ old = SelectObject(mem, thumb);
+  const int oldMode = SetStretchBltMode(hdc, HALFTONE);
+  SetBrushOrgEx(hdc, 0, 0, nullptr);
+  StretchBlt(hdc, target.left, target.top, dstW, dstH, mem, srcX, 0, srcW,
+             srcH, SRCCOPY);
+  SetStretchBltMode(hdc, oldMode);
+  SelectObject(mem, old);
+  DeleteDC(mem);
+}
+
+void Outline(HDC hdc, const RECT& rect, int radius, COLORREF color, int width) {
+  HPEN pen = CreatePen(PS_SOLID, width, color);
+  HGDIOBJ oldPen = SelectObject(hdc, pen);
+  HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  SelectObject(hdc, oldBrush);
+  SelectObject(hdc, oldPen);
+  DeleteObject(pen);
 }
 
 }  // namespace
@@ -237,6 +281,48 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
                 RECT{pane.left + 6, pane.top, pane.right - 6, pane.bottom},
                 fontSmall_, pageui::kMuted,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      continue;
+    }
+
+    // With a snapshot: a slim header (icon, title, buttons) over the page.
+    if (info.thumb && height > kHeaderHeight + 12) {
+      HRGN clip = CreateRoundRectRgn(pane.left, pane.top, pane.right + 1,
+                                     pane.bottom + 1, kPaneRadius, kPaneRadius);
+      SelectClipRgn(hdc, clip);
+      const RECT body{pane.left, pane.top + kHeaderHeight, pane.right,
+                      pane.bottom};
+      DrawSnapshot(hdc, info.thumb, body);
+      const RECT header{pane.left, pane.top, pane.right,
+                        pane.top + kHeaderHeight};
+      HBRUSH headerBrush = CreateSolidBrush(RGB(14, 14, 18));
+      FillRect(hdc, &header, headerBrush);
+      DeleteObject(headerBrush);
+      SelectClipRgn(hdc, nullptr);
+      DeleteObject(clip);
+      Outline(hdc, pane, kPaneRadius, info.focused ? accent : pageui::kPanel2,
+              info.focused ? 2 : 1);
+
+      if (info.icon) {
+        DrawFavicon(hdc, info.icon, pane.left + 8, pane.top + 7, 14);
+      } else {
+        HBRUSH dot = CreateSolidBrush(accent);
+        HPEN pen = CreatePen(PS_SOLID, 1, accent);
+        HGDIOBJ oldBrush = SelectObject(hdc, dot);
+        HGDIOBJ oldPen = SelectObject(hdc, pen);
+        Ellipse(hdc, pane.left + 9, pane.top + 8, pane.left + 21, pane.top + 20);
+        SelectObject(hdc, oldBrush);
+        SelectObject(hdc, oldPen);
+        DeleteObject(dot);
+        DeleteObject(pen);
+      }
+      const int titleRight = pane.right - buttonsWidth;
+      if (titleRight - (pane.left + 28) >= 30) {
+        PaintText(hdc, info.title.empty() ? std::wstring(L"New Tab") : info.title,
+                  RECT{pane.left + 28, pane.top, titleRight,
+                       pane.top + kHeaderHeight},
+                  fontBold_, pageui::kText,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+      }
       continue;
     }
 

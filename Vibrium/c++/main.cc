@@ -55,6 +55,7 @@
 #include "tabbar.h"
 #include "searchengine.h"
 #include "split_chooser.h"
+#include "split_corner.h"
 #include "split_hover.h"
 #include "split_layout.h"
 #include "split_view.h"
@@ -96,6 +97,7 @@ constexpr UINT_PTR kDownloadIndicatorTimer = 3;
 constexpr UINT_PTR kPasswordPromptTimer = 9;
 constexpr UINT_PTR kSplitHoverTimer = 10;
 constexpr UINT_PTR kSplitHoverHideTimer = 11;
+constexpr UINT_PTR kSplitCornerTimer = 12;
 constexpr UINT kFinalizeShutdownMessage = WM_APP + 1;
 // Posted by BrowserClient when a page asks for a new window/tab. lParam is
 // an OpenTabRequest* (owned by the receiver).
@@ -1081,6 +1083,10 @@ struct TabRecord {
     // pane chooser. The tab strip keeps its own copy.
     HBITMAP icon = nullptr;
 
+    // A snapshot of the page (owned), taken when its split tab is left or
+    // hovered, for the hover card.
+    HBITMAP thumb = nullptr;
+
     // True for a page that sits in a pane of another tab's split screen. Such
     // pages live in MainWindow::splitChildren_, not in the tab strip.
     bool isSplitChild = false;
@@ -1427,6 +1433,17 @@ public:
             hoverCard_->SetOnAction(
                 [this](int pane, SplitHoverCard::PaneAction action) {
                     OnSplitPaneAction(hoverCardHostId_, pane, action);
+                });
+        }
+        corner_ = std::make_unique<SplitCorner>();
+        if (!corner_->Create(hwnd_, instance_)) {
+            corner_.reset();
+        } else {
+            corner_->SetOnAction(
+                [this](int pane, SplitHoverCard::PaneAction action) {
+                    if (const TabRecord* host = HostTabConst()) {
+                        OnSplitPaneAction(host->id, pane, action);
+                    }
                 });
         }
         tabBar_->SetOnTabHover([this](int index) { OnTabHover(index); });
@@ -2170,6 +2187,9 @@ public:
 
         if (hoverCard_) hoverCard_->Hide();
         KillTimer(hwnd_, kSplitHoverTimer);
+        if (corner_) corner_->HideNow();
+        // Leaving a split tab: remember what its panes look like.
+        if (index != activeTab_) CaptureSplitThumbs();
 
         // A split tab keeps its panes on screen; everything else is hidden.
         const TabRecord& target = tabs_[index];
@@ -2549,6 +2569,10 @@ public:
         if (tabs_[index].icon) {
             DeleteObject(tabs_[index].icon);
             tabs_[index].icon = nullptr;
+        }
+        if (tabs_[index].thumb) {
+            DeleteObject(tabs_[index].thumb);
+            tabs_[index].thumb = nullptr;
         }
 
         if (wasActive && tabs_[index].internalPage) {
@@ -3119,6 +3143,8 @@ public:
 
         if (splitPicker_) splitPicker_->Hide();
         if (hoverCard_) hoverCard_->Hide();
+        if (corner_) corner_->HideNow();
+        UpdateCornerTimer();
 
         if (SplitVisible()) {
             ShowSplitPanes(false);  // the lists do not change when resizing
@@ -3500,6 +3526,7 @@ public:
                                               : split::kPresetOff);
         }
         InvalidateSplitFrame();
+        UpdateCornerTimer();
     }
 
     // Repaints the gaps between the panes (where the focus ring is drawn).
@@ -3689,6 +3716,7 @@ public:
                 }
             }
             if (child.icon) DeleteObject(child.icon);
+            if (child.thumb) DeleteObject(child.thumb);
             splitChildren_.erase(splitChildren_.begin() + i);
             return;
         }
@@ -4095,6 +4123,7 @@ public:
     }
 
     void BeginSplitDrag(const split::Divider& divider) {
+        if (corner_) corner_->HideNow();
         splitDragging_ = true;
         splitDrag_ = divider;
         SetCapture(hwnd_);
@@ -4124,6 +4153,121 @@ public:
         if (!splitDragging_) return;
         splitDragging_ = false;
         if (GetCapture() == hwnd_) ReleaseCapture();
+    }
+
+    // ---- the corner controls (close / menu) on each pane ----
+
+    // Where pane `pane`'s corner buttons are, in screen coordinates: at the
+    // top-right edge of the pane.
+    void GetCornerStackScreenRect(const TabRecord& host, int pane,
+                                  bool emptyPane, RECT& out) const {
+        constexpr int kEdge = 4;
+        RECT paneRect{};
+        GetPaneBounds(host, pane, paneRect);
+        const SIZE size = SplitCorner::StackSize(emptyPane);
+        POINT topLeft{paneRect.right - kEdge - size.cx, paneRect.top + kEdge};
+        POINT bottomRight{paneRect.right - kEdge, paneRect.top + kEdge + size.cy};
+        ClientToScreen(hwnd_, &topLeft);
+        ClientToScreen(hwnd_, &bottomRight);
+        out = RECT{topLeft.x, topLeft.y, bottomRight.x, bottomRight.y};
+    }
+
+    void UpdateCornerTimer() {
+        if (!hwnd_) return;
+        if (SplitVisible()) {
+            SetTimer(hwnd_, kSplitCornerTimer, 40, nullptr);
+        } else {
+            KillTimer(hwnd_, kSplitCornerTimer);
+            if (corner_) corner_->HideNow();
+        }
+    }
+
+    // Runs while panes are on screen. The controls stay invisible (and out of
+    // the page's way) until the mouse is on them, then they fade in.
+    void PollSplitCorners() {
+        if (!corner_) return;
+        TabRecord* host = GetHostTab();
+        if (!host || !SplitVisible() || splitDragging_) {
+            corner_->HideNow();
+            return;
+        }
+
+        POINT cursor{};
+        GetCursorPos(&cursor);
+
+        // Only while the mouse is over this window (or the controls), not
+        // over another program or one of our own popups.
+        HWND under = WindowFromPoint(cursor);
+        HWND root = under ? GetAncestor(under, GA_ROOT) : nullptr;
+        if (root != hwnd_ && root != corner_->handle()) {
+            corner_->RequestHide();
+            return;
+        }
+
+        const bool buttonDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+        for (int pane = 0; pane < host->splitLayout.panes; ++pane) {
+            const bool emptyPane = host->splitPane[pane] < 0;
+            RECT stack{};
+            GetCornerStackScreenRect(*host, pane, emptyPane, stack);
+            if (PtInRect(&stack, cursor)) {
+                // Do not pop up while the user is dragging something across.
+                if (!buttonDown || corner_->IsShown()) {
+                    corner_->ShowFor(pane, emptyPane, stack);
+                }
+                return;
+            }
+        }
+        corner_->RequestHide();
+    }
+
+    // Takes a small picture of every pane's page, for the hover card. Reads
+    // the screen, so it only works while the panes are visible and our window
+    // is in front.
+    void CaptureSplitThumbs() {
+        TabRecord* host = GetHostTab();
+        if (!host || !SplitVisible() || !hwnd_ || IsIconic(hwnd_) ||
+            !IsWindowVisible(hwnd_)) {
+            return;
+        }
+        if (GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) != hwnd_) return;
+
+        HDC screen = GetDC(nullptr);
+        if (!screen) return;
+        for (int pane = 0; pane < host->splitLayout.panes; ++pane) {
+            const int pageId = host->splitPane[pane];
+            if (pageId < 0 || host->splitChanging[pane]) continue;
+            TabRecord* page = FindTab(pageId);
+            if (!page || !page->browser) continue;
+
+            RECT paneRect{};
+            GetPaneBounds(*host, pane, paneRect);
+            POINT topLeft{paneRect.left, paneRect.top};
+            POINT bottomRight{paneRect.right, paneRect.bottom};
+            ClientToScreen(hwnd_, &topLeft);
+            ClientToScreen(hwnd_, &bottomRight);
+            const int width = bottomRight.x - topLeft.x;
+            const int height = bottomRight.y - topLeft.y;
+            if (width < 40 || height < 40) continue;
+
+            const int thumbWidth = std::min(width, 420);
+            const int thumbHeight = std::max(1, height * thumbWidth / width);
+            HDC mem = CreateCompatibleDC(screen);
+            HBITMAP bitmap = CreateCompatibleBitmap(screen, thumbWidth, thumbHeight);
+            if (mem && bitmap) {
+                HGDIOBJ old = SelectObject(mem, bitmap);
+                SetStretchBltMode(mem, HALFTONE);
+                SetBrushOrgEx(mem, 0, 0, nullptr);
+                StretchBlt(mem, 0, 0, thumbWidth, thumbHeight, screen, topLeft.x,
+                           topLeft.y, width, height, SRCCOPY | CAPTUREBLT);
+                SelectObject(mem, old);
+                if (page->thumb) DeleteObject(page->thumb);
+                page->thumb = bitmap;
+                bitmap = nullptr;
+            }
+            if (bitmap) DeleteObject(bitmap);
+            if (mem) DeleteDC(mem);
+        }
+        ReleaseDC(nullptr, screen);
     }
 
     // ---- the hover card on a split tab ----
@@ -4177,6 +4321,11 @@ public:
             tabs_[index].splitPreset == split::kPresetOff) {
             return;
         }
+        // A fresh snapshot of the tab being looked at (not while the card is
+        // already up, or it would end up in the picture).
+        if (index == activeTab_ && SplitVisible() && !hoverCard_->IsShown()) {
+            CaptureSplitThumbs();
+        }
         const TabRecord& host = tabs_[index];
         hoverCardHostId_ = host.id;
 
@@ -4197,6 +4346,7 @@ public:
                 info.title = page->title;
                 info.host = DisplayHost(page->url);
                 info.icon = page->icon;
+                info.thumb = page->thumb;
             } else {
                 info.empty = true;
             }
@@ -4532,6 +4682,8 @@ private:
             } else if (wParam == kSplitHoverHideTimer) {
                 KillTimer(hwnd, kSplitHoverHideTimer);
                 self->MaybeHideSplitHover();
+            } else if (wParam == kSplitCornerTimer) {
+                self->PollSplitCorners();
             } else if (wParam == kPasswordPromptTimer) {
                 self->MaybeShowPasswordPrompt(false);
             } else if (wParam == kSelfTestTimer) {
@@ -4767,6 +4919,7 @@ private:
     // Split screen (the state itself lives in the host tab's TabRecord).
     std::unique_ptr<SplitPicker> splitPicker_;
     std::unique_ptr<SplitHoverCard> hoverCard_;
+    std::unique_ptr<SplitCorner> corner_;  // close / menu in a pane's corner
     std::unique_ptr<SplitChooser> choosers_[split::kMaxPanes];
     std::vector<TabRecord> splitChildren_;  // pages in panes, not in the strip
     bool splitDragging_ = false;
