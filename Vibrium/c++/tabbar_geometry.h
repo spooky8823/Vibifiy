@@ -3,6 +3,7 @@
 // Tabs are slanted trapezoids that alternate orientation: even tabs are wide
 // at the bottom, odd tabs are wide at the top, so each tab fills the triangular
 // gap left by its neighbour.
+#include <algorithm>
 #include <cmath>
 
 namespace vibrium::tabgeo {
@@ -91,6 +92,61 @@ inline Layout ComputeLayout(int clientWidth, int barHeight, int count,
     const int natural = lastRight + plusMargin;
     l.plusLeft = natural < pinnedPlusLeft ? natural : pinnedPlusLeft;
     return l;
+}
+
+
+// Horizontal layout of the strip when tabs have different widths. A tab's
+// width is `weights[i]` times a shared base width: a normal tab has weight 1, a
+// split-screen tab (which lists all its pages inside it) a bit more. The base
+// width is the widest that lets every tab fit, clamped like ComputeLayout; if
+// even the narrowest does not fit, the tabs overlap evenly.
+//
+// Writes each tab's left edge and width to `lefts` / `widths` (both `count`
+// long) and returns where the "+" button goes. With every weight 1 this gives
+// the same positions as ComputeLayout.
+inline int ComputePositions(int clientWidth, int barHeight,
+                            const float* weights, int count, int start, int gap,
+                            int plusSize, int plusMargin, int captionWidth,
+                            int captionGap, int maxWidth, int* lefts,
+                            int* widths) {
+    const int s = Slant(barHeight);
+    const int pinnedPlusLeft = clientWidth - captionWidth - captionGap - plusSize;
+    const int avail = pinnedPlusLeft - plusMargin - start;
+    const int minWidth = 2 * s + 8;
+    if (count < 1) return start;
+
+    float sum = 0.0f;
+    for (int i = 0; i < count; ++i) sum += weights[i] < 1.0f ? 1.0f : weights[i];
+
+    int base = static_cast<int>(
+        static_cast<float>(avail + (count - 1) * (s - gap)) / sum);
+    base = std::clamp(base, minWidth, maxWidth);
+
+    int pitchTotal = 0;
+    for (int i = 0; i < count; ++i) {
+        const float weight = weights[i] < 1.0f ? 1.0f : weights[i];
+        widths[i] = std::max(minWidth,
+                             static_cast<int>(static_cast<float>(base) * weight + 0.5f));
+    }
+    for (int i = 0; i + 1 < count; ++i) pitchTotal += std::max(1, widths[i] - s + gap);
+
+    // Too many tabs: overlap them evenly (like ComputeLayout does).
+    const int availForPitches = avail - widths[count - 1];
+    lefts[0] = start;
+    for (int i = 0; i + 1 < count; ++i) {
+        int pitch = std::max(1, widths[i] - s + gap);
+        if (pitchTotal > availForPitches) {
+            pitch = availForPitches > 0
+                ? static_cast<int>(static_cast<long long>(pitch) * availForPitches / pitchTotal)
+                : 1;
+            if (pitch < 1) pitch = 1;
+        }
+        lefts[i + 1] = lefts[i] + pitch;
+    }
+
+    const int lastRight = lefts[count - 1] + widths[count - 1];
+    const int natural = lastRight + plusMargin;
+    return natural < pinnedPlusLeft ? natural : pinnedPlusLeft;
 }
 
 }  // namespace vibrium::tabgeo

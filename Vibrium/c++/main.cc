@@ -58,6 +58,7 @@
 #include "split_corner.h"
 #include "split_hover.h"
 #include "split_layout.h"
+#include "split_menu.h"
 #include "split_view.h"
 #include "settings_page.h"
 #include "history.h"
@@ -1446,7 +1447,19 @@ public:
                     }
                 });
         }
+        paneMenu_ = std::make_unique<SplitPaneMenu>();
+        if (!paneMenu_->Create(hwnd_, instance_)) {
+            paneMenu_.reset();
+        } else {
+            paneMenu_->SetOnChoose([this](SplitHoverCard::PaneAction action) {
+                OnSplitPaneAction(paneMenuHostId_, paneMenuPane_, action);
+            });
+        }
         tabBar_->SetOnTabHover([this](int index) { OnTabHover(index); });
+        tabBar_->SetOnSegmentAction(
+            [this](int tab, int segment, TabBar::SegmentAction action) {
+                OnTabSegmentAction(tab, segment, action);
+            });
 
         // "Retry" on a failed download requests the same file again.
         DownloadManager::Get().SetRetryStarter(
@@ -2812,6 +2825,7 @@ public:
         if (tab->icon && !SameSiteForIcon(previousUrl, url)) {
             DeleteObject(tab->icon);
             tab->icon = nullptr;
+            SyncTabSegments();
         }
         const int tabIndex = FindTabIndex(tabId);
         if (tabIndex >= 0 && tabBar_ && !SameSiteForIcon(previousUrl, url)) {
@@ -2844,6 +2858,8 @@ public:
             }
         }
 
+        SyncTabSegments();  // a page in a split tab changed its icon
+
         // Pages in split panes are not in the tab strip.
         const int index = FindTabIndex(tabId);
         if (index < 0 || !tabBar_) {
@@ -2875,6 +2891,7 @@ public:
         tabBar_->SetTabTitle(index, tab->title);
     }
     RefreshChoosers();
+    SyncTabSegments();  // a page in a split tab changed its title
 
     if (SelfTest::Get().OnTitleChanged(tab->title)) {
         RequestClose();
@@ -3527,6 +3544,7 @@ public:
         }
         InvalidateSplitFrame();
         UpdateCornerTimer();
+        SyncTabSegments();
     }
 
     // Repaints the gaps between the panes (where the focus ring is drawn).
@@ -3659,6 +3677,7 @@ public:
         if (isActive) HideChoosers();
         for (int id : pages) ReleaseSplitChild(id);  // may move tabs_
         if (isActive) SelectTab(activeTab_);
+        SyncTabSegments();
     }
 
     // A pane's page becomes an ordinary tab at the end of the tab strip.
@@ -3768,6 +3787,7 @@ public:
         suppressAddressFocus_ = false;
         SyncContainerFromActiveTab();
         InvalidateSplitFrame();
+        SyncTabSegments();
     }
 
     // Takes an open tab out of the tab strip and shows it in pane `pane`. On a
@@ -3811,6 +3831,7 @@ public:
         suppressAddressFocus_ = false;
         SyncContainerFromActiveTab();
         InvalidateSplitFrame();
+        SyncTabSegments();
     }
 
     // ---- close / remove / change a pane (the hover card's buttons) ----
@@ -3913,6 +3934,7 @@ public:
     }
 
     void AfterSplitChange(int hostIndex) {
+        SyncTabSegments();
         if (hoverCard_) hoverCard_->Hide();
         if (hostIndex >= 0 && hostIndex < static_cast<int>(tabs_.size()) &&
             hostIndex == activeTab_) {
@@ -4012,6 +4034,7 @@ public:
         suppressAddressFocus_ = false;
         SyncContainerFromActiveTab();
         InvalidateSplitFrame();
+        SyncTabSegments();
     }
 
     // The new page of a "Change page" finished loading: now the old one goes.
@@ -4066,6 +4089,7 @@ public:
         if (hostIndex < 0 || hostIndex >= static_cast<int>(tabs_.size())) return;
         if (oldId == tabs_[hostIndex].id) PromoteToHost(hostIndex, newId);
         DestroySplitChild(oldId);
+        SyncTabSegments();
         if (hostIndex == activeTab_) {
             suppressAddressFocus_ = true;
             UpdateAddressBar();
@@ -4091,6 +4115,7 @@ public:
         suppressAddressFocus_ = false;
         SyncContainerFromActiveTab();
         InvalidateSplitFrame();
+        SyncTabSegments();
     }
 
     // A page in a pane received the keyboard focus.
@@ -4268,6 +4293,72 @@ public:
             if (mem) DeleteDC(mem);
         }
         ReleaseDC(nullptr, screen);
+    }
+
+    // ---- the split tab in the tab strip ----
+
+    // A split tab lists its pages inside the tab, separated by bars. Keeps
+    // those entries in step with the panes (titles, icons, focus, empty panes).
+    void SyncTabSegments() {
+        if (!tabBar_) return;
+        for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
+            const TabRecord& host = tabs_[i];
+            if (host.splitPreset == split::kPresetOff || host.internalPage) {
+                tabBar_->SetTabSegments(i, {});
+                continue;
+            }
+            std::vector<TabBar::SegmentInfo> infos;
+            for (int pane = 0; pane < host.splitLayout.panes; ++pane) {
+                TabBar::SegmentInfo info;
+                const int pageId = host.splitPane[pane];
+                info.focused = pane == host.splitFocus;
+                const TabRecord* page = nullptr;
+                if (pageId == host.id) {
+                    page = &host;
+                } else if (pageId >= 0) {
+                    for (const auto& child : splitChildren_) {
+                        if (child.id == pageId) page = &child;
+                    }
+                }
+                if (page) {
+                    info.title = page->title;
+                    info.icon = page->icon;
+                } else {
+                    info.empty = true;
+                }
+                infos.push_back(std::move(info));
+            }
+            tabBar_->SetTabSegments(i, infos);
+        }
+    }
+
+    // A section of a split tab was clicked, closed, or its menu opened.
+    void OnTabSegmentAction(int tab, int segment, TabBar::SegmentAction action) {
+        if (tab < 0 || tab >= static_cast<int>(tabs_.size()) ||
+            tabs_[tab].splitPreset == split::kPresetOff) {
+            return;
+        }
+        if (hoverCard_) hoverCard_->Hide();
+        KillTimer(hwnd_, kSplitHoverTimer);
+
+        const int hostId = tabs_[tab].id;
+        switch (action) {
+            case TabBar::SegmentAction::kFocus:
+                SetSplitFocus(segment);  // the tab has just been selected
+                break;
+            case TabBar::SegmentAction::kClose:
+                OnSplitPaneAction(hostId, segment,
+                                  SplitHoverCard::PaneAction::kClose);
+                break;
+            case TabBar::SegmentAction::kMenu:
+                if (paneMenu_ && tabBar_) {
+                    paneMenuHostId_ = hostId;
+                    paneMenuPane_ = segment;
+                    const RECT r = tabBar_->GetSegmentScreenRect(tab, segment);
+                    paneMenu_->Show(POINT{r.right - 4, r.bottom + 2});
+                }
+                break;
+        }
     }
 
     // ---- the hover card on a split tab ----
@@ -4920,6 +5011,9 @@ private:
     std::unique_ptr<SplitPicker> splitPicker_;
     std::unique_ptr<SplitHoverCard> hoverCard_;
     std::unique_ptr<SplitCorner> corner_;  // close / menu in a pane's corner
+    std::unique_ptr<SplitPaneMenu> paneMenu_;  // menu of a split tab's section
+    int paneMenuHostId_ = -1;
+    int paneMenuPane_ = -1;
     std::unique_ptr<SplitChooser> choosers_[split::kMaxPanes];
     std::vector<TabRecord> splitChildren_;  // pages in panes, not in the strip
     bool splitDragging_ = false;

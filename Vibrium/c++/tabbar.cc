@@ -1,4 +1,5 @@
 #include "tabbar.h"
+#include "icon_util.h"
 #include "theme.h"
 
 #include <windowsx.h>
@@ -96,8 +97,33 @@ namespace {
 
 COLORREF TabBar::accentColor_ = RGB(0, 120, 215);
 
+namespace {
+
+// Buttons shown at the right end of a split tab's section under the mouse.
+RECT SegmentCloseRect(const RECT& segment, int barHeight) {
+    constexpr int kSize = 18;
+    const int top = (barHeight - kSize) / 2;
+    return RECT{segment.right - 6 - kSize, top, segment.right - 6, top + kSize};
+}
+
+RECT SegmentMenuRect(const RECT& segment, int barHeight) {
+    const RECT close = SegmentCloseRect(segment, barHeight);
+    return RECT{close.left - 2 - (close.right - close.left), close.top,
+                close.left - 2, close.bottom};
+}
+
+}  // namespace
+
+void TabBar::FreeSegments(Tab& tab) {
+    for (Segment& segment : tab.segments) {
+        if (segment.icon) DeleteObject(segment.icon);
+    }
+    tab.segments.clear();
+}
+
 TabBar::~TabBar() {
     for (auto& tab : tabs_) {
+        FreeSegments(tab);
         if (tab.iconBitmap) {
             DeleteObject(tab.iconBitmap);
             tab.iconBitmap = nullptr;
@@ -244,7 +270,9 @@ void TabBar::Resize(
 }
 
 int TabBar::AddTab(const std::wstring& title) {
-    tabs_.push_back({title});
+    Tab added;
+    added.title = title;
+    tabs_.push_back(std::move(added));
     tabs_.back().opening = true;
     tabs_.back().animationStart = GetTickCount64();
     if (hwnd_) SetTimer(hwnd_, TAB_ANIMATION_TIMER, 16, nullptr);
@@ -269,8 +297,10 @@ void TabBar::RemoveTab(int index) {
     }
 
     hoverTab_ = -1;
+    hoverSeg_ = -1;
     if (closingTab_ == index) closingTab_ = -1;
     else if (closingTab_ > index) --closingTab_;
+    FreeSegments(tabs_[index]);
     if (tabs_[index].iconBitmap) {
         DeleteObject(tabs_[index].iconBitmap);
     }
@@ -417,18 +447,38 @@ int TabBar::GetBarHeight() const {
     return client.bottom > 0 ? client.bottom : 40;
 }
 
-vibrium::tabgeo::Layout TabBar::GetLayout() const {
-    RECT client{};
-    if (hwnd_) GetClientRect(hwnd_, &client);
-    return vibrium::tabgeo::ComputeLayout(
-        client.right, GetBarHeight(), static_cast<int>(tabs_.size()),
-        TAB_START, TAB_GAP, NEW_TAB_SIZE, NEW_TAB_MARGIN,
-        CAPTION_BUTTON_WIDTH * CAPTION_BUTTON_COUNT, CAPTION_GAP,
-        TAB_MAX_WIDTH);
+float TabBar::TabWeight(int index) const {
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) return 1.0f;
+    const size_t pages = tabs_[index].segments.size();
+    if (pages < 2) return 1.0f;
+    return 1.0f + SPLIT_TAB_EXTRA * static_cast<float>(pages - 1);
 }
 
-int TabBar::GetTabWidth() const {
-    return GetLayout().width;
+void TabBar::ComputePositions(std::vector<int>& lefts, std::vector<int>& widths,
+                              int& plusLeft) const {
+    RECT client{};
+    if (hwnd_) GetClientRect(hwnd_, &client);
+    const int count = static_cast<int>(tabs_.size());
+    std::vector<float> weights(count);
+    for (int i = 0; i < count; ++i) weights[i] = TabWeight(i);
+    lefts.assign(count, 0);
+    widths.assign(count, 0);
+    plusLeft = vibrium::tabgeo::ComputePositions(
+        client.right, GetBarHeight(), weights.data(), count,
+        TAB_START, TAB_GAP, NEW_TAB_SIZE, NEW_TAB_MARGIN,
+        CAPTION_BUTTON_WIDTH * CAPTION_BUTTON_COUNT, CAPTION_GAP,
+        TAB_MAX_WIDTH, lefts.data(), widths.data());
+}
+
+vibrium::tabgeo::Layout TabBar::GetLayout() const {
+    std::vector<int> lefts, widths;
+    int plusLeft = 0;
+    ComputePositions(lefts, widths, plusLeft);
+    vibrium::tabgeo::Layout layout{};
+    layout.width = widths.empty() ? 0 : widths[0];
+    layout.pitch = lefts.size() > 1 ? lefts[1] - lefts[0] : 0;
+    layout.plusLeft = plusLeft;
+    return layout;
 }
 
 float TabBar::GetTabAnimationScale(int index) const {
@@ -443,29 +493,120 @@ float TabBar::GetTabAnimationScale(int index) const {
 }
 
 RECT TabBar::GetTabRect(int index) const {
-    const auto layout = GetLayout();
+    std::vector<int> lefts, widths;
+    int plusLeft = 0;
+    ComputePositions(lefts, widths, plusLeft);
+
     RECT rect{};
-    rect.left = TAB_START + index * layout.pitch;
+    if (index < 0 || index >= static_cast<int>(lefts.size())) return rect;
+    rect.left = lefts[index];
     // As a tab grows or shrinks, later tabs follow its animated width.
     for (int i = 0; i < index; ++i) {
         rect.left += static_cast<int>(
-            layout.width * (GetTabAnimationScale(i) - 1.0f));
+            widths[i] * (GetTabAnimationScale(i) - 1.0f));
     }
     rect.top = 0;
     rect.right = rect.left + static_cast<int>(
-        layout.width * GetTabAnimationScale(index));
+        widths[index] * GetTabAnimationScale(index));
     rect.bottom = GetBarHeight();
     return rect;
 }
 
 RECT TabBar::GetNewTabRect() const {
     const int h = GetBarHeight();
+    std::vector<int> lefts, widths;
+    int plusLeft = 0;
+    ComputePositions(lefts, widths, plusLeft);
     RECT r{};
-    r.left = GetLayout().plusLeft;
+    r.left = plusLeft;
     r.right = r.left + NEW_TAB_SIZE;
     r.top = (h - NEW_TAB_SIZE - 6) / 2;   // floats slightly above centre
     r.bottom = r.top + NEW_TAB_SIZE;
     return r;
+}
+
+// A split tab's content area (inside the slanted sides) is divided equally
+// between its pages.
+RECT TabBar::GetSegmentRect(int tab, int segment) const {
+    RECT result{};
+    if (tab < 0 || tab >= static_cast<int>(tabs_.size())) return result;
+    const int count = static_cast<int>(tabs_[tab].segments.size());
+    if (segment < 0 || segment >= count) return result;
+
+    const RECT rect = GetTabRect(tab);
+    const int h = GetBarHeight();
+    const int pad = vibrium::tabgeo::Slant(h) + 8;
+    const int left = rect.left + pad;
+    const int right = rect.right - pad;
+    const int each = (right - left) / count;
+    result.left = left + segment * each;
+    result.right = segment == count - 1 ? right : result.left + each;
+    result.top = 0;
+    result.bottom = h;
+    return result;
+}
+
+int TabBar::SegmentAt(int tab, int x, int y) const {
+    if (tab < 0 || tab >= static_cast<int>(tabs_.size())) return -1;
+    const POINT point{x, y};
+    const int count = static_cast<int>(tabs_[tab].segments.size());
+    for (int k = 0; k < count; ++k) {
+        const RECT r = GetSegmentRect(tab, k);
+        if (PtInRect(&r, point)) return k;
+    }
+    // Between the slanted edge and the first/last section: nearest one.
+    if (count > 0) {
+        const RECT first = GetSegmentRect(tab, 0);
+        const RECT last = GetSegmentRect(tab, count - 1);
+        if (x < first.left) return 0;
+        if (x >= last.right) return count - 1;
+    }
+    return -1;
+}
+
+void TabBar::SetTabSegments(int index, const std::vector<SegmentInfo>& infos) {
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) return;
+    Tab& tab = tabs_[index];
+
+    if (infos.size() < 2) {
+        if (!tab.segments.empty()) {
+            FreeSegments(tab);
+            hoverSeg_ = -1;
+            if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
+        }
+        return;
+    }
+
+    // The tab bar keeps its own copy of each icon: the owner may replace or
+    // delete its bitmap at any time.
+    std::vector<Segment> next(infos.size());
+    for (size_t k = 0; k < infos.size(); ++k) {
+        next[k].title = infos[k].title;
+        next[k].empty = infos[k].empty;
+        next[k].focused = infos[k].focused;
+        if (infos[k].icon) {
+            next[k].icon = reinterpret_cast<HBITMAP>(CopyImage(
+                infos[k].icon, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
+        }
+    }
+    FreeSegments(tab);
+    tab.segments = std::move(next);
+    if (hoverSeg_ >= static_cast<int>(tab.segments.size())) hoverSeg_ = -1;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void TabBar::SetOnSegmentAction(SegmentCallback callback) {
+    onSegment_ = std::move(callback);
+}
+
+RECT TabBar::GetSegmentScreenRect(int tab, int segment) const {
+    RECT rect = GetSegmentRect(tab, segment);
+    if (!hwnd_) return rect;
+    POINT topLeft{rect.left, rect.top};
+    POINT bottomRight{rect.right, rect.bottom};
+    ClientToScreen(hwnd_, &topLeft);
+    ClientToScreen(hwnd_, &bottomRight);
+    return RECT{topLeft.x, topLeft.y, bottomRight.x, bottomRight.y};
 }
 
 bool TabBar::TabContains(int index, int x, int y) const {
@@ -589,15 +730,25 @@ LRESULT TabBar::HandleMessage(
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd_, 0};
             if (TrackMouseEvent(&track)) trackingMouse_ = true;
         }
+        const int hoveredSeg = hovered >= 0 &&
+            tabs_[hovered].segments.size() >= 2
+                ? SegmentAt(hovered, mx, my) : -1;
+        const bool segChanged = hoveredSeg != hoverSeg_;
+        hoverSeg_ = hoveredSeg;
         if (hovered != hoverTab_) {
             hoverTab_ = hovered;
             if (onTabHover_) onTabHover_(hovered);
         }
+        if (segChanged) InvalidateRect(hwnd_, nullptr, TRUE);
         break;
     }
 
     case WM_MOUSELEAVE:
         trackingMouse_ = false;
+        if (hoverSeg_ != -1) {
+            hoverSeg_ = -1;
+            InvalidateRect(hwnd_, nullptr, TRUE);
+        }
         if (hoverTab_ != -1) {
             hoverTab_ = -1;
             if (onTabHover_) onTabHover_(-1);
@@ -646,8 +797,10 @@ void TabBar::Paint(HDC hdc) {
     const int W = client.right;
     const int H = client.bottom;
     const int S = geo::Slant(H);
-    const int tabW = GetTabWidth();
     const int count = static_cast<int>(tabs_.size());
+    std::vector<int> tabLefts, tabWidths;
+    int plusLeftUnused = 0;
+    ComputePositions(tabLefts, tabWidths, plusLeftUnused);
 
     // Browser appearance is profile-controlled. Do not follow the Windows
     // system theme here; use the accent/theme selected by the user.
@@ -669,7 +822,7 @@ void TabBar::Paint(HDC hdc) {
 
     auto shapeOf = [&](int i) {
         const RECT r = GetTabRect(i);
-        return geo::MakeShape(r.left, tabW, H, S, geo::IsFlipped(i));
+        return geo::MakeShape(r.left, tabWidths[i], H, S, geo::IsFlipped(i));
     };
 
     // Outline along the top and the two slanted sides (no bottom edge),
@@ -765,6 +918,13 @@ void TabBar::Paint(HDC hdc) {
 
     const int pad = S + 12;   // keeps content inside the slanted sides
     for (int i = 0; i < count; ++i) {
+        // A split tab lists all its pages instead of one icon and title.
+        if (tabs_[i].segments.size() >= 2) {
+            PaintSegments(hdc, i, i == activeTab_ ? activeFill : inactiveFill,
+                          foreground, glyph, glow);
+            continue;
+        }
+
         const RECT rect = GetTabRect(i);
         const bool roomy = (rect.right - rect.left) >= CLOSE_MIN_WIDTH;
         const bool showClose = roomy || i == activeTab_;
@@ -914,6 +1074,133 @@ void TabBar::Paint(HDC hdc) {
     DeleteObject(font);
 }
 
+// Draws the pages of a split tab side by side, separated by thin bars. The
+// section under the mouse shows its close and three-dot buttons.
+void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
+                           COLORREF glyph, COLORREF glow) {
+    const int H = GetBarHeight();
+    const auto& segments = tabs_[tab].segments;
+    const int count = static_cast<int>(segments.size());
+
+    HFONT font = CreateFontW(
+        15, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    HGDIOBJ oldFont = SelectObject(hdc, font);
+    SetBkMode(hdc, TRANSPARENT);
+
+    const COLORREF muted = BlendColor(fill, foreground, 55);
+    for (int k = 0; k < count; ++k) {
+        const RECT seg = GetSegmentRect(tab, k);
+        const Segment& page = segments[k];
+        const bool hover = hoverTab_ == tab && hoverSeg_ == k;
+        const bool focused = tab == activeTab_ && page.focused;
+
+        // Highlight for the section being used or pointed at.
+        if (hover || focused) {
+            const COLORREF pill = BlendColor(fill, glow, hover ? 30 : 20);
+            HBRUSH brush = CreateSolidBrush(pill);
+            HPEN pen = CreatePen(PS_SOLID, 1, pill);
+            HGDIOBJ oldBrush = SelectObject(hdc, brush);
+            HGDIOBJ oldPen = SelectObject(hdc, pen);
+            RoundRect(hdc, seg.left + 2, 6, seg.right - 2, H - 10, 10, 10);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(brush);
+            DeleteObject(pen);
+        }
+
+        // The "|" between two pages.
+        if (k > 0) {
+            HPEN bar = CreatePen(PS_SOLID, 1, BlendColor(fill, glyph, 45));
+            HGDIOBJ oldPen = SelectObject(hdc, bar);
+            MoveToEx(hdc, seg.left, H / 2 - 10, nullptr);
+            LineTo(hdc, seg.left, H / 2 + 11);
+            SelectObject(hdc, oldPen);
+            DeleteObject(bar);
+        }
+
+        // Icon.
+        constexpr int iconSize = 16;
+        const int iconX = seg.left + 9;
+        const int iconY = (H - iconSize) / 2;
+        if (page.empty) {
+            HPEN ring = CreatePen(PS_SOLID, 1, muted);
+            HGDIOBJ oldPen = SelectObject(hdc, ring);
+            HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Ellipse(hdc, iconX + 1, iconY + 1, iconX + iconSize - 1,
+                    iconY + iconSize - 1);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(ring);
+        } else if (page.icon) {
+            vibrium::DrawFavicon(hdc, page.icon, iconX, iconY, iconSize);
+        } else {
+            HBRUSH dot = CreateSolidBrush(glow);
+            HPEN pen = CreatePen(PS_SOLID, 1, glow);
+            HGDIOBJ oldBrush = SelectObject(hdc, dot);
+            HGDIOBJ oldPen = SelectObject(hdc, pen);
+            Ellipse(hdc, iconX + 2, iconY + 2, iconX + iconSize - 2,
+                    iconY + iconSize - 2);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(dot);
+            DeleteObject(pen);
+        }
+
+        const RECT closeRect = SegmentCloseRect(seg, H);
+        const RECT menuRect = SegmentMenuRect(seg, H);
+
+        // Title (shorter while the buttons are showing).
+        const int titleRight = hover ? (page.empty ? closeRect.left : menuRect.left) - 4
+                                     : seg.right - 8;
+        RECT titleRect{iconX + iconSize + 7, 0, titleRight, H};
+        if (titleRect.right - titleRect.left >= 20) {
+            SetTextColor(hdc, page.empty ? muted : foreground);
+            const std::wstring text = page.empty ? std::wstring(L"Empty")
+                : (page.title.empty() ? std::wstring(L"New Tab") : page.title);
+            DrawTextW(hdc, text.c_str(), -1, &titleRect,
+                      DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+
+        if (hover) {
+            // Close (x).
+            const int cx = (closeRect.left + closeRect.right) / 2;
+            const int cy = (closeRect.top + closeRect.bottom) / 2;
+            HPEN pen = CreatePen(PS_SOLID, 1, glyph);
+            HGDIOBJ oldPen = SelectObject(hdc, pen);
+            MoveToEx(hdc, cx - 4, cy - 4, nullptr);
+            LineTo(hdc, cx + 5, cy + 5);
+            MoveToEx(hdc, cx + 4, cy - 4, nullptr);
+            LineTo(hdc, cx - 5, cy + 5);
+            SelectObject(hdc, oldPen);
+            DeleteObject(pen);
+
+            // Three-dot menu (an empty section has nothing to offer).
+            const int mx = (menuRect.left + menuRect.right) / 2;
+            const int my = (menuRect.top + menuRect.bottom) / 2;
+            if (page.empty) {
+                // no menu
+            } else if (!vibrium::DrawTintedIcon(hdc, L"3dots.png", glyph, mx, my, 12)) {
+                HBRUSH brush = CreateSolidBrush(glyph);
+                HPEN dotPen = CreatePen(PS_SOLID, 1, glyph);
+                HGDIOBJ oldBrush = SelectObject(hdc, brush);
+                HGDIOBJ oldDotPen = SelectObject(hdc, dotPen);
+                for (int dy = -4; dy <= 4; dy += 4) {
+                    Ellipse(hdc, mx - 1, my + dy - 1, mx + 2, my + dy + 2);
+                }
+                SelectObject(hdc, oldDotPen);
+                SelectObject(hdc, oldBrush);
+                DeleteObject(dotPen);
+                DeleteObject(brush);
+            }
+        }
+    }
+
+    SelectObject(hdc, oldFont);
+    DeleteObject(font);
+}
+
 void TabBar::HandleClick(int x, int y) {
     RECT client{};
     GetClientRect(hwnd_, &client);
@@ -952,6 +1239,33 @@ void TabBar::HandleClick(int x, int y) {
         // Tabs are slanted, so hit-test the real polygon, not the box.
         if (!TabContains(i, x, y)) {
             continue;
+        }
+
+        // A split tab: each page has its own close and menu buttons.
+        if (tabs_[i].segments.size() >= 2) {
+            const int segment = SegmentAt(i, x, y);
+            if (segment >= 0) {
+                const RECT seg = GetSegmentRect(i, segment);
+                const RECT closeRect = SegmentCloseRect(seg, client.bottom);
+                const RECT menuRect = SegmentMenuRect(seg, client.bottom);
+                const POINT point{x, y};
+                if (PtInRect(&closeRect, point)) {
+                    if (onSegment_) onSegment_(i, segment, SegmentAction::kClose);
+                    return;
+                }
+                if (!tabs_[i].segments[segment].empty &&
+                    PtInRect(&menuRect, point)) {
+                    if (onSegment_) onSegment_(i, segment, SegmentAction::kMenu);
+                    return;
+                }
+            }
+            activeTab_ = i;
+            if (onTabSelected_) onTabSelected_(i);
+            if (segment >= 0 && onSegment_) {
+                onSegment_(i, segment, SegmentAction::kFocus);
+            }
+            InvalidateRect(hwnd_, nullptr, TRUE);
+            return;
         }
 
         const RECT rect = GetTabRect(i);

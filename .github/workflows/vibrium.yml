@@ -132,6 +132,10 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -Ic++ \
               tests/native/split_layout_tests.cc -o split_layout_tests
           ./split_layout_tests
+          # Tab strip layout with wider split-screen tabs (header-only).
+          g++ -std=c++17 -Wall -Wextra -g -O1 -fsanitize=address,undefined -Ic++ \
+              tests/native/tabbar_geometry_tests.cc -o tabbar_geometry_tests
+          ./tabbar_geometry_tests
 
   # ---------------------------------------------------------------------------
   # Windows: build Vibrium against the pinned CEF, package it, and run the

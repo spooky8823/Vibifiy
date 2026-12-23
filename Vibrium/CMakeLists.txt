@@ -84,6 +84,8 @@ add_executable(vibrium WIN32
     c++/split_hover.cc
     c++/split_hover.h
     c++/split_layout.h
+    c++/split_menu.cc
+    c++/split_menu.h
     c++/split_view.cc
     c++/split_view.h
     c++/settings_page.cc

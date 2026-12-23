@@ -16,6 +16,22 @@ class TabBar {
 public:
     using TabCallback = std::function<void(int)>;
 
+    // A split-screen tab lists every page it holds inside the tab, separated
+    // by thin bars. One entry per pane.
+    struct SegmentInfo {
+        std::wstring title;
+        HBITMAP icon = nullptr;  // not owned; the tab bar keeps its own copy
+        bool empty = false;      // the pane has no page yet
+        bool focused = false;    // the pane the user is working in
+    };
+    enum class SegmentAction {
+        kFocus,  // the section was clicked (the tab has been selected)
+        kClose,  // its x button
+        kMenu,   // its three-dot button
+    };
+    using SegmentCallback =
+        std::function<void(int tab, int segment, SegmentAction action)>;
+
     TabBar() = default;
     ~TabBar();
 
@@ -47,6 +63,13 @@ public:
     void SetOnTabHover(std::function<void(int)> callback);
     // The tab's rectangle in screen coordinates.
     RECT GetTabScreenRect(int index) const;
+
+    // Shows the pages of a split-screen tab inside the tab (fewer than two
+    // entries turns the tab back into a normal one).
+    void SetTabSegments(int index, const std::vector<SegmentInfo>& segments);
+    void SetOnSegmentAction(SegmentCallback callback);
+    // One section of a split tab, in screen coordinates.
+    RECT GetSegmentScreenRect(int tab, int segment) const;
     void SetTabTitle(int index, const std::wstring& title);
     void SetTabIconText(int index, const std::wstring& text);
     void SetTabIconBitmap(int index, HBITMAP bitmap);
@@ -58,6 +81,13 @@ public:
     static void SetAccentColor(COLORREF color);
 
 private:
+    struct Segment {
+        std::wstring title;
+        HBITMAP icon = nullptr;  // owned copy
+        bool empty = false;
+        bool focused = false;
+    };
+
     struct Tab {
         std::wstring title;
         std::wstring iconText = L"•";
@@ -67,6 +97,7 @@ private:
         ULONGLONG animationStart = 0;
         bool opening = false;
         bool closing = false;
+        std::vector<Segment> segments;  // two or more: a split-screen tab
     };
 
     HWND hwnd_ = nullptr;
@@ -83,12 +114,16 @@ private:
     TabCallback onTabClosed_;
     std::function<void()> onNewTab_;
     std::function<void(int)> onTabHover_;
+    SegmentCallback onSegment_;
     int hoverTab_ = -1;
+    int hoverSeg_ = -1;
     bool trackingMouse_ = false;
 
     static constexpr int TAB_MIN_WIDTH = 130;
     static constexpr int TAB_MAX_WIDTH = 250;
     static constexpr int NEW_TAB_WIDTH = 42;
+    // A split tab is this much wider than a normal one for each extra page.
+    static constexpr float SPLIT_TAB_EXTRA = 0.6f;
 
     static constexpr COLORREF COLOR_WINDOW_BG = RGB(30, 30, 32);
     static constexpr COLORREF COLOR_TAB = RGB(35, 35, 39);
@@ -112,7 +147,16 @@ private:
     void Paint(HDC hdc);
     void HandleClick(int x, int y);
 
+    float TabWeight(int index) const;      // width relative to a normal tab
+    // Left edge and width of every tab, and where the "+" button goes.
+    void ComputePositions(std::vector<int>& lefts, std::vector<int>& widths,
+                          int& plusLeft) const;
     RECT GetTabRect(int index) const;      // bounding box of the slanted tab
+    RECT GetSegmentRect(int tab, int segment) const;  // client coordinates
+    int SegmentAt(int tab, int x, int y) const;       // -1 = none
+    static void FreeSegments(Tab& tab);
+    void PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
+                       COLORREF glyph, COLORREF glow);
     RECT GetNewTabRect() const;            // floating "+" button
     bool TabContains(int index, int x, int y) const;  // slanted hit-test
     int GetTabWidth() const;
