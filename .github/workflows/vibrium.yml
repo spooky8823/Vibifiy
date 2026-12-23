@@ -807,4 +807,4 @@ jobs:
             exit 0
           fi
           git commit -m "docs(vibrium): release notes for Version ${{ needs.release-status.outputs.version }} [skip ci]"
-          git push 
+          git push
