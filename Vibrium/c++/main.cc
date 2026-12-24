@@ -4406,7 +4406,11 @@ public:
                     paneMenuHostId_ = hostId;
                     paneMenuPane_ = segment;
                     const RECT r = tabBar_->GetSegmentScreenRect(tab, segment);
-                    paneMenu_->Show(POINT{r.right - 4, r.bottom + 2});
+                    paneMenu_->Show(
+                        POINT{r.right - 4, r.bottom + 2},
+                        {{L"Close", SplitHoverCard::PaneAction::kClose},
+                         {L"Remove from split view", SplitHoverCard::PaneAction::kRemove},
+                         {L"Change page", SplitHoverCard::PaneAction::kChange}});
                 }
                 break;
         }
