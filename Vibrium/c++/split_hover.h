@@ -48,6 +48,9 @@ class SplitHoverCard {
   // Shows the card with its top-left corner at `topLeftScreen`.
   void Show(POINT topLeftScreen, const split::Layout& layout,
             std::vector<PaneInfo> panes);
+  // The card of an ordinary tab: full title, site and page snapshot.
+  void ShowPage(POINT topLeftScreen, PaneInfo page);
+  bool IsPage() const { return pageMode_; }
   void Hide();
   bool IsShown() const { return visible_; }
 
@@ -76,11 +79,15 @@ class SplitHoverCard {
   int HitAt(int x, int y) const;  // index into hits_, -1 = none
   void Fire(int pane, PaneAction action);
   void Paint(HDC hdc, const RECT& client);
+  void PaintPage(HDC hdc, const RECT& client);
+  void Place(POINT topLeftScreen, int width, int height);
 
   HWND hwnd_ = nullptr;
   HWND owner_ = nullptr;
   bool visible_ = false;
   bool tracking_ = false;
+  bool pageMode_ = false;
+  int titleHeight_ = 0;
   int menuPane_ = -1;  // pane whose three-dot menu is open
   int hot_ = -1;
   split::Layout layout_;

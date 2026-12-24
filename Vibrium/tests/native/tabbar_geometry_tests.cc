@@ -61,8 +61,10 @@ void TestMatchesUniformLayout() {
           kCaptionGap, kMaxWidth);
       const Result r = Run(width, std::vector<float>(count, 1.0f));
       for (int i = 0; i < count; ++i) {
-        if (r.widths[i] != old.width ||
-            r.lefts[i] != kStart + i * old.pitch) {
+        // A full strip spreads its rounding pixels over the tabs.
+        const int extraWidth = r.widths[i] - old.width;
+        const int shift = r.lefts[i] - (kStart + i * old.pitch);
+        if (extraWidth < 0 || extraWidth > 2 || shift < 0 || shift > 2 * i) {
           same = false;
         }
       }

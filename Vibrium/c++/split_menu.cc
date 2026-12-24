@@ -12,15 +12,11 @@ namespace vibrium {
 namespace {
 
 constexpr wchar_t kMenuClass[] = L"VibriumSplitPaneMenu";
-constexpr int kWidth = 212;
+constexpr int kWidth = 262;
 constexpr int kRow = 34;
 constexpr int kPad = 6;
-constexpr int kHeight = 3 * kRow + 2 * kPad;
 constexpr int kRadius = 16;
 constexpr COLORREF kBg = RGB(28, 28, 32);
-
-const wchar_t* const kLabels[3] = {L"Close", L"Remove from split view",
-                                   L"Change page"};
 
 }  // namespace
 
@@ -44,7 +40,7 @@ bool SplitPaneMenu::Create(HWND owner, HINSTANCE instance) {
   }
 
   hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kMenuClass, L"",
-                          WS_POPUP, 0, 0, kWidth, kHeight, owner_, nullptr,
+                          WS_POPUP, 0, 0, kWidth, 2 * kPad + kRow, owner_, nullptr,
                           instance, this);
   if (!hwnd_) return false;
 
@@ -54,8 +50,14 @@ bool SplitPaneMenu::Create(HWND owner, HINSTANCE instance) {
   return true;
 }
 
-void SplitPaneMenu::Show(POINT topRightScreen) {
+int SplitPaneMenu::Height() const {
+  return static_cast<int>(items_.size()) * kRow + 2 * kPad;
+}
+
+void SplitPaneMenu::Show(POINT topRightScreen, std::vector<Item> items) {
   if (!hwnd_) return;
+  items_ = std::move(items);
+  const int height = Height();
   int x = topRightScreen.x - kWidth;
   int y = topRightScreen.y;
   MONITORINFO monitor{};
@@ -64,10 +66,10 @@ void SplitPaneMenu::Show(POINT topRightScreen) {
                       &monitor)) {
     x = std::max<int>(monitor.rcWork.left,
                       std::min<int>(x, monitor.rcWork.right - kWidth));
-    y = std::min<int>(y, monitor.rcWork.bottom - kHeight);
+    y = std::min<int>(y, monitor.rcWork.bottom - height);
   }
-  SetWindowPos(hwnd_, HWND_TOP, x, y, kWidth, kHeight, SWP_NOACTIVATE);
-  HRGN region = CreateRoundRectRgn(0, 0, kWidth + 1, kHeight + 1, kRadius, kRadius);
+  SetWindowPos(hwnd_, HWND_TOP, x, y, kWidth, height, SWP_NOACTIVATE);
+  HRGN region = CreateRoundRectRgn(0, 0, kWidth + 1, height + 1, kRadius, kRadius);
   if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
 
   hot_ = -1;
@@ -88,7 +90,7 @@ void SplitPaneMenu::Hide() {
 
 int SplitPaneMenu::RowAt(int x, int y) const {
   if (x < 0 || x >= kWidth) return -1;
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < static_cast<int>(items_.size()); ++i) {
     const int top = kPad + i * kRow;
     if (y >= top && y < top + kRow) return i;
   }
@@ -112,7 +114,7 @@ void SplitPaneMenu::Paint(HDC hdc, const RECT& client) {
   HGDIOBJ oldFont = SelectObject(hdc, font_);
   SetBkMode(hdc, TRANSPARENT);
   SetTextColor(hdc, pageui::kText);
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < static_cast<int>(items_.size()); ++i) {
     const RECT row{5, kPad + i * kRow, kWidth - 5, kPad + (i + 1) * kRow};
     if (i == hot_) {
       HBRUSH fill = CreateSolidBrush(pageui::kPanel2);
@@ -126,7 +128,7 @@ void SplitPaneMenu::Paint(HDC hdc, const RECT& client) {
       DeleteObject(pen);
     }
     RECT text{row.left + 12, row.top, row.right - 8, row.bottom};
-    DrawTextW(hdc, kLabels[i], -1, &text,
+    DrawTextW(hdc, items_[i].label, -1, &text,
               DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   }
   SelectObject(hdc, oldFont);
@@ -191,13 +193,10 @@ LRESULT SplitPaneMenu::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
         Hide();
         return 0;
       }
-      static const SplitHoverCard::PaneAction actions[3] = {
-          SplitHoverCard::PaneAction::kClose,
-          SplitHoverCard::PaneAction::kRemove,
-          SplitHoverCard::PaneAction::kChange};
+      const SplitHoverCard::PaneAction action = items_[row].action;
       const auto callback = onChoose_;
       Hide();
-      if (callback) callback(actions[row]);
+      if (callback) callback(action);
       return 0;
     }
 

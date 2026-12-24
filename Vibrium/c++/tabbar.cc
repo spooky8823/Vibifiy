@@ -112,6 +112,30 @@ RECT SegmentMenuRect(const RECT& segment, int barHeight) {
                 close.left - 2, close.bottom};
 }
 
+// Draws a one-line title. One that does not fit is not cut off with "...":
+// it fades into the tab's own colour, like Chrome.
+void DrawFadedTitle(HDC hdc, const std::wstring& text, RECT rect,
+                    COLORREF background) {
+    const UINT flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
+    DrawTextW(hdc, text.c_str(), -1, &rect, flags);
+
+    SIZE size{};
+    GetTextExtentPoint32W(hdc, text.c_str(),
+                          static_cast<int>(text.size()), &size);
+    const int room = rect.right - rect.left;
+    if (size.cx <= room) return;
+
+    const int fade = std::min(30, room);
+    const int middle = (rect.top + rect.bottom) / 2;
+    Gdiplus::Rect area(rect.right - fade, middle - 11, fade, 22);
+    Gdiplus::Graphics g(hdc);
+    Gdiplus::LinearGradientBrush brush(
+        area, ToColor(background, 0), ToColor(background, 255),
+        Gdiplus::LinearGradientModeHorizontal);
+    brush.SetWrapMode(Gdiplus::WrapModeTileFlipX);  // no seam at the edges
+    g.FillRectangle(&brush, area);
+}
+
 }  // namespace
 
 void TabBar::FreeSegments(Tab& tab) {
@@ -1004,10 +1028,10 @@ void TabBar::Paint(HDC hdc) {
 
         SetTextColor(hdc, foreground);
         RECT titleRect{
-            iconX + iconSize + 8, 0, closeX - 14, H};
+            iconX + iconSize + 8, 0, closeX - 10, H};
         if (roomy && titleRect.right - titleRect.left >= 20) {
-            DrawTextW(hdc, tabs_[i].title.c_str(), -1, &titleRect,
-                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            DrawFadedTitle(hdc, tabs_[i].title, titleRect,
+                i == activeTab_ ? activeFill : inactiveFill);
         }
 
         if (showClose) {
@@ -1096,6 +1120,9 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
         const bool hover = hoverTab_ == tab && hoverSeg_ == k;
         const bool focused = tab == activeTab_ && page.focused;
 
+        const COLORREF behind = (hover || focused)
+            ? BlendColor(fill, glow, hover ? 30 : 20) : fill;
+
         // Highlight for the section being used or pointed at.
         if (hover || focused) {
             const COLORREF pill = BlendColor(fill, glow, hover ? 30 : 20);
@@ -1159,8 +1186,7 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
             SetTextColor(hdc, page.empty ? muted : foreground);
             const std::wstring text = page.empty ? std::wstring(L"Empty")
                 : (page.title.empty() ? std::wstring(L"New Tab") : page.title);
-            DrawTextW(hdc, text.c_str(), -1, &titleRect,
-                      DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            DrawFadedTitle(hdc, text, titleRect, behind);
         }
 
         if (hover) {

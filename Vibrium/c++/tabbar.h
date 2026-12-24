@@ -28,6 +28,8 @@ public:
         kFocus,  // the section was clicked (the tab has been selected)
         kClose,  // its x button
         kMenu,   // its three-dot button
+        kToggleCollapse,  // the tab's < or > button (segment is -1)
+        kGroupMenu,       // a collapsed tab's three-dot button (segment -1)
     };
     using SegmentCallback =
         std::function<void(int tab, int segment, SegmentAction action)>;
@@ -67,6 +69,10 @@ public:
     // Shows the pages of a split-screen tab inside the tab (fewer than two
     // entries turns the tab back into a normal one).
     void SetTabSegments(int index, const std::vector<SegmentInfo>& segments);
+    // A split tab can be collapsed to the size of one tab, under one name.
+    void SetTabGroup(int index, bool collapsed, const std::wstring& name);
+    // Where a collapsed tab's menu opens, in screen coordinates.
+    RECT GetGroupMenuScreenRect(int index) const;
     void SetOnSegmentAction(SegmentCallback callback);
     // One section of a split tab, in screen coordinates.
     RECT GetSegmentScreenRect(int tab, int segment) const;
@@ -98,6 +104,8 @@ private:
         bool opening = false;
         bool closing = false;
         std::vector<Segment> segments;  // two or more: a split-screen tab
+        bool collapsed = false;
+        std::wstring groupName;
     };
 
     HWND hwnd_ = nullptr;
@@ -108,6 +116,13 @@ private:
     int activeTab_ = -1;
     int closingTab_ = -1;
 
+    bool IsSplit(int index) const;
+    bool IsCollapsed(int index) const;
+    RECT ChevronRect(int index) const;    // the < / > button of a split tab
+    RECT GroupMenuRect(int index) const;  // empty when there is no room
+    void PaintChevron(HDC hdc, int tab, COLORREF color) const;
+    void PaintCollapsed(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
+                        COLORREF glyph);
     float GetTabAnimationScale(int index) const;
 
     TabCallback onTabSelected_;

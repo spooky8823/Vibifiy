@@ -12,6 +12,8 @@
 #include <windows.h>
 
 #include <functional>
+#include <utility>
+#include <vector>
 
 #include "split_hover.h"
 
@@ -28,8 +30,13 @@ class SplitPaneMenu {
 
   bool Create(HWND owner, HINSTANCE instance);
 
+  struct Item {
+    const wchar_t* label;
+    SplitHoverCard::PaneAction action;
+  };
+
   // Opens the menu with its top-right corner at `topRightScreen`.
-  void Show(POINT topRightScreen);
+  void Show(POINT topRightScreen, std::vector<Item> items);
   void Hide();
   bool IsOpen() const { return visible_; }
 
@@ -41,13 +48,15 @@ class SplitPaneMenu {
                                      LPARAM lParam);
   LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
   void Paint(HDC hdc, const RECT& client);
-  int RowAt(int x, int y) const;  // 0..2 or -1
+  int RowAt(int x, int y) const;  // index into items_, -1 = none
+  int Height() const;
 
   HWND hwnd_ = nullptr;
   HWND owner_ = nullptr;
   bool visible_ = false;
   bool tracking_ = false;
   int hot_ = -1;
+  std::vector<Item> items_;
   HFONT font_ = nullptr;
   ChooseCallback onChoose_;
 };

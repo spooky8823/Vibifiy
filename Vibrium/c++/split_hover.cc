@@ -25,6 +25,9 @@ constexpr int kButtonMargin = 5;
 constexpr int kMenuWidth = 204;
 constexpr int kMenuRowHeight = 32;
 constexpr int kMenuPad = 6;
+constexpr int kPageWidth = 320;
+constexpr int kPageThumbHeight = 170;
+constexpr int kPageLine = 18;
 constexpr COLORREF kCardBg = RGB(0, 0, 0);
 constexpr COLORREF kMenuBg = RGB(28, 28, 32);
 constexpr COLORREF kButtonHot = RGB(66, 66, 72);
@@ -155,24 +158,57 @@ void SplitHoverCard::Show(POINT topLeftScreen, const split::Layout& layout,
   panes_ = std::move(panes);
   menuPane_ = -1;
   hot_ = -1;
+  pageMode_ = false;
 
+  BuildHits();
+  Place(topLeftScreen, kCardWidth, kCardHeight);
+}
+
+void SplitHoverCard::ShowPage(POINT topLeftScreen, PaneInfo page) {
+  if (!hwnd_) return;
+  if (page.title.empty()) page.title = L"New Tab";
+  pageMode_ = true;
+  menuPane_ = -1;
+  hot_ = -1;
+  hits_.clear();
+  paneRects_.clear();
+
+  // The whole title, wrapped over as many lines as it needs (up to five).
+  RECT measure{0, 0, kPageWidth - 2 * kCardPad, 0};
+  HDC hdc = GetDC(hwnd_);
+  HGDIOBJ old = SelectObject(hdc, fontMenu_);
+  DrawTextW(hdc, page.title.c_str(), -1, &measure,
+            DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+  SelectObject(hdc, old);
+  ReleaseDC(hwnd_, hdc);
+  titleHeight_ = std::clamp<int>(measure.bottom, kPageLine, 5 * kPageLine);
+
+  int height = 2 * kCardPad + titleHeight_;
+  if (!page.host.empty()) height += kPageLine;
+  if (page.thumb) height += kPageThumbHeight + 8;
+
+  panes_.clear();
+  panes_.push_back(std::move(page));
+  Place(topLeftScreen, kPageWidth, height);
+}
+
+void SplitHoverCard::Place(POINT topLeftScreen, int width, int height) {
   int x = topLeftScreen.x;
   int y = topLeftScreen.y;
   MONITORINFO monitor{};
   monitor.cbSize = sizeof(monitor);
   HMONITOR handle = MonitorFromPoint(topLeftScreen, MONITOR_DEFAULTTONEAREST);
   if (GetMonitorInfoW(handle, &monitor)) {
-    x = std::min<int>(x, monitor.rcWork.right - kCardWidth);
+    x = std::min<int>(x, monitor.rcWork.right - width);
     x = std::max<int>(x, monitor.rcWork.left);
-    y = std::min<int>(y, monitor.rcWork.bottom - kCardHeight);
+    y = std::min<int>(y, monitor.rcWork.bottom - height);
   }
 
-  SetWindowPos(hwnd_, HWND_TOP, x, y, kCardWidth, kCardHeight, SWP_NOACTIVATE);
-  HRGN region = CreateRoundRectRgn(0, 0, kCardWidth + 1, kCardHeight + 1,
+  SetWindowPos(hwnd_, HWND_TOP, x, y, width, height, SWP_NOACTIVATE);
+  HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1,
                                    kCardRadius, kCardRadius);
   if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
 
-  BuildHits();
   visible_ = true;
   ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
   InvalidateRect(hwnd_, nullptr, FALSE);
@@ -258,6 +294,10 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
   DeleteObject(background);
   RoundBox(hdc, RECT{1, 1, client.right - 1, client.bottom - 1}, kCardRadius,
            kCardBg, accent, 2);
+  if (pageMode_) {
+    PaintPage(hdc, client);
+    return;
+  }
 
   for (int i = 0; i < static_cast<int>(paneRects_.size()); ++i) {
     const RECT& pane = paneRects_[i];
@@ -410,6 +450,35 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
                      hit.rect.bottom},
                 fontMenu_, pageui::kText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
+  }
+}
+
+void SplitHoverCard::PaintPage(HDC hdc, const RECT& client) {
+  if (panes_.empty()) return;
+  const PaneInfo& page = panes_[0];
+  const int left = kCardPad;
+  const int right = client.right - kCardPad;
+  int top = kCardPad;
+
+  PaintText(hdc, page.title, RECT{left, top, right, top + titleHeight_},
+            fontMenu_, pageui::kText, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
+  top += titleHeight_;
+
+  if (!page.host.empty()) {
+    PaintText(hdc, page.host, RECT{left, top, right, top + kPageLine},
+              fontSmall_, pageui::kMuted,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    top += kPageLine;
+  }
+
+  if (page.thumb) {
+    const RECT body{left, top + 8, right, top + 8 + kPageThumbHeight};
+    HRGN clip = CreateRoundRectRgn(body.left, body.top, body.right + 1,
+                                   body.bottom + 1, kPaneRadius, kPaneRadius);
+    SelectClipRgn(hdc, clip);
+    DrawSnapshot(hdc, page.thumb, body);
+    SelectClipRgn(hdc, nullptr);
+    DeleteObject(clip);
   }
 }
 

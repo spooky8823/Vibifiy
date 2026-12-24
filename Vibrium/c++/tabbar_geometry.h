@@ -88,9 +88,11 @@ inline Layout ComputeLayout(int clientWidth, int barHeight, int count,
         l.pitch = (avail - l.width) / (count - 1);   // overlap evenly
         if (l.pitch < 1) l.pitch = 1;
     }
-    const int lastRight = start + (count - 1) * l.pitch + l.width;
-    const int natural = lastRight + plusMargin;
-    l.plusLeft = natural < pinnedPlusLeft ? natural : pinnedPlusLeft;
+    // Once the tabs have started shrinking the strip is full: pin the "+" to
+    // one exact spot (rounding would otherwise move it a few pixels per tab).
+    const int natural = start + (count - 1) * l.pitch + l.width + plusMargin;
+    l.plusLeft = (l.width < maxWidth || natural > pinnedPlusLeft)
+                     ? pinnedPlusLeft : natural;
     return l;
 }
 
@@ -144,7 +146,20 @@ inline int ComputePositions(int clientWidth, int barHeight,
         lefts[i + 1] = lefts[i] + pitch;
     }
 
+    // Full strip: spread the pixels lost to rounding over the tabs (at most
+    // one or so each), so the last tab always ends right beside the "+".
     const int lastRight = lefts[count - 1] + widths[count - 1];
+    if (base < maxWidth) {
+        const int spare = pinnedPlusLeft - plusMargin - lastRight;
+        if (spare > 0) {
+            for (int i = 0; i < count; ++i) {
+                const int before = spare * i / count;
+                lefts[i] += before;
+                widths[i] += spare * (i + 1) / count - before;
+            }
+        }
+        return pinnedPlusLeft;
+    }
     const int natural = lastRight + plusMargin;
     return natural < pinnedPlusLeft ? natural : pinnedPlusLeft;
 }

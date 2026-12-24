@@ -2198,11 +2198,16 @@ public:
             return;
         }
 
+        const bool cardWasUp = hoverCard_ && hoverCard_->IsShown();
         if (hoverCard_) hoverCard_->Hide();
         KillTimer(hwnd_, kSplitHoverTimer);
         if (corner_) corner_->HideNow();
-        // Leaving a split tab: remember what its panes look like.
-        if (index != activeTab_) CaptureSplitThumbs();
+        // Leaving a tab: remember what it looks like. Not while the card is
+        // up (it was captured before the card opened, and would be in shot).
+        if (index != activeTab_ && !cardWasUp) {
+            CaptureSplitThumbs();
+            CaptureTabThumb(activeTab_);
+        }
 
         // A split tab keeps its panes on screen; everything else is hidden.
         const TabRecord& target = tabs_[index];
@@ -4295,6 +4300,52 @@ public:
         ReleaseDC(nullptr, screen);
     }
 
+    // The same for an ordinary tab. Only a page that is actually on screen
+    // can be captured; other tabs keep the last picture taken of them.
+    void CaptureTabThumb(int index) {
+        if (index < 0 || index >= static_cast<int>(tabs_.size()) || !hwnd_ ||
+            IsIconic(hwnd_) || videoFullscreen_) {
+            return;
+        }
+        TabRecord& tab = tabs_[index];
+        if (tab.splitPreset != split::kPresetOff || tab.internalPage ||
+            !tab.browser) {
+            return;
+        }
+        HWND window = tab.browser->GetHost()->GetWindowHandle();
+        RECT area{};
+        if (!window || !IsWindowVisible(window) ||
+            !GetWindowRect(window, &area)) {
+            return;
+        }
+        if (GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) != hwnd_) return;
+
+        const int width = area.right - area.left;
+        const int height = area.bottom - area.top;
+        if (width < 40 || height < 40) return;
+        const int thumbWidth = std::min(width, 600);
+        const int thumbHeight = std::max(1, height * thumbWidth / width);
+
+        HDC screen = GetDC(nullptr);
+        if (!screen) return;
+        HDC mem = CreateCompatibleDC(screen);
+        HBITMAP bitmap = CreateCompatibleBitmap(screen, thumbWidth, thumbHeight);
+        if (mem && bitmap) {
+            HGDIOBJ old = SelectObject(mem, bitmap);
+            SetStretchBltMode(mem, HALFTONE);
+            SetBrushOrgEx(mem, 0, 0, nullptr);
+            StretchBlt(mem, 0, 0, thumbWidth, thumbHeight, screen, area.left,
+                       area.top, width, height, SRCCOPY | CAPTUREBLT);
+            SelectObject(mem, old);
+            if (tab.thumb) DeleteObject(tab.thumb);
+            tab.thumb = bitmap;
+            bitmap = nullptr;
+        }
+        if (bitmap) DeleteObject(bitmap);
+        if (mem) DeleteDC(mem);
+        ReleaseDC(nullptr, screen);
+    }
+
     // ---- the split tab in the tab strip ----
 
     // A split tab lists its pages inside the tab, separated by bars. Keeps
@@ -4361,7 +4412,7 @@ public:
         }
     }
 
-    // ---- the hover card on a split tab ----
+    // ---- the hover card on a tab ----
 
     void OnTabHover(int index) {
         hoverTabIndex_ = index;
@@ -4371,21 +4422,17 @@ public:
         if (index < 0) {
             // The mouse left the strip: give it a moment to reach the card.
             if (hoverCard_ && hoverCard_->IsShown()) {
-                SetTimer(hwnd_, kSplitHoverHideTimer, 280, nullptr);
+                if (hoverCard_->IsPage()) {
+                    hoverCard_->Hide();  // nothing on it to click
+                } else {
+                    SetTimer(hwnd_, kSplitHoverHideTimer, 280, nullptr);
+                }
             }
             return;
         }
 
-        const bool splitTab =
-            index < static_cast<int>(tabs_.size()) &&
-            tabs_[index].splitPreset != split::kPresetOff &&
-            !tabs_[index].internalPage;
-        if (!splitTab) {
-            if (hoverCard_) hoverCard_->Hide();
-            return;
-        }
         if (hoverCard_ && hoverCard_->IsShown()) {
-            ShowSplitHoverFor(index);  // moving between split tabs: no delay
+            ShowSplitHoverFor(index);  // moving between tabs: no delay
         } else {
             SetTimer(hwnd_, kSplitHoverTimer, 350, nullptr);
         }
@@ -4400,7 +4447,7 @@ public:
             return;
         }
         const bool onSplitTab =
-            hoverTabIndex_ >= 0 &&
+            !hoverCard_->IsPage() && hoverTabIndex_ >= 0 &&
             hoverTabIndex_ < static_cast<int>(tabs_.size()) &&
             tabs_[hoverTabIndex_].splitPreset != split::kPresetOff;
         if (!onSplitTab) hoverCard_->Hide();
@@ -4408,8 +4455,21 @@ public:
 
     void ShowSplitHoverFor(int index) {
         if (!hoverCard_ || !tabBar_ || index < 0 ||
-            index >= static_cast<int>(tabs_.size()) ||
-            tabs_[index].splitPreset == split::kPresetOff) {
+            index >= static_cast<int>(tabs_.size())) {
+            return;
+        }
+        if (tabs_[index].splitPreset == split::kPresetOff ||
+            tabs_[index].internalPage) {
+            // Picture the page on screen before the card covers part of it.
+            if (!hoverCard_->IsShown()) CaptureTabThumb(activeTab_);
+            const TabRecord& page = tabs_[index];
+            SplitHoverCard::PaneInfo info;
+            info.title = page.title;
+            info.host = DisplayHost(page.url);
+            info.thumb = page.internalPage ? nullptr : page.thumb;
+            const RECT rect = tabBar_->GetTabScreenRect(index);
+            hoverCard_->ShowPage(POINT{rect.left, rect.bottom + 2},
+                                 std::move(info));
             return;
         }
         // A fresh snapshot of the tab being looked at (not while the card is
