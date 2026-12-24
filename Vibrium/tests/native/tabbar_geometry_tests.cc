@@ -32,7 +32,7 @@ constexpr int kPlus = 30;
 constexpr int kPlusMargin = 10;
 constexpr int kCaption = 46 * 3;
 constexpr int kCaptionGap = 8;
-constexpr int kMaxWidth = 250;
+constexpr int kMaxWidth = 300;  // TabBar::TAB_MAX_WIDTH
 
 struct Result {
   std::vector<int> lefts;

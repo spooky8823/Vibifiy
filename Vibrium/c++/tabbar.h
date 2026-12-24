@@ -120,10 +120,12 @@ private:
     bool trackingMouse_ = false;
 
     static constexpr int TAB_MIN_WIDTH = 130;
-    static constexpr int TAB_MAX_WIDTH = 250;
+    static constexpr int TAB_MAX_WIDTH = 300;
     static constexpr int NEW_TAB_WIDTH = 42;
-    // A split tab is this much wider than a normal one for each extra page.
-    static constexpr float SPLIT_TAB_EXTRA = 0.6f;
+    // A split tab is this much wider than a normal one for each extra page, so
+    // every page of it gets close to a normal tab's width (2 pages: 1.9x,
+    // 3 pages: 2.8x, 4 pages: 3.7x).
+    static constexpr float SPLIT_TAB_EXTRA = 0.9f;
 
     static constexpr COLORREF COLOR_WINDOW_BG = RGB(30, 30, 32);
     static constexpr COLORREF COLOR_TAB = RGB(35, 35, 39);
