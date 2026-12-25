@@ -33,6 +33,7 @@ namespace {
     constexpr int BASELINE = 2;
     constexpr int CAPTION_GAP = 8;        // space before the window controls
     constexpr int CLOSE_MIN_WIDTH = 100;  // narrower tabs hide the close button
+    constexpr int CHEVRON_SIZE = 18;
     constexpr UINT_PTR TAB_ANIMATION_TIMER = 1;
     constexpr ULONGLONG TAB_OPEN_DURATION = 190;
     constexpr ULONGLONG TAB_CLOSE_DURATION = 160;
@@ -474,7 +475,7 @@ int TabBar::GetBarHeight() const {
 float TabBar::TabWeight(int index) const {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) return 1.0f;
     const size_t pages = tabs_[index].segments.size();
-    if (pages < 2) return 1.0f;
+    if (pages < 2 || tabs_[index].collapsed) return 1.0f;
     return 1.0f + SPLIT_TAB_EXTRA * static_cast<float>(pages - 1);
 }
 
@@ -561,7 +562,7 @@ RECT TabBar::GetSegmentRect(int tab, int segment) const {
     const int h = GetBarHeight();
     const int pad = vibrium::tabgeo::Slant(h) + 8;
     const int left = rect.left + pad;
-    const int right = rect.right - pad;
+    const int right = rect.right - pad - CHEVRON_SIZE;  // room for "<"
     const int each = (right - left) / count;
     result.left = left + segment * each;
     result.right = segment == count - 1 ? right : result.left + each;
@@ -617,6 +618,119 @@ void TabBar::SetTabSegments(int index, const std::vector<SegmentInfo>& infos) {
     tab.segments = std::move(next);
     if (hoverSeg_ >= static_cast<int>(tab.segments.size())) hoverSeg_ = -1;
     if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+bool TabBar::IsSplit(int index) const {
+    return index >= 0 && index < static_cast<int>(tabs_.size()) &&
+           tabs_[index].segments.size() >= 2;
+}
+
+bool TabBar::IsCollapsed(int index) const {
+    return IsSplit(index) && tabs_[index].collapsed;
+}
+
+void TabBar::SetTabGroup(int index, bool collapsed, const std::wstring& name) {
+    if (index < 0 || index >= static_cast<int>(tabs_.size())) return;
+    Tab& tab = tabs_[index];
+    if (tab.collapsed == collapsed && tab.groupName == name) return;
+    tab.collapsed = collapsed;
+    tab.groupName = name;
+    hoverSeg_ = -1;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+RECT TabBar::ChevronRect(int index) const {
+    const RECT tab = GetTabRect(index);
+    const int H = GetBarHeight();
+    const int pad = vibrium::tabgeo::Slant(H) + 8;
+    int left = tab.right - pad - CHEVRON_SIZE + 2;
+    // A collapsed tab squeezed by many others keeps just the button, centred.
+    if (IsCollapsed(index) && tab.right - tab.left < CLOSE_MIN_WIDTH) {
+        left = (tab.left + tab.right - CHEVRON_SIZE) / 2;
+    }
+    const int top = (H - CHEVRON_SIZE) / 2;
+    return RECT{left, top, left + CHEVRON_SIZE, top + CHEVRON_SIZE};
+}
+
+RECT TabBar::GroupMenuRect(int index) const {
+    const RECT tab = GetTabRect(index);
+    if (!hwnd_ || !IsCollapsed(index) ||
+        tab.right - tab.left < TAB_MIN_WIDTH + 20) {
+        return RECT{};
+    }
+    const int pad = vibrium::tabgeo::Slant(GetBarHeight()) + 12;
+    const int nameLeft = tab.left + pad + 24;  // after the icon
+    const RECT chevron = ChevronRect(index);
+
+    // Right after the name, but never on top of the > button.
+    HDC hdc = GetDC(hwnd_);
+    HFONT font = CreateFontW(16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    HGDIOBJ old = SelectObject(hdc, font);
+    SIZE size{};
+    const std::wstring& name = tabs_[index].groupName;
+    GetTextExtentPoint32W(hdc, name.c_str(), static_cast<int>(name.size()), &size);
+    SelectObject(hdc, old);
+    DeleteObject(font);
+    ReleaseDC(hwnd_, hdc);
+
+    const int left = std::min(nameLeft + static_cast<int>(size.cx) + 4,
+                              static_cast<int>(chevron.left) - CHEVRON_SIZE - 2);
+    return RECT{left, chevron.top, left + CHEVRON_SIZE, chevron.bottom};
+}
+
+RECT TabBar::GetGroupMenuScreenRect(int index) const {
+    RECT rect = GroupMenuRect(index);
+    if (!hwnd_) return rect;
+    MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&rect), 2);
+    return rect;
+}
+
+void TabBar::PaintChevron(HDC hdc, int tab, COLORREF color) const {
+    const RECT r = ChevronRect(tab);
+    const int cx = (r.left + r.right) / 2;
+    const int cy = (r.top + r.bottom) / 2;
+    const int tip = tabs_[tab].collapsed ? 3 : -3;  // ">" or "<"
+    HPEN pen = CreatePen(PS_SOLID, 2, color);
+    HGDIOBJ old = SelectObject(hdc, pen);
+    MoveToEx(hdc, cx - tip, cy - 5, nullptr);
+    LineTo(hdc, cx + tip, cy);
+    LineTo(hdc, cx - tip, cy + 5);
+    SelectObject(hdc, old);
+    DeleteObject(pen);
+}
+
+void TabBar::PaintCollapsed(HDC hdc, int tab, COLORREF fill,
+                            COLORREF foreground, COLORREF glyph) {
+    const RECT rect = GetTabRect(tab);
+    const int H = GetBarHeight();
+    const int pad = vibrium::tabgeo::Slant(H) + 12;
+    PaintChevron(hdc, tab, glyph);
+    if (rect.right - rect.left < CLOSE_MIN_WIDTH) return;
+
+    const int iconX = rect.left + pad;
+    vibrium::DrawTintedIcon(hdc, L"split_screen.png", glyph, iconX + 8, H / 2, 16);
+
+    const RECT menu = GroupMenuRect(tab);
+    const bool hasMenu = menu.right > menu.left;
+    RECT name{iconX + 24, 0,
+              hasMenu ? menu.left - 2 : ChevronRect(tab).left - 2, H};
+    if (name.right - name.left >= 16) {
+        SetTextColor(hdc, foreground);
+        DrawFadedTitle(hdc, tabs_[tab].groupName, name, fill);
+    }
+    if (!hasMenu) return;
+
+    const int mx = (menu.left + menu.right) / 2;
+    if (!vibrium::DrawTintedIcon(hdc, L"3dots.png", glyph, mx, H / 2, 12)) {
+        for (int dy = -4; dy <= 4; dy += 4) {
+            const RECT dot{mx - 1, H / 2 + dy - 1, mx + 1, H / 2 + dy + 1};
+            HBRUSH brush = CreateSolidBrush(glyph);
+            FillRect(hdc, &dot, brush);
+            DeleteObject(brush);
+        }
+    }
 }
 
 void TabBar::SetOnSegmentAction(SegmentCallback callback) {
@@ -755,7 +869,7 @@ LRESULT TabBar::HandleMessage(
             if (TrackMouseEvent(&track)) trackingMouse_ = true;
         }
         const int hoveredSeg = hovered >= 0 &&
-            tabs_[hovered].segments.size() >= 2
+            IsSplit(hovered) && !tabs_[hovered].collapsed
                 ? SegmentAt(hovered, mx, my) : -1;
         const bool segChanged = hoveredSeg != hoverSeg_;
         hoverSeg_ = hoveredSeg;
@@ -943,9 +1057,14 @@ void TabBar::Paint(HDC hdc) {
     const int pad = S + 12;   // keeps content inside the slanted sides
     for (int i = 0; i < count; ++i) {
         // A split tab lists all its pages instead of one icon and title.
-        if (tabs_[i].segments.size() >= 2) {
-            PaintSegments(hdc, i, i == activeTab_ ? activeFill : inactiveFill,
-                          foreground, glyph, glow);
+        if (IsSplit(i)) {
+            const COLORREF fill = i == activeTab_ ? activeFill : inactiveFill;
+            if (tabs_[i].collapsed) {
+                PaintCollapsed(hdc, i, fill, foreground, glyph);
+            } else {
+                PaintSegments(hdc, i, fill, foreground, glyph, glow);
+                PaintChevron(hdc, i, glyph);
+            }
             continue;
         }
 
@@ -1267,8 +1386,26 @@ void TabBar::HandleClick(int x, int y) {
             continue;
         }
 
-        // A split tab: each page has its own close and menu buttons.
-        if (tabs_[i].segments.size() >= 2) {
+        // A split tab: its < / > button, then (collapsed) its menu or
+        // (expanded) each page's own close and menu buttons.
+        if (IsSplit(i)) {
+            const POINT at{x, y};
+            const RECT chevron = ChevronRect(i);
+            if (PtInRect(&chevron, at)) {
+                if (onSegment_) onSegment_(i, -1, SegmentAction::kToggleCollapse);
+                return;
+            }
+            if (tabs_[i].collapsed) {
+                const RECT menu = GroupMenuRect(i);
+                if (PtInRect(&menu, at)) {
+                    if (onSegment_) onSegment_(i, -1, SegmentAction::kGroupMenu);
+                    return;
+                }
+                activeTab_ = i;
+                if (onTabSelected_) onTabSelected_(i);
+                InvalidateRect(hwnd_, nullptr, TRUE);
+                return;
+            }
             const int segment = SegmentAt(i, x, y);
             if (segment >= 0) {
                 const RECT seg = GetSegmentRect(i, segment);

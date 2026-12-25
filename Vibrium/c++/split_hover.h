@@ -26,6 +26,8 @@ class SplitHoverCard {
     kClose,   // close the page (like closing a tab)
     kRemove,  // take the page out of the split; it becomes its own tab
     kChange,  // load another site in this pane
+    kRemoveAll,  // end the split: every page becomes its own tab
+    kRename,     // rename a collapsed split tab
   };
   using ActionCallback = std::function<void(int pane, PaneAction action)>;
 

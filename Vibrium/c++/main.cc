@@ -1101,6 +1101,9 @@ struct TabRecord {
     split::Layout splitLayout;
     int splitPane[split::kMaxPanes] = {-1, -1, -1, -1};
     int splitFocus = 0;
+    // The split tab shrunk to one normal tab, and the name it shows then.
+    bool splitCollapsed = false;
+    std::wstring splitName = L"Split View";
     // The pane is showing the chooser to change its page. The old page is
     // kept (hidden) until the new one has loaded.
     bool splitChanging[split::kMaxPanes] = {false, false, false, false};
@@ -3677,6 +3680,8 @@ public:
         for (int& id : host.splitPane) id = -1;
         for (bool& changing : host.splitChanging) changing = false;
         host.splitFocus = 0;
+        host.splitCollapsed = false;
+        host.splitName = L"Split View";
 
         const bool isActive = hostIndex == activeTab_;
         if (isActive) HideChoosers();
@@ -3855,7 +3860,28 @@ public:
             case SplitHoverCard::PaneAction::kChange:
                 BeginChangePage(hostTabId, pane);
                 break;
+            case SplitHoverCard::PaneAction::kRemoveAll:
+                ExitSplitAt(index);
+                break;
+            case SplitHoverCard::PaneAction::kRename:
+                RenameSplit(hostTabId);
+                break;
         }
+    }
+
+    void RenameSplit(int hostTabId) {
+        int index = IndexOfTab(hostTabId);
+        if (index < 0) return;
+        std::wstring name;
+        if (!PromptForName(hwnd_, L"Rename", L"Name this split view",
+                           tabs_[index].splitName, Theme::Accent(), &name)) {
+            return;
+        }
+        // The tabs may have moved while the box was open.
+        index = IndexOfTab(hostTabId);
+        if (index < 0) return;
+        tabs_[index].splitName = name;
+        SyncTabSegments();
     }
 
     // Closes the pane's page (close = true) or turns it into a tab of its own
@@ -3968,6 +3994,8 @@ public:
         host.splitPreset = child.splitPreset;
         host.splitLayout = child.splitLayout;
         host.splitFocus = child.splitFocus;
+        host.splitCollapsed = child.splitCollapsed;
+        host.splitName = child.splitName;
         for (int i = 0; i < split::kMaxPanes; ++i) {
             host.splitPane[i] = child.splitPane[i];
             host.splitChanging[i] = child.splitChanging[i];
@@ -4380,6 +4408,7 @@ public:
                 infos.push_back(std::move(info));
             }
             tabBar_->SetTabSegments(i, infos);
+            tabBar_->SetTabGroup(i, host.splitCollapsed, host.splitName);
         }
     }
 
@@ -4401,6 +4430,22 @@ public:
                 OnSplitPaneAction(hostId, segment,
                                   SplitHoverCard::PaneAction::kClose);
                 break;
+            case TabBar::SegmentAction::kToggleCollapse:
+                tabs_[tab].splitCollapsed = !tabs_[tab].splitCollapsed;
+                SyncTabSegments();
+                break;
+            case TabBar::SegmentAction::kGroupMenu:
+                if (paneMenu_ && tabBar_) {
+                    paneMenuHostId_ = hostId;
+                    paneMenuPane_ = -1;
+                    const RECT r = tabBar_->GetGroupMenuScreenRect(tab);
+                    paneMenu_->Show(
+                        POINT{r.left + 262, r.bottom + 8},
+                        {{L"Rename", SplitHoverCard::PaneAction::kRename},
+                         {L"Remove everything from split view",
+                          SplitHoverCard::PaneAction::kRemoveAll}});
+                }
+                break;
             case TabBar::SegmentAction::kMenu:
                 if (paneMenu_ && tabBar_) {
                     paneMenuHostId_ = hostId;
@@ -4409,8 +4454,11 @@ public:
                     paneMenu_->Show(
                         POINT{r.right - 4, r.bottom + 2},
                         {{L"Close", SplitHoverCard::PaneAction::kClose},
-                         {L"Remove from split view", SplitHoverCard::PaneAction::kRemove},
-                         {L"Change page", SplitHoverCard::PaneAction::kChange}});
+                         {L"Remove from split view",
+                          SplitHoverCard::PaneAction::kRemove},
+                         {L"Change page", SplitHoverCard::PaneAction::kChange},
+                         {L"Remove everything from split view",
+                          SplitHoverCard::PaneAction::kRemoveAll}});
                 }
                 break;
         }

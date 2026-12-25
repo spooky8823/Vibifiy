@@ -22,7 +22,7 @@ constexpr int kPaneGap = 6;
 constexpr int kPaneRadius = 10;
 constexpr int kButtonSize = 20;
 constexpr int kButtonMargin = 5;
-constexpr int kMenuWidth = 204;
+constexpr int kMenuWidth = 252;
 constexpr int kMenuRowHeight = 32;
 constexpr int kMenuPad = 6;
 constexpr int kPageWidth = 320;
@@ -32,8 +32,10 @@ constexpr COLORREF kCardBg = RGB(0, 0, 0);
 constexpr COLORREF kMenuBg = RGB(28, 28, 32);
 constexpr COLORREF kButtonHot = RGB(66, 66, 72);
 
-const wchar_t* const kMenuLabels[3] = {L"Close", L"Remove from split view",
-                                       L"Change page"};
+constexpr int kMenuRows = 4;
+const wchar_t* const kMenuLabels[kMenuRows] = {
+    L"Close", L"Remove from split view", L"Change page",
+    L"Remove everything from split view"};
 
 HFONT MakeFont(int pixels, int weight) {
   return CreateFontW(-pixels, 0, 0, 0, weight, FALSE, FALSE, FALSE,
@@ -256,14 +258,14 @@ void SplitHoverCard::BuildHits() {
     for (const Hit& hit : hits_) {
       if (hit.kind == Kind::kMenu && hit.pane == menuPane_) anchor = hit.rect;
     }
-    const int height = 3 * kMenuRowHeight + 2 * kMenuPad;
+    const int height = kMenuRows * kMenuRowHeight + 2 * kMenuPad;
     int left = anchor.right - kMenuWidth;
     int top = anchor.bottom + 4;
     left = std::max(6, std::min<int>(left, kCardWidth - kMenuWidth - 6));
     if (top + height > kCardHeight - 6) top = anchor.top - 4 - height;
     top = std::max(6, top);
     menuRect_ = RECT{left, top, left + kMenuWidth, top + height};
-    for (int row = 0; row < 3; ++row) {
+    for (int row = 0; row < kMenuRows; ++row) {
       const RECT item{left + 4, top + kMenuPad + row * kMenuRowHeight,
                       left + kMenuWidth - 4,
                       top + kMenuPad + (row + 1) * kMenuRowHeight};
@@ -539,8 +541,9 @@ LRESULT SplitHoverCard::HandleMessage(UINT message, WPARAM wParam,
 
       if (menuPane_ >= 0) {
         if (hit >= 0 && target.kind == Kind::kMenuItem) {
-          static const PaneAction actions[3] = {
-              PaneAction::kClose, PaneAction::kRemove, PaneAction::kChange};
+          static const PaneAction actions[kMenuRows] = {
+              PaneAction::kClose, PaneAction::kRemove, PaneAction::kChange,
+              PaneAction::kRemoveAll};
           Fire(target.pane, actions[target.index]);
           return 0;
         }
