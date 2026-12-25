@@ -34,6 +34,7 @@ namespace {
     constexpr int CAPTION_GAP = 8;        // space before the window controls
     constexpr int CLOSE_MIN_WIDTH = 100;  // narrower tabs hide the close button
     constexpr int CHEVRON_SIZE = 18;
+    constexpr ULONGLONG MORPH_DURATION = 180;
     constexpr UINT_PTR TAB_ANIMATION_TIMER = 1;
     constexpr ULONGLONG TAB_OPEN_DURATION = 190;
     constexpr ULONGLONG TAB_CLOSE_DURATION = 160;
@@ -475,8 +476,12 @@ int TabBar::GetBarHeight() const {
 float TabBar::TabWeight(int index) const {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) return 1.0f;
     const size_t pages = tabs_[index].segments.size();
-    if (pages < 2 || tabs_[index].collapsed) return 1.0f;
-    return 1.0f + SPLIT_TAB_EXTRA * static_cast<float>(pages - 1);
+    if (pages < 2) return 1.0f;
+    const Tab& tab = tabs_[index];
+    const float target = tab.collapsed
+        ? 1.0f : 1.0f + SPLIT_TAB_EXTRA * static_cast<float>(pages - 1);
+    if (!tab.morphing) return target;
+    return tab.morphFrom + (target - tab.morphFrom) * MorphProgress(index);
 }
 
 void TabBar::ComputePositions(std::vector<int>& lefts, std::vector<int>& widths,
@@ -633,6 +638,13 @@ void TabBar::SetTabGroup(int index, bool collapsed, const std::wstring& name) {
     if (index < 0 || index >= static_cast<int>(tabs_.size())) return;
     Tab& tab = tabs_[index];
     if (tab.collapsed == collapsed && tab.groupName == name) return;
+    if (tab.collapsed != collapsed && IsSplit(index)) {
+        // Start from the width on screen now, even halfway through a morph.
+        tab.morphFrom = TabWeight(index);
+        tab.morphStart = GetTickCount64();
+        tab.morphing = true;
+        if (hwnd_) SetTimer(hwnd_, TAB_ANIMATION_TIMER, 16, nullptr);
+    }
     tab.collapsed = collapsed;
     tab.groupName = name;
     hoverSeg_ = -1;
@@ -652,17 +664,14 @@ RECT TabBar::ChevronRect(int index) const {
     return RECT{left, top, left + CHEVRON_SIZE, top + CHEVRON_SIZE};
 }
 
-RECT TabBar::GroupMenuRect(int index) const {
+// Icon, name and three-dot button of a collapsed tab, centred in the tab as
+// one group (and kept clear of the > button).
+TabBar::Group TabBar::CollapsedGroup(int index) const {
+    Group group{};
     const RECT tab = GetTabRect(index);
-    if (!hwnd_ || !IsCollapsed(index) ||
-        tab.right - tab.left < TAB_MIN_WIDTH + 20) {
-        return RECT{};
-    }
-    const int pad = vibrium::tabgeo::Slant(GetBarHeight()) + 12;
-    const int nameLeft = tab.left + pad + 24;  // after the icon
-    const RECT chevron = ChevronRect(index);
+    const int width = tab.right - tab.left;
+    if (!hwnd_ || !IsCollapsed(index) || width < CLOSE_MIN_WIDTH) return group;
 
-    // Right after the name, but never on top of the > button.
     HDC hdc = GetDC(hwnd_);
     HFONT font = CreateFontW(16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -675,54 +684,83 @@ RECT TabBar::GroupMenuRect(int index) const {
     DeleteObject(font);
     ReleaseDC(hwnd_, hdc);
 
-    const int left = std::min(nameLeft + static_cast<int>(size.cx) + 4,
-                              static_cast<int>(chevron.left) - CHEVRON_SIZE - 2);
-    return RECT{left, chevron.top, left + CHEVRON_SIZE, chevron.bottom};
+    const RECT chevron = ChevronRect(index);
+    const int pad = vibrium::tabgeo::Slant(GetBarHeight()) + 8;
+    const int minLeft = tab.left + pad;
+    const int maxRight = chevron.left - 4;
+    const bool hasMenu = width >= TAB_MIN_WIDTH + 20;
+    const int extra = 24 + (hasMenu ? CHEVRON_SIZE + 4 : 0);  // icon, dots
+    const int text = std::max(0, std::min(static_cast<int>(size.cx),
+                                          maxRight - minLeft - extra));
+    const int total = extra + text;
+    int left = (tab.left + tab.right - total) / 2;
+    left = std::max(minLeft, std::min(left, maxRight - total));
+
+    group.iconX = left;
+    group.name = RECT{left + 24, 0, left + 24 + text, GetBarHeight()};
+    if (hasMenu) {
+        group.menu = RECT{group.name.right + 4, chevron.top,
+                          group.name.right + 4 + CHEVRON_SIZE, chevron.bottom};
+    }
+    return group;
 }
 
 RECT TabBar::GetGroupMenuScreenRect(int index) const {
-    RECT rect = GroupMenuRect(index);
+    RECT rect = CollapsedGroup(index).menu;
     if (!hwnd_) return rect;
     MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&rect), 2);
     return rect;
+}
+
+bool TabBar::CursorOnTab(int index) const {
+    POINT cursor{};
+    if (!hwnd_ || index < 0 || index >= static_cast<int>(tabs_.size()) ||
+        !GetCursorPos(&cursor) || WindowFromPoint(cursor) != hwnd_) {
+        return false;
+    }
+    ScreenToClient(hwnd_, &cursor);
+    return TabContains(index, cursor.x, cursor.y);
+}
+
+void TabBar::ResetHover() {
+    hoverTab_ = -1;
+    hoverSeg_ = -1;
+    hoverChevron_ = -1;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
 }
 
 void TabBar::PaintChevron(HDC hdc, int tab, COLORREF color) const {
     const RECT r = ChevronRect(tab);
     const int cx = (r.left + r.right) / 2;
     const int cy = (r.top + r.bottom) / 2;
-    const int tip = tabs_[tab].collapsed ? 3 : -3;  // ">" or "<"
-    HPEN pen = CreatePen(PS_SOLID, 2, color);
-    HGDIOBJ old = SelectObject(hdc, pen);
-    MoveToEx(hdc, cx - tip, cy - 5, nullptr);
-    LineTo(hdc, cx + tip, cy);
-    LineTo(hdc, cx - tip, cy + 5);
-    SelectObject(hdc, old);
-    DeleteObject(pen);
+
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    ScreenToClient(hwnd_, &cursor);
+    if (hoverChevron_ == tab && PtInRect(&r, cursor)) {
+        vibrium::DrawHoverCircle(hdc, cx, cy, CHEVRON_SIZE + 8, 55);
+    }
+    vibrium::DrawTintedIcon(hdc,
+        tabs_[tab].collapsed ? L"expand.png" : L"collapse.png",
+        color, cx, cy, CHEVRON_SIZE);
 }
 
 void TabBar::PaintCollapsed(HDC hdc, int tab, COLORREF fill,
                             COLORREF foreground, COLORREF glyph) {
-    const RECT rect = GetTabRect(tab);
     const int H = GetBarHeight();
-    const int pad = vibrium::tabgeo::Slant(H) + 12;
     PaintChevron(hdc, tab, glyph);
-    if (rect.right - rect.left < CLOSE_MIN_WIDTH) return;
+    const Group group = CollapsedGroup(tab);
+    if (group.name.right <= 0) return;
 
-    const int iconX = rect.left + pad;
-    vibrium::DrawTintedIcon(hdc, L"split_screen.png", glyph, iconX + 8, H / 2, 16);
-
-    const RECT menu = GroupMenuRect(tab);
-    const bool hasMenu = menu.right > menu.left;
-    RECT name{iconX + 24, 0,
-              hasMenu ? menu.left - 2 : ChevronRect(tab).left - 2, H};
-    if (name.right - name.left >= 16) {
+    vibrium::DrawTintedIcon(hdc, L"split_screen.png", glyph,
+                            group.iconX + 8, H / 2, 16);
+    if (group.name.right > group.name.left) {
         SetTextColor(hdc, foreground);
-        DrawFadedTitle(hdc, tabs_[tab].groupName, name, fill);
+        DrawFadedTitle(hdc, tabs_[tab].groupName, group.name, fill);
     }
-    if (!hasMenu) return;
+    if (group.menu.right <= group.menu.left) return;
 
-    const int mx = (menu.left + menu.right) / 2;
+    const int mx = (group.menu.left + group.menu.right) / 2;
     if (!vibrium::DrawTintedIcon(hdc, L"3dots.png", glyph, mx, H / 2, 12)) {
         for (int dy = -4; dy <= 4; dy += 4) {
             const RECT dot{mx - 1, H / 2 + dy - 1, mx + 1, H / 2 + dy + 1};
@@ -731,6 +769,15 @@ void TabBar::PaintCollapsed(HDC hdc, int tab, COLORREF fill,
             DeleteObject(brush);
         }
     }
+}
+
+// 0 -> 1 while a split tab is collapsing or expanding.
+float TabBar::MorphProgress(int index) const {
+    const Tab& tab = tabs_[index];
+    if (!tab.morphing) return 1.0f;
+    const float t = std::min(1.0f,
+        static_cast<float>(GetTickCount64() - tab.morphStart) / MORPH_DURATION);
+    return 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
 }
 
 void TabBar::SetOnSegmentAction(SegmentCallback callback) {
@@ -821,6 +868,13 @@ LRESULT TabBar::HandleMessage(
             bool animationsRemain = false;
             for (int i = 0; i < static_cast<int>(tabs_.size()); ++i) {
                 Tab& tab = tabs_[i];
+                if (tab.morphing) {
+                    if (now - tab.morphStart >= MORPH_DURATION) {
+                        tab.morphing = false;
+                    } else {
+                        animationsRemain = true;
+                    }
+                }
                 if (tab.opening) {
                     if (now - tab.animationStart >= TAB_OPEN_DURATION) {
                         tab.opening = false;
@@ -843,7 +897,7 @@ LRESULT TabBar::HandleMessage(
                 if (onTabClosed_) onTabClosed_(finishedClose);
                 animationsRemain = false;
                 for (const Tab& tab : tabs_) {
-                    if (tab.opening || tab.closing) {
+                    if (tab.opening || tab.closing || tab.morphing) {
                         animationsRemain = true;
                         break;
                     }
@@ -871,7 +925,14 @@ LRESULT TabBar::HandleMessage(
         const int hoveredSeg = hovered >= 0 &&
             IsSplit(hovered) && !tabs_[hovered].collapsed
                 ? SegmentAt(hovered, mx, my) : -1;
-        const bool segChanged = hoveredSeg != hoverSeg_;
+        int chevron = -1;
+        if (IsSplit(hovered)) {
+            const RECT r = ChevronRect(hovered);
+            if (PtInRect(&r, POINT{mx, my})) chevron = hovered;
+        }
+        const bool segChanged =
+            hoveredSeg != hoverSeg_ || chevron != hoverChevron_;
+        hoverChevron_ = chevron;
         hoverSeg_ = hoveredSeg;
         if (hovered != hoverTab_) {
             hoverTab_ = hovered;
@@ -883,8 +944,9 @@ LRESULT TabBar::HandleMessage(
 
     case WM_MOUSELEAVE:
         trackingMouse_ = false;
-        if (hoverSeg_ != -1) {
+        if (hoverSeg_ != -1 || hoverChevron_ != -1) {
             hoverSeg_ = -1;
+            hoverChevron_ = -1;
             InvalidateRect(hwnd_, nullptr, TRUE);
         }
         if (hoverTab_ != -1) {
@@ -1059,12 +1121,22 @@ void TabBar::Paint(HDC hdc) {
         // A split tab lists all its pages instead of one icon and title.
         if (IsSplit(i)) {
             const COLORREF fill = i == activeTab_ ? activeFill : inactiveFill;
+            // While morphing, the new contents fade in and stay inside the
+            // tab. (Five steps, so only a few tinted icons get cached.)
+            const int shown = 20 * (1 + static_cast<int>(MorphProgress(i) * 4));
+            const COLORREF text = BlendColor(fill, foreground, shown);
+            const COLORREF icons = BlendColor(fill, glyph, shown);
+            const RECT box = GetTabRect(i);
+            const int saved = SaveDC(hdc);
+            IntersectClipRect(hdc, box.left, box.top, box.right, box.bottom);
+            SetTextColor(hdc, text);
             if (tabs_[i].collapsed) {
-                PaintCollapsed(hdc, i, fill, foreground, glyph);
+                PaintCollapsed(hdc, i, fill, text, icons);
             } else {
-                PaintSegments(hdc, i, fill, foreground, glyph, glow);
-                PaintChevron(hdc, i, glyph);
+                PaintSegments(hdc, i, fill, text, icons, glow);
+                PaintChevron(hdc, i, icons);
             }
+            RestoreDC(hdc, saved);
             continue;
         }
 
@@ -1396,7 +1468,7 @@ void TabBar::HandleClick(int x, int y) {
                 return;
             }
             if (tabs_[i].collapsed) {
-                const RECT menu = GroupMenuRect(i);
+                const RECT menu = CollapsedGroup(i).menu;
                 if (PtInRect(&menu, at)) {
                     if (onSegment_) onSegment_(i, -1, SegmentAction::kGroupMenu);
                     return;

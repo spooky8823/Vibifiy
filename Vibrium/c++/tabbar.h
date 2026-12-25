@@ -73,6 +73,10 @@ public:
     void SetTabGroup(int index, bool collapsed, const std::wstring& name);
     // Where a collapsed tab's menu opens, in screen coordinates.
     RECT GetGroupMenuScreenRect(int index) const;
+    // Is the mouse really on this tab right now?
+    bool CursorOnTab(int index) const;
+    // Forgets the hovered tab, so that hovering it again is reported again.
+    void ResetHover();
     void SetOnSegmentAction(SegmentCallback callback);
     // One section of a split tab, in screen coordinates.
     RECT GetSegmentScreenRect(int tab, int segment) const;
@@ -106,6 +110,9 @@ private:
         std::vector<Segment> segments;  // two or more: a split-screen tab
         bool collapsed = false;
         std::wstring groupName;
+        bool morphing = false;  // collapsing or expanding
+        float morphFrom = 1.0f;
+        ULONGLONG morphStart = 0;
     };
 
     HWND hwnd_ = nullptr;
@@ -119,7 +126,14 @@ private:
     bool IsSplit(int index) const;
     bool IsCollapsed(int index) const;
     RECT ChevronRect(int index) const;    // the < / > button of a split tab
-    RECT GroupMenuRect(int index) const;  // empty when there is no room
+    struct Group {  // contents of a collapsed tab; all zero when too narrow
+        int iconX;
+        RECT name;
+        RECT menu;
+    };
+    Group CollapsedGroup(int index) const;
+    float MorphProgress(int index) const;
+    int hoverChevron_ = -1;
     void PaintChevron(HDC hdc, int tab, COLORREF color) const;
     void PaintCollapsed(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
                         COLORREF glyph);

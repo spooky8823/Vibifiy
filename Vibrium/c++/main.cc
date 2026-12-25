@@ -4494,15 +4494,19 @@ public:
     // once the mouse is on neither the card nor a split tab.
     void MaybeHideSplitHover() {
         if (!hoverCard_ || !hoverCard_->IsShown()) return;
-        if (hoverCard_->IsBusy() || hoverCard_->ContainsCursor()) {
+        // A page card has nothing to click, so resting on it does not count.
+        if (hoverCard_->IsBusy() ||
+            (!hoverCard_->IsPage() && hoverCard_->ContainsCursor())) {
             SetTimer(hwnd_, kSplitHoverHideTimer, 280, nullptr);
             return;
         }
-        const bool onSplitTab =
-            !hoverCard_->IsPage() && hoverTabIndex_ >= 0 &&
-            hoverTabIndex_ < static_cast<int>(tabs_.size()) &&
-            tabs_[hoverTabIndex_].splitPreset != split::kPresetOff;
-        if (!onSplitTab) hoverCard_->Hide();
+        // Keep watching: a missed "mouse left" must not strand the card.
+        if (tabBar_ && tabBar_->CursorOnTab(hoverTabIndex_)) {
+            SetTimer(hwnd_, kSplitHoverHideTimer, 200, nullptr);
+            return;
+        }
+        hoverCard_->Hide();
+        if (tabBar_) tabBar_->ResetHover();
     }
 
     void ShowSplitHoverFor(int index) {
@@ -4522,6 +4526,7 @@ public:
             const RECT rect = tabBar_->GetTabScreenRect(index);
             hoverCard_->ShowPage(POINT{rect.left, rect.bottom + 2},
                                  std::move(info));
+            SetTimer(hwnd_, kSplitHoverHideTimer, 200, nullptr);
             return;
         }
         // A fresh snapshot of the tab being looked at (not while the card is
@@ -4559,6 +4564,7 @@ public:
         const RECT tab = tabBar_->GetTabScreenRect(index);
         hoverCard_->Show(POINT{tab.left, tab.bottom + 2}, host.splitLayout,
                          std::move(panes));
+        SetTimer(hwnd_, kSplitHoverHideTimer, 200, nullptr);
     }
 
     void GetBrowserBounds(RECT& rect) const {
@@ -4881,7 +4887,13 @@ private:
                 self->UpdateDownloadIndicator();
             } else if (wParam == kSplitHoverTimer) {
                 KillTimer(hwnd, kSplitHoverTimer);
-                self->ShowSplitHoverFor(self->hoverTabIndex_);
+                // Only if the mouse is still really on that tab.
+                if (self->tabBar_ &&
+                    self->tabBar_->CursorOnTab(self->hoverTabIndex_)) {
+                    self->ShowSplitHoverFor(self->hoverTabIndex_);
+                } else if (self->tabBar_) {
+                    self->tabBar_->ResetHover();
+                }
             } else if (wParam == kSplitHoverHideTimer) {
                 KillTimer(hwnd, kSplitHoverHideTimer);
                 self->MaybeHideSplitHover();
