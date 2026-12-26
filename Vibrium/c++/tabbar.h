@@ -134,6 +134,26 @@ private:
     Group CollapsedGroup(int index) const;
     float MorphProgress(int index) const;
     int hoverChevron_ = -1;
+
+    // Round buttons with a hover animation: the "+", and every x.
+    static constexpr int kNoButton = -1;
+    static constexpr int kPlusButton = -2;
+    static int CloseButton(int tab, int segment) { return tab * 16 + segment; }
+    int ButtonAt(int tab, int segment, int x, int y) const;
+    void SetHotButton(int button);
+    float HoverProgress() const;
+    void PaintCloseHover(HDC hdc, int button, int cx, int cy) const;
+    void PaintPlusHover(HDC hdc, const RECT& plus) const;
+    int CurrentTabWidth() const;
+    void HoldWidth(int width);
+    int heldWidth_ = 0;  // 0 = tabs are free to widen
+    int releaseFrom_ = 0;
+    int releaseTo_ = 0;
+    ULONGLONG releaseStart_ = 0;
+    int hotButton_ = kNoButton;
+    void SetHoverCaption(int button);
+    int hoverCaption_ = -1;  // 0 minimise, 1 maximise, 2 close
+    ULONGLONG hotStart_ = 0;
     void PaintChevron(HDC hdc, int tab, COLORREF color) const;
     void PaintCollapsed(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
                         COLORREF glyph);

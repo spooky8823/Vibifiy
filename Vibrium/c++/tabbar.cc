@@ -35,6 +35,14 @@ namespace {
     constexpr int CLOSE_MIN_WIDTH = 100;  // narrower tabs hide the close button
     constexpr int CHEVRON_SIZE = 18;
     constexpr ULONGLONG MORPH_DURATION = 180;
+    constexpr UINT_PTR HOVER_ANIMATION_TIMER = 2;
+    constexpr ULONGLONG HOVER_DURATION = 260;
+    // After closing tabs the others keep their width until no tab has been
+    // closed or opened for this long, then widen smoothly.
+    constexpr UINT_PTR WIDTH_HOLD_TIMER = 3;
+    constexpr UINT_PTR WIDTH_RELEASE_TIMER = 4;
+    constexpr UINT WIDTH_HOLD_MS = 5000;
+    constexpr ULONGLONG WIDTH_RELEASE_DURATION = 180;
     constexpr UINT_PTR TAB_ANIMATION_TIMER = 1;
     constexpr ULONGLONG TAB_OPEN_DURATION = 190;
     constexpr ULONGLONG TAB_CLOSE_DURATION = 160;
@@ -129,7 +137,7 @@ void DrawFadedTitle(HDC hdc, const std::wstring& text, RECT rect,
 
     const int fade = std::min(30, room);
     const int middle = (rect.top + rect.bottom) / 2;
-    Gdiplus::Rect area(rect.right - fade, middle - 11, fade, 22);
+    Gdiplus::Rect area(rect.right - fade, middle - 13, fade, 26);
     Gdiplus::Graphics g(hdc);
     Gdiplus::LinearGradientBrush brush(
         area, ToColor(background, 0), ToColor(background, 255),
@@ -302,6 +310,8 @@ int TabBar::AddTab(const std::wstring& title) {
     tabs_.back().opening = true;
     tabs_.back().animationStart = GetTickCount64();
     if (hwnd_) SetTimer(hwnd_, TAB_ANIMATION_TIMER, 16, nullptr);
+    // Opening counts as activity: start the five seconds again.
+    if (heldWidth_ > 0) HoldWidth(heldWidth_);
 
     const int index = static_cast<int>(tabs_.size()) - 1;
 
@@ -322,8 +332,16 @@ void TabBar::RemoveTab(int index) {
         return;
     }
 
+    // Note how wide an ordinary tab is now, to keep it that way.
+    int held = heldWidth_;
+    if (held == 0) {
+        const int now = CurrentTabWidth();
+        if (now > 0 && now < TAB_MAX_WIDTH) held = now;  // only a full strip
+    }
+
     hoverTab_ = -1;
     hoverSeg_ = -1;
+    hotButton_ = kNoButton;
     if (closingTab_ == index) closingTab_ = -1;
     else if (closingTab_ > index) --closingTab_;
     FreeSegments(tabs_[index]);
@@ -331,6 +349,11 @@ void TabBar::RemoveTab(int index) {
         DeleteObject(tabs_[index].iconBitmap);
     }
     tabs_.erase(tabs_.begin() + index);
+    if (tabs_.empty()) {
+        heldWidth_ = 0;
+    } else if (held > 0) {
+        HoldWidth(held);
+    }
 
     if (tabs_.empty()) {
         activeTab_ = -1;
@@ -497,7 +520,29 @@ void TabBar::ComputePositions(std::vector<int>& lefts, std::vector<int>& widths,
         client.right, GetBarHeight(), weights.data(), count,
         TAB_START, TAB_GAP, NEW_TAB_SIZE, NEW_TAB_MARGIN,
         CAPTION_BUTTON_WIDTH * CAPTION_BUTTON_COUNT, CAPTION_GAP,
-        TAB_MAX_WIDTH, lefts.data(), widths.data());
+        heldWidth_ > 0 ? heldWidth_ : TAB_MAX_WIDTH,
+        lefts.data(), widths.data());
+}
+
+// Width of a tab of weight 1 in the layout on screen.
+int TabBar::CurrentTabWidth() const {
+    std::vector<int> lefts, widths;
+    int plusLeft = 0;
+    ComputePositions(lefts, widths, plusLeft);
+    int smallest = 0;
+    for (int i = 0; i < static_cast<int>(widths.size()); ++i) {
+        const int one = static_cast<int>(widths[i] / TabWeight(i));
+        if (smallest == 0 || one < smallest) smallest = one;
+    }
+    return smallest;
+}
+
+// Caps tabs at `width` and (re)starts the wait before they may widen.
+void TabBar::HoldWidth(int width) {
+    heldWidth_ = width;
+    if (!hwnd_) return;
+    KillTimer(hwnd_, WIDTH_RELEASE_TIMER);
+    SetTimer(hwnd_, WIDTH_HOLD_TIMER, WIDTH_HOLD_MS, nullptr);
 }
 
 vibrium::tabgeo::Layout TabBar::GetLayout() const {
@@ -673,7 +718,7 @@ TabBar::Group TabBar::CollapsedGroup(int index) const {
     if (!hwnd_ || !IsCollapsed(index) || width < CLOSE_MIN_WIDTH) return group;
 
     HDC hdc = GetDC(hwnd_);
-    HFONT font = CreateFontW(16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+    HFONT font = CreateFontW(18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     HGDIOBJ old = SelectObject(hdc, font);
@@ -722,7 +767,102 @@ bool TabBar::CursorOnTab(int index) const {
     return TabContains(index, cursor.x, cursor.y);
 }
 
+// Which round button (a tab's or section's x, or the "+") the mouse is on.
+// Moving to another one restarts the hover animation.
+void TabBar::SetHotButton(int button) {
+    if (button == hotButton_) return;
+    hotButton_ = button;
+    hotStart_ = GetTickCount64();
+    if (!hwnd_) return;
+    if (button != kNoButton) {
+        SetTimer(hwnd_, HOVER_ANIMATION_TIMER, 16, nullptr);
+    }
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+int TabBar::ButtonAt(int tab, int segment, int x, int y) const {
+    const POINT at{x, y};
+    const RECT plus = GetNewTabRect();
+    if (PtInRect(&plus, at)) return kPlusButton;
+    if (tab < 0) return kNoButton;
+
+    const int H = GetBarHeight();
+    if (IsSplit(tab)) {
+        if (tabs_[tab].collapsed || segment < 0) return kNoButton;
+        const RECT close =
+            SegmentCloseRect(GetSegmentRect(tab, segment), H);
+        return PtInRect(&close, at) ? CloseButton(tab, segment) : kNoButton;
+    }
+    // The same place HandleClick treats as the tab's x.
+    const RECT rect = GetTabRect(tab);
+    const bool roomy = (rect.right - rect.left) >= CLOSE_MIN_WIDTH;
+    if (!roomy && tab != activeTab_) return kNoButton;
+    const int closeX = roomy
+        ? rect.right - (vibrium::tabgeo::Slant(H) + 8) - 9
+        : (rect.left + rect.right) / 2;
+    return (x >= closeX - 10 && x <= closeX + 10 &&
+            y >= H / 2 - 10 && y <= H / 2 + 10)
+        ? CloseButton(tab, 0) : kNoButton;
+}
+
+// 0 -> 1 after the mouse arrives on a button, easing out.
+float TabBar::HoverProgress() const {
+    const float t = std::min(1.0f,
+        static_cast<float>(GetTickCount64() - hotStart_) / HOVER_DURATION);
+    return 1.0f - (1.0f - t) * (1.0f - t);
+}
+
+// A circle that swells and fades in behind an x.
+void TabBar::PaintCloseHover(HDC hdc, int button, int cx, int cy) const {
+    if (hotButton_ != button) return;
+    const float p = HoverProgress();
+    vibrium::DrawHoverCircle(hdc, cx, cy, 10 + static_cast<int>(10 * p),
+                             static_cast<int>(65 * p));
+}
+
+// The "+" fills with a wave spreading from its centre.
+void TabBar::PaintPlusHover(HDC hdc, const RECT& plus) const {
+    if (hotButton_ != kPlusButton) return;
+    // The "+" moves when tabs open: draw only if the mouse is still on it.
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    ScreenToClient(hwnd_, &cursor);
+    if (!PtInRect(&plus, cursor)) return;
+    const float p = HoverProgress();
+    const float w = static_cast<float>(plus.right - plus.left);
+    const float h = static_cast<float>(plus.bottom - plus.top);
+    const float cx = plus.left + w / 2;
+    const float cy = plus.top + h / 2;
+
+    Gdiplus::Graphics g(hdc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    // Keep the wave inside the button's rounded corners.
+    const float d = 14.0f;
+    Gdiplus::GraphicsPath shape;
+    shape.AddArc(static_cast<float>(plus.left), static_cast<float>(plus.top), d, d, 180, 90);
+    shape.AddArc(plus.right - d, static_cast<float>(plus.top), d, d, 270, 90);
+    shape.AddArc(plus.right - d, plus.bottom - d, d, d, 0, 90);
+    shape.AddArc(static_cast<float>(plus.left), plus.bottom - d, d, d, 90, 90);
+    shape.CloseFigure();
+    g.SetClip(&shape);
+
+    const float r = p * w * 0.75f;  // ends just past the corners
+    Gdiplus::SolidBrush fill(
+        Gdiplus::Color(static_cast<BYTE>(55 * p), 255, 255, 255));
+    g.FillEllipse(&fill, cx - r, cy - r, 2 * r, 2 * r);
+    Gdiplus::Pen crest(
+        Gdiplus::Color(static_cast<BYTE>(130 * (1.0f - p)), 255, 255, 255), 2.0f);
+    g.DrawEllipse(&crest, cx - r, cy - r, 2 * r, 2 * r);
+}
+
+void TabBar::SetHoverCaption(int button) {
+    if (button == hoverCaption_) return;
+    hoverCaption_ = button;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
 void TabBar::ResetHover() {
+    SetHotButton(kNoButton);
     hoverTab_ = -1;
     hoverSeg_ = -1;
     hoverChevron_ = -1;
@@ -862,6 +1002,41 @@ LRESULT TabBar::HandleMessage(
     }
 
     case WM_TIMER:
+        if (wParam == WIDTH_HOLD_TIMER) {
+            KillTimer(hwnd_, WIDTH_HOLD_TIMER);
+            if (heldWidth_ > 0) {
+                // Find the width the tabs would have if nothing held them.
+                const int from = heldWidth_;
+                heldWidth_ = 0;
+                releaseTo_ = CurrentTabWidth();
+                releaseFrom_ = heldWidth_ = from;
+                releaseStart_ = GetTickCount64();
+                SetTimer(hwnd_, WIDTH_RELEASE_TIMER, 16, nullptr);
+            }
+            return 0;
+        }
+        if (wParam == WIDTH_RELEASE_TIMER) {
+            const float t = std::min(1.0f,
+                static_cast<float>(GetTickCount64() - releaseStart_) /
+                    WIDTH_RELEASE_DURATION);
+            const float eased = 1.0f - (1.0f - t) * (1.0f - t);
+            heldWidth_ = releaseFrom_ +
+                static_cast<int>((releaseTo_ - releaseFrom_) * eased);
+            if (t >= 1.0f || releaseTo_ <= releaseFrom_) {
+                heldWidth_ = 0;
+                KillTimer(hwnd_, WIDTH_RELEASE_TIMER);
+            }
+            InvalidateRect(hwnd_, nullptr, TRUE);
+            return 0;
+        }
+        if (wParam == HOVER_ANIMATION_TIMER) {
+            InvalidateRect(hwnd_, nullptr, TRUE);
+            if (hotButton_ == kNoButton ||
+                GetTickCount64() - hotStart_ >= HOVER_DURATION) {
+                KillTimer(hwnd_, HOVER_ANIMATION_TIMER);
+            }
+            return 0;
+        }
         if (wParam == TAB_ANIMATION_TIMER) {
             const ULONGLONG now = GetTickCount64();
             int finishedClose = -1;
@@ -930,6 +1105,13 @@ LRESULT TabBar::HandleMessage(
             const RECT r = ChevronRect(hovered);
             if (PtInRect(&r, POINT{mx, my})) chevron = hovered;
         }
+        SetHotButton(ButtonAt(hovered, hoveredSeg, mx, my));
+        RECT bar{};
+        GetClientRect(hwnd_, &bar);
+        const int captionLeft =
+            bar.right - CAPTION_BUTTON_WIDTH * CAPTION_BUTTON_COUNT;
+        SetHoverCaption(mx >= captionLeft && mx < bar.right
+            ? (mx - captionLeft) / CAPTION_BUTTON_WIDTH : -1);
         const bool segChanged =
             hoveredSeg != hoverSeg_ || chevron != hoverChevron_;
         hoverChevron_ = chevron;
@@ -944,6 +1126,8 @@ LRESULT TabBar::HandleMessage(
 
     case WM_MOUSELEAVE:
         trackingMouse_ = false;
+        SetHotButton(kNoButton);
+        SetHoverCaption(-1);
         if (hoverSeg_ != -1 || hoverChevron_ != -1) {
             hoverSeg_ = -1;
             hoverChevron_ = -1;
@@ -1109,7 +1293,7 @@ void TabBar::Paint(HDC hdc) {
     // Text, close glyphs and caption buttons use plain GDI on top.
     SetBkMode(hdc, TRANSPARENT);
     HFONT font = CreateFontW(
-        16, 0, 0, 0, FW_SEMIBOLD,
+        18, 0, 0, 0, FW_SEMIBOLD,
         FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
@@ -1226,6 +1410,7 @@ void TabBar::Paint(HDC hdc) {
         }
 
         if (showClose) {
+            PaintCloseHover(hdc, CloseButton(i, 0), closeX, midY);
             HPEN closePen = CreatePen(PS_SOLID, 1, glyph);
             HPEN oldClosePen = static_cast<HPEN>(SelectObject(hdc, closePen));
             MoveToEx(hdc, closeX - 4, midY - 4, nullptr);
@@ -1238,6 +1423,7 @@ void TabBar::Paint(HDC hdc) {
     }
 
     // "+" glyph drawn as two strokes so it stays crisp and centred.
+    PaintPlusHover(hdc, plus);
     {
         const int cx = (plus.left + plus.right) / 2;
         const int cy = (plus.top + plus.bottom) / 2;
@@ -1257,7 +1443,22 @@ void TabBar::Paint(HDC hdc) {
     for (int button = 0; button < CAPTION_BUTTON_COUNT; ++button) {
         const int centerX = captionStart +
             button * CAPTION_BUTTON_WIDTH + CAPTION_BUTTON_WIDTH / 2;
-        HPEN glyphPen = CreatePen(PS_SOLID, 1, glyph);
+        // Square fill under the pointed-at button: red for close.
+        const bool hot = hoverCaption_ == button;
+        const bool close = button == CAPTION_BUTTON_COUNT - 1;
+        if (hot) {
+            const RECT cell{centerX - CAPTION_BUTTON_WIDTH / 2, 0,
+                            centerX + CAPTION_BUTTON_WIDTH / 2, H - 2};
+            HBRUSH brush = CreateSolidBrush(close
+                ? RGB(232, 17, 35)
+                : BlendColor(GetPixel(hdc, cell.left + 1, cell.top + 1),
+                             RGB(255, 255, 255), 16));
+            FillRect(hdc, &cell, brush);
+            DeleteObject(brush);
+        }
+
+        HPEN glyphPen = CreatePen(PS_SOLID, 1,
+                                  hot && close ? RGB(255, 255, 255) : glyph);
         HGDIOBJ oldGlyphPen = SelectObject(hdc, glyphPen);
         HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
 
@@ -1298,7 +1499,7 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
     const int count = static_cast<int>(segments.size());
 
     HFONT font = CreateFontW(
-        15, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        17, 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
         DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     HGDIOBJ oldFont = SelectObject(hdc, font);
@@ -1384,6 +1585,7 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
             // Close (x).
             const int cx = (closeRect.left + closeRect.right) / 2;
             const int cy = (closeRect.top + closeRect.bottom) / 2;
+            PaintCloseHover(hdc, CloseButton(tab, k), cx, cy);
             HPEN pen = CreatePen(PS_SOLID, 1, glyph);
             HGDIOBJ oldPen = SelectObject(hdc, pen);
             MoveToEx(hdc, cx - 4, cy - 4, nullptr);
@@ -1429,6 +1631,7 @@ void TabBar::HandleClick(int x, int y) {
         CAPTION_BUTTON_WIDTH * CAPTION_BUTTON_COUNT;
     if (x >= captionStart) {
         const int button = (x - captionStart) / CAPTION_BUTTON_WIDTH;
+        SetHoverCaption(-1);  // the window may move from under the mouse
         if (button == 0) {
             SendMessageW(parent_, WM_SYSCOMMAND, SC_MINIMIZE, 0);
         } else if (button == 1) {
