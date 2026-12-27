@@ -95,6 +95,13 @@ public:
     // icon in the accent colour while a split layout is on.
     void SetOnSplit(SettingsCallback callback);
     void SetSplitActive(bool active);
+    // The bookmark icon inside the address pill. The callback gets the screen
+    // point to open the edit box at.
+    using SettingsAnchorCallback = std::function<void(POINT)>;
+    void SetOnBookmark(SettingsAnchorCallback callback) {
+        onBookmark_ = std::move(callback);
+    }
+    void SetBookmarkState(bool bookmarkable, bool bookmarked);
     POINT SplitAnchorScreen() const;
 
     // Turns what the user typed into a page address: a web address is
@@ -200,4 +207,8 @@ private:
     SettingsCallback onDownloadIndicator_;
     SettingsCallback onSplit_;
     bool splitActive_ = false;
+
+    SettingsAnchorCallback onBookmark_;
+    bool bookmarkable_ = false;
+    bool bookmarked_ = false;
 };

@@ -53,6 +53,7 @@
 #include "profile_picker.h"
 #include "profile_storage.h"
 #include "tabbar.h"
+#include "bookmarks.h"
 #include "searchengine.h"
 #include "split_chooser.h"
 #include "split_corner.h"
@@ -1241,6 +1242,26 @@ public:
         tabBar_->SetOnNewTab(
             [this]() {
                 CreateNewTab();
+            });
+
+        searchBar_->SetOnBookmark([this](POINT at) {
+            TabRecord* tab = GetActiveTab();
+            if (!tab) return;
+            vibrium::Bookmark page{tab->url, tab->title};
+            if (const auto* saved = vibrium::BookmarkStore::Get().Find(
+                    tab->containerId, tab->url)) {
+                page = *saved;
+            }
+            EditBookmark(tab->containerId, page, at);
+        });
+
+        bookmarkBar_ = std::make_unique<vibrium::BookmarkBar>();
+        bookmarkBar_->Create(
+            hwnd_,
+            [this](const std::wstring& url) { NavigateActiveTab(url); },
+            [this](const vibrium::Bookmark& item, POINT at) {
+                TabRecord* tab = GetActiveTab();
+                if (tab) EditBookmark(tab->containerId, item, at);
             });
 
         searchBar_->SetOnNavigate(
@@ -2716,7 +2737,45 @@ public:
     }
 }
 
+    // `context` is taken by value: the tabs can change while the box is open.
+    void EditBookmark(std::string context, vibrium::Bookmark page, POINT at) {
+        auto& store = vibrium::BookmarkStore::Get();
+        const std::wstring oldUrl = page.url;
+        const bool existing = store.Find(context, oldUrl) != nullptr;
+        const auto answer =
+            vibrium::PromptForBookmark(hwnd_, at, existing, &page);
+        if (answer == vibrium::BookmarkEdit::kDone) {
+            store.Put(context, oldUrl, page);
+        } else if (answer == vibrium::BookmarkEdit::kRemove) {
+            store.Erase(context, oldUrl);
+        }
+        UpdateBookmarks();
+    }
+
+    // Shows the icon and bar of the active tab's own isolation context.
+    void UpdateBookmarks() {
+        TabRecord* tab = GetActiveTab();
+        auto& store = vibrium::BookmarkStore::Get();
+        const bool web = tab && !tab->internalPage &&
+            HistoryStore::ShouldRecord(tab->url);
+        if (searchBar_) {
+            searchBar_->SetBookmarkState(
+                web, web && store.Find(tab->containerId, tab->url));
+        }
+        if (!bookmarkBar_) return;
+        const bool was = !bookmarkBar_->Empty();
+        bookmarkBar_->SetItems(tab ? store.List(tab->containerId)
+                                   : std::vector<vibrium::Bookmark>());
+        if (was == bookmarkBar_->Empty()) ResizeUI();  // shown or hidden
+    }
+
+    int BookmarkBarHeight() const {
+        return bookmarkBar_ && !bookmarkBar_->Empty()
+            ? vibrium::BookmarkBar::kHeight : 0;
+    }
+
     void UpdateAddressBar() {
+        UpdateBookmarks();
         TabRecord* tab = GetActiveTab();
 
         // A pane that still shows the chooser has no address.
@@ -3164,6 +3223,14 @@ public:
             searchBar_->Resize(
                 0, searchBarTop_,
                 width, kSearchBarHeight);
+        }
+
+        if (bookmarkBar_) {
+            const int barHeight = videoFullscreen_ ? 0 : BookmarkBarHeight();
+            MoveWindow(bookmarkBar_->Handle(), 0,
+                       searchBarTop_ + kSearchBarHeight, width, barHeight, TRUE);
+            ShowWindow(bookmarkBar_->Handle(),
+                       barHeight > 0 ? SW_SHOWNA : SW_HIDE);
         }
 
         if (splitPicker_) splitPicker_->Hide();
@@ -4579,7 +4646,7 @@ public:
         constexpr int kPageTopGap = 3;
         const int top = videoFullscreen_
             ? 0
-            : searchBarTop_ + kSearchBarHeight;
+            : searchBarTop_ + kSearchBarHeight + BookmarkBarHeight();
         rect.left = videoFullscreen_ ? 0 : pageInset;
         rect.top = videoFullscreen_ ? 0 : top + pageInset + kPageTopGap;
         const int availableRight =
@@ -5124,6 +5191,7 @@ private:
 
     std::unique_ptr<TabBar> tabBar_;
     std::unique_ptr<SearchEngine> searchBar_;
+    std::unique_ptr<vibrium::BookmarkBar> bookmarkBar_;
     // Client-area Y of the address bar window; recomputed in ResizeUI().
     int searchBarTop_ = kSearchBarTop;
     std::unique_ptr<SettingsPage> settingsPage_;
@@ -5749,6 +5817,7 @@ int WINAPI wWinMain(
     // Isolated containers live in folders under the profile (CEF's root cache
     // path). Finish any pending deletions before CEF can lock their files.
     vibrium::IsolatedContainers::Get().Initialize(profileStorage.Root());
+    vibrium::BookmarkStore::Get().Initialize(profileStorage.App() / "bookmarks");
     vibrium::FaviconCache::Get().Init(profileStorage.Root());
     std::string initialContainer = profileStorage.ReadSelectedContainer();
     if (!vibrium::IsolatedContainers::Get().Find(initialContainer))

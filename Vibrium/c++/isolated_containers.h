@@ -277,6 +277,9 @@ class IsolatedContainers {
 
     std::error_code ec;
     std::filesystem::remove(AvatarPath(id), ec);
+    // Its bookmarks go with it.
+    std::filesystem::remove(
+        ProfileStorage(profileDir_).App() / "bookmarks" / (id + ".tsv"), ec);
     std::filesystem::remove_all(DataPath(id), ec);
     if (ec || std::filesystem::exists(DataPath(id), ec)) {
       std::ofstream list(DeletedListPath(), std::ios::app | std::ios::binary);

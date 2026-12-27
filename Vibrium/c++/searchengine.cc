@@ -41,7 +41,9 @@ constexpr int kNavigationWidth = 154;
 // the URL text starts after it.
 constexpr int kIconCenterX = kNavigationWidth + 21;
 constexpr int kEditLeftInset = 38; // URL starts 38px inside the address pill
-constexpr int kEditLeft = kNavigationWidth + kEditLeftInset;
+constexpr int kBookmarkRoom = 28;
+constexpr int kBookmarkCenterX = kIconCenterX + 27;
+constexpr int kEditLeft = kNavigationWidth + kEditLeftInset + kBookmarkRoom;
 constexpr COLORREF kSecureColor = RGB(125, 205, 145);
 constexpr COLORREF kNotSecureColor = RGB(245, 180, 60);
 constexpr COLORREF kNeutralIconColor = RGB(170, 170, 178);
@@ -327,6 +329,13 @@ void SearchEngine::SetText(const std::wstring& text) {
         security_ = state;
         if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
     }
+}
+
+void SearchEngine::SetBookmarkState(bool bookmarkable, bool bookmarked) {
+    if (bookmarkable == bookmarkable_ && bookmarked == bookmarked_) return;
+    bookmarkable_ = bookmarkable;
+    bookmarked_ = bookmarked;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
@@ -839,6 +848,19 @@ void SearchEngine::Paint(HDC hdc) {
 
     // Secure / not secure indicator inside the pill, left of the URL.
     DrawSecurityIcon(hdc, kIconCenterX, client.bottom / 2);
+    if (bookmarkable_) {
+        if (!vibrium::DrawTintedIcon(hdc,
+                bookmarked_ ? L"bookmarked.png" : L"bookmark.png",
+                RGB(235, 235, 240), kBookmarkCenterX, client.bottom / 2, 18)) {
+            // Icon file missing: a plain star keeps the button usable.
+            RECT star{kBookmarkCenterX - 10, 0, kBookmarkCenterX + 10,
+                      client.bottom};
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, RGB(235, 235, 240));
+            DrawTextW(hdc, bookmarked_ ? L"\u2605" : L"\u2606", -1, &star,
+                      DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        }
+    }
 
     // Circular hover highlight behind each button (fades in and out).
     vibrium::EnsureGdiplus();
@@ -1419,6 +1441,14 @@ LRESULT CALLBACK SearchEngine::WindowProc(
     case WM_LBUTTONDOWN: {
         const int x = static_cast<short>(LOWORD(lParam));
         const int y = static_cast<short>(HIWORD(lParam));
+
+        if (self->bookmarkable_ && self->onBookmark_ &&
+            x >= kBookmarkCenterX - 13 && x <= kBookmarkCenterX + 13) {
+            POINT at{kBookmarkCenterX - 20, self->height_};
+            ClientToScreen(hwnd, &at);
+            self->onBookmark_(at);
+            return 0;
+        }
 
         if (self->PointInChip(x, y)) {
             self->ShowChipMenu();
