@@ -200,14 +200,14 @@ inline void Text(HDC dc, const std::wstring& text, RECT r, COLORREF color,
 struct Window {
   HWND hwnd = nullptr;
   HFONT font = Font(15);
-  HFONT small = Font(13);
+  HFONT small_font = Font(13);
   HBRUSH back = CreateSolidBrush(Tint(14));
   HBRUSH field = CreateSolidBrush(Tint(26));
   int command = 0;
 
   ~Window() {
     DeleteObject(font);
-    DeleteObject(small);
+    DeleteObject(small_font);
     DeleteObject(back);
     DeleteObject(field);
   }
@@ -268,7 +268,7 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam,
           HGDIOBJ old = SelectObject(item->hDC, w->font);
           Text(item->hDC, b.title.empty() ? b.url : b.title,
                RECT{r.left, r.top + 2, r.right, r.top + 23}, kWhite);
-          SelectObject(item->hDC, w->small);
+          SelectObject(item->hDC, w->small_font);
           Text(item->hDC, b.url,
                RECT{r.left, r.top + 21, r.right, r.bottom - 1}, kDim);
           SelectObject(item->hDC, old);
