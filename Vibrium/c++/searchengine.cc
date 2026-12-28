@@ -42,8 +42,7 @@ constexpr int kNavigationWidth = 154;
 constexpr int kIconCenterX = kNavigationWidth + 21;
 constexpr int kEditLeftInset = 38; // URL starts 38px inside the address pill
 constexpr int kBookmarkRoom = 28;
-constexpr int kBookmarkCenterX = kIconCenterX + 27;
-constexpr int kEditLeft = kNavigationWidth + kEditLeftInset + kBookmarkRoom;
+constexpr int kEditLeft = kNavigationWidth + kEditLeftInset;
 constexpr COLORREF kSecureColor = RGB(125, 205, 145);
 constexpr COLORREF kNotSecureColor = RGB(245, 180, 60);
 constexpr COLORREF kNeutralIconColor = RGB(170, 170, 178);
@@ -254,7 +253,8 @@ void SearchEngine::LayoutControls() {
     const int addressRight = std::max(kEditLeft + 50,
         width_ - kGearAreaWidth - kOuterPadding - RightReserve());
     const int editWidth = std::max(
-        50, addressRight - kEditLeft - kEditRightPadding);
+        50, addressRight - kEditLeft - kEditRightPadding -
+                (bookmarkable_ ? kBookmarkRoom : 0));
 
     // A single-line EDIT draws its text at the top of its client area, so make
     // the control exactly one text line tall and centre it vertically inside
@@ -331,10 +331,18 @@ void SearchEngine::SetText(const std::wstring& text) {
     }
 }
 
+int SearchEngine::BookmarkCenterX() const {
+    const int addressRight = std::max(kEditLeft + 50,
+        width_ - kGearAreaWidth - kOuterPadding - RightReserve());
+    return addressRight - 22;
+}
+
 void SearchEngine::SetBookmarkState(bool bookmarkable, bool bookmarked) {
     if (bookmarkable == bookmarkable_ && bookmarked == bookmarked_) return;
+    const bool room = bookmarkable != bookmarkable_;
     bookmarkable_ = bookmarkable;
     bookmarked_ = bookmarked;
+    if (room) LayoutControls();  // the URL gives up / takes back the space
     if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -849,12 +857,12 @@ void SearchEngine::Paint(HDC hdc) {
     // Secure / not secure indicator inside the pill, left of the URL.
     DrawSecurityIcon(hdc, kIconCenterX, client.bottom / 2);
     if (bookmarkable_) {
+        const int starX = BookmarkCenterX();
         if (!vibrium::DrawTintedIcon(hdc,
                 bookmarked_ ? L"bookmarked.png" : L"bookmark.png",
-                RGB(235, 235, 240), kBookmarkCenterX, client.bottom / 2, 18)) {
+                RGB(235, 235, 240), starX, client.bottom / 2, 18)) {
             // Icon file missing: a plain star keeps the button usable.
-            RECT star{kBookmarkCenterX - 10, 0, kBookmarkCenterX + 10,
-                      client.bottom};
+            RECT star{starX - 10, 0, starX + 10, client.bottom};
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, RGB(235, 235, 240));
             DrawTextW(hdc, bookmarked_ ? L"\u2605" : L"\u2606", -1, &star,
@@ -1443,8 +1451,10 @@ LRESULT CALLBACK SearchEngine::WindowProc(
         const int y = static_cast<short>(HIWORD(lParam));
 
         if (self->bookmarkable_ && self->onBookmark_ &&
-            x >= kBookmarkCenterX - 13 && x <= kBookmarkCenterX + 13) {
-            POINT at{kBookmarkCenterX - 20, self->height_};
+            x >= self->BookmarkCenterX() - 13 &&
+            x <= self->BookmarkCenterX() + 13) {
+            // The box hangs below the icon, right edges roughly lined up.
+            POINT at{self->BookmarkCenterX() - 320, self->height_};
             ClientToScreen(hwnd, &at);
             self->onBookmark_(at);
             return 0;

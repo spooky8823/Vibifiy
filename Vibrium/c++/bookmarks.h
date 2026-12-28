@@ -5,16 +5,14 @@
 
 #include <windows.h>
 #include <windowsx.h>
+#include <dwmapi.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <map>
 #include <string>
 #include <vector>
-
-#include "name_prompt.h"
 
 namespace vibrium {
 
@@ -52,8 +50,8 @@ inline std::wstring Clean(std::wstring text) {
 
 }  // namespace bookmark_internal
 
-// Each context ("" = the profile's own, otherwise a container id) has its own
-// file, so one never sees another's bookmarks.
+// One list, shown in every isolation. A bookmark is only a link: the page
+// opens in whichever isolation is chosen at the time.
 class BookmarkStore {
  public:
   static BookmarkStore& Get() {
@@ -63,130 +61,313 @@ class BookmarkStore {
 
   void Initialize(const std::filesystem::path& folder) {
     folder_ = folder;
-    lists_.clear();
-  }
-
-  const std::vector<Bookmark>& List(const std::string& context) {
-    auto found = lists_.find(context);
-    if (found != lists_.end()) return found->second;
-    std::vector<Bookmark>& list = lists_[context];
-    std::ifstream in(File(context), std::ios::binary);
-    std::string line;
-    while (std::getline(in, line)) {
-      const size_t tab = line.find('\t');
-      if (tab == std::string::npos || tab == 0) continue;
-      list.push_back({bookmark_internal::FromUtf8(line.substr(0, tab)),
-                      bookmark_internal::FromUtf8(line.substr(tab + 1))});
+    list_.clear();
+    Read(File(), false);
+    // Lists an earlier build kept per isolation are merged into the one list.
+    std::vector<std::filesystem::path> old;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(folder_, ec), end;
+         !ec && it != end; it.increment(ec)) {
+      if (it->path().extension() == L".tsv" &&
+          it->path().filename() != L"default.tsv") {
+        old.push_back(it->path());
+      }
     }
-    return list;
+    if (old.empty()) return;
+    for (const auto& file : old) Read(file, true);
+    if (!Save()) return;
+    for (const auto& file : old) std::filesystem::remove(file, ec);
   }
 
-  const Bookmark* Find(const std::string& context, const std::wstring& url) {
-    for (const Bookmark& b : List(context)) {
+  const std::vector<Bookmark>& List() const { return list_; }
+
+  const Bookmark* Find(const std::wstring& url) const {
+    for (const Bookmark& b : list_) {
       if (b.url == url) return &b;
     }
     return nullptr;
   }
 
   // Replaces the bookmark for `oldUrl` in place, or adds one at the end.
-  void Put(const std::string& context, const std::wstring& oldUrl,
-           Bookmark bookmark) {
-    List(context);
-    std::vector<Bookmark>& list = lists_[context];
+  void Put(const std::wstring& oldUrl, Bookmark bookmark) {
     bookmark.url = bookmark_internal::Clean(bookmark.url);
     bookmark.title = bookmark_internal::Clean(bookmark.title);
-    auto at = std::find_if(list.begin(), list.end(),
+    auto at = std::find_if(list_.begin(), list_.end(),
         [&](const Bookmark& b) { return b.url == oldUrl; });
-    size_t index = at - list.begin();
-    if (at == list.end()) list.push_back(bookmark);
+    size_t index = at - list_.begin();
+    if (at == list_.end()) list_.push_back(bookmark);
     else *at = bookmark;
     // An edit may now match another entry: keep only this one.
-    for (size_t i = list.size(); i-- > 0;) {
-      if (i != index && list[i].url == bookmark.url) {
-        list.erase(list.begin() + i);
+    for (size_t i = list_.size(); i-- > 0;) {
+      if (i != index && list_[i].url == bookmark.url) {
+        list_.erase(list_.begin() + i);
         if (i < index) --index;
       }
     }
-    Save(context);
+    Save();
   }
 
-  void Erase(const std::string& context, const std::wstring& url) {
-    List(context);
-    std::vector<Bookmark>& list = lists_[context];
-    list.erase(std::remove_if(list.begin(), list.end(),
-        [&](const Bookmark& b) { return b.url == url; }), list.end());
-    Save(context);
+  void Erase(const std::wstring& url) {
+    list_.erase(std::remove_if(list_.begin(), list_.end(),
+        [&](const Bookmark& b) { return b.url == url; }), list_.end());
+    Save();
   }
 
  private:
-  std::filesystem::path File(const std::string& context) const {
-    return folder_ / ((context.empty() ? std::string("default") : context) +
-                      ".tsv");
+  std::filesystem::path File() const { return folder_ / "default.tsv"; }
+
+  void Read(const std::filesystem::path& file, bool skipKnown) {
+    std::ifstream in(file, std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+      const size_t tab = line.find('\t');
+      if (tab == std::string::npos || tab == 0) continue;
+      Bookmark b{bookmark_internal::FromUtf8(line.substr(0, tab)),
+                 bookmark_internal::FromUtf8(line.substr(tab + 1))};
+      if (!skipKnown || !Find(b.url)) list_.push_back(b);
+    }
   }
 
-  void Save(const std::string& context) {
-    if (folder_.empty()) return;
+  bool Save() {
+    if (folder_.empty()) return false;
     std::error_code ec;
     std::filesystem::create_directories(folder_, ec);
-    std::filesystem::path temp = File(context);
+    std::filesystem::path temp = File();
     temp += L".tmp";
     {
       std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-      for (const Bookmark& b : lists_[context]) {
+      for (const Bookmark& b : list_) {
         out << bookmark_internal::ToUtf8(b.url) << '\t'
             << bookmark_internal::ToUtf8(b.title) << '\n';
       }
-      if (!out) return;  // keep the old file
+      if (!out) return false;  // keep the old file
     }
-    MoveFileExW(temp.c_str(), File(context).c_str(), MOVEFILE_REPLACE_EXISTING);
+    return MoveFileExW(temp.c_str(), File().c_str(),
+                       MOVEFILE_REPLACE_EXISTING) != 0;
   }
 
   std::filesystem::path folder_;
-  std::map<std::string, std::vector<Bookmark>> lists_;
+  std::vector<Bookmark> list_;
 };
 
-// ---- the box with the name and link ----
-
-enum class BookmarkEdit { kCancel, kDone, kRemove };
+// ---- look shared by the popup, the manager and the bar ----
 
 namespace bookmark_internal {
 
-struct PromptState {
-  HBRUSH back = nullptr;
-  HBRUSH field = nullptr;
+// Set from the browser's theme before anything is shown.
+inline COLORREF& Accent() {
+  static COLORREF accent = RGB(124, 58, 237);
+  return accent;
+}
+
+// A dark background tinted with the accent; `percent` of accent.
+inline COLORREF Tint(int percent) {
+  const COLORREF a = Accent();
+  auto mix = [percent](int c) { return (c * percent + 18 * (100 - percent)) / 100; };
+  return RGB(mix(GetRValue(a)), mix(GetGValue(a)), mix(GetBValue(a)));
+}
+
+constexpr COLORREF kWhite = RGB(245, 245, 247);
+constexpr COLORREF kDim = RGB(165, 160, 185);
+constexpr int kList = 200;
+
+inline HFONT Font(int size, int weight = FW_NORMAL) {
+  return CreateFontW(-size, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+}
+
+inline void Rounded(HDC dc, const RECT& r, COLORREF fill, int radius) {
+  HBRUSH brush = CreateSolidBrush(fill);
+  HPEN pen = CreatePen(PS_SOLID, 1, fill);
+  HGDIOBJ oldBrush = SelectObject(dc, brush);
+  HGDIOBJ oldPen = SelectObject(dc, pen);
+  RoundRect(dc, r.left, r.top, r.right, r.bottom, radius, radius);
+  SelectObject(dc, oldBrush);
+  SelectObject(dc, oldPen);
+  DeleteObject(brush);
+  DeleteObject(pen);
+}
+
+inline void Text(HDC dc, const std::wstring& text, RECT r, COLORREF color,
+                 UINT flags = 0) {
+  SetBkMode(dc, TRANSPARENT);
+  SetTextColor(dc, color);
+  DrawTextW(dc, text.c_str(), -1, &r,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | flags);
+}
+
+struct Window {
+  HWND hwnd = nullptr;
+  HFONT font = Font(15);
+  HFONT small = Font(13);
+  HBRUSH back = CreateSolidBrush(Tint(14));
+  HBRUSH field = CreateSolidBrush(Tint(26));
   int command = 0;
+
+  ~Window() {
+    DeleteObject(font);
+    DeleteObject(small);
+    DeleteObject(back);
+    DeleteObject(field);
+  }
+
+  HWND Add(const wchar_t* type, const wchar_t* text, DWORD style, int x, int y,
+           int w, int h, int id) {
+    HWND c = CreateWindowExW(0, type, text, WS_CHILD | WS_VISIBLE | style, x, y,
+        w, h, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+        GetModuleHandleW(nullptr), nullptr);
+    SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    return c;
+  }
+  void Button(const wchar_t* text, int x, int y, int w, int id) {
+    Add(L"BUTTON", text, WS_TABSTOP | BS_OWNERDRAW, x, y, w, 32, id);
+  }
 };
 
-inline LRESULT CALLBACK PromptProc(HWND hwnd, UINT message, WPARAM wParam,
+inline const std::vector<Bookmark>& ListItems() {
+  return BookmarkStore::Get().List();
+}
+
+inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam,
                                    LPARAM lParam) {
-  using namespace name_prompt_internal;
-  auto* state =
-      reinterpret_cast<PromptState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-  if (state) {
+  auto* w = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (w) {
     HDC dc = reinterpret_cast<HDC>(wParam);
     switch (message) {
       case WM_ERASEBKGND: {
         RECT r{};
         GetClientRect(hwnd, &r);
-        FillRect(dc, &r, state->back);
+        FillRect(dc, &r, w->back);
         return 1;
       }
       case WM_CTLCOLOREDIT:
-      case WM_CTLCOLORSTATIC: {
-        const bool edit = message == WM_CTLCOLOREDIT;
-        SetTextColor(dc, kText);
-        SetBkColor(dc, edit ? kEditBackground : kBackground);
-        return reinterpret_cast<LRESULT>(edit ? state->field : state->back);
+      case WM_CTLCOLORSTATIC:
+      case WM_CTLCOLORLISTBOX: {
+        const bool raised = message != WM_CTLCOLORSTATIC;
+        SetTextColor(dc, kWhite);
+        SetBkColor(dc, Tint(raised ? 26 : 14));
+        return reinterpret_cast<LRESULT>(raised ? w->field : w->back);
+      }
+      case WM_MEASUREITEM:
+        reinterpret_cast<MEASUREITEMSTRUCT*>(lParam)->itemHeight = 46;
+        return TRUE;
+      case WM_DRAWITEM: {
+        auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+        RECT r = item->rcItem;
+        if (item->CtlID == kList) {
+          const bool picked = (item->itemState & ODS_SELECTED) != 0;
+          FillRect(item->hDC, &r, w->field);
+          const auto& list = ListItems();
+          if (item->itemID >= list.size()) return TRUE;
+          const Bookmark& b = list[item->itemID];
+          InflateRect(&r, -4, -2);
+          if (picked) Rounded(item->hDC, r, Tint(55), 10);
+          r.left += 12;
+          r.right -= 12;
+          HGDIOBJ old = SelectObject(item->hDC, w->font);
+          Text(item->hDC, b.title.empty() ? b.url : b.title,
+               RECT{r.left, r.top + 2, r.right, r.top + 23}, kWhite);
+          SelectObject(item->hDC, w->small);
+          Text(item->hDC, b.url,
+               RECT{r.left, r.top + 21, r.right, r.bottom - 1}, kDim);
+          SelectObject(item->hDC, old);
+        } else {
+          FillRect(item->hDC, &r, w->back);
+          COLORREF fill = item->CtlID == IDOK ? Accent() : Tint(32);
+          if (item->itemState & ODS_SELECTED) fill = Tint(55);
+          Rounded(item->hDC, r, fill, 12);
+          wchar_t label[32] = L"";
+          GetWindowTextW(item->hwndItem, label, 32);
+          HGDIOBJ old = SelectObject(item->hDC, w->font);
+          Text(item->hDC, label, r, kWhite, DT_CENTER);
+          SelectObject(item->hDC, old);
+        }
+        return TRUE;
       }
       case WM_COMMAND:
-        if (HIWORD(wParam) == BN_CLICKED) state->command = LOWORD(wParam);
+        if (LOWORD(wParam) == kList) {
+          if (HIWORD(wParam) == LBN_DBLCLK) w->command = IDOK;
+        } else if (HIWORD(wParam) == BN_CLICKED) {
+          w->command = LOWORD(wParam);
+        }
         return 0;
+      case WM_NCHITTEST: {
+        const LRESULT hit = DefWindowProcW(hwnd, message, wParam, lParam);
+        return hit == HTCLIENT ? HTCAPTION : hit;  // drag by the background
+      }
       case WM_CLOSE:
-        state->command = IDCANCEL;
+        w->command = IDCANCEL;
         return 0;
     }
   }
   return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+// A borderless, rounded window in the browser's colours.
+inline bool Open(Window& w, HWND owner, int x, int y, int width, int height) {
+  static bool registered = false;
+  if (!registered) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"VibriumBookmarkWindow";
+    registered = RegisterClassExW(&wc) != 0;
+  }
+  // Keep the whole window on the monitor it opens on.
+  MONITORINFO monitor{sizeof(monitor)};
+  if (GetMonitorInfoW(MonitorFromPoint(POINT{x, y}, MONITOR_DEFAULTTONEAREST),
+                      &monitor)) {
+    x = std::max<int>(monitor.rcWork.left,
+                      std::min<int>(x, monitor.rcWork.right - width));
+    y = std::max<int>(monitor.rcWork.top,
+                      std::min<int>(y, monitor.rcWork.bottom - height));
+  }
+  w.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"VibriumBookmarkWindow", L"",
+      WS_POPUP, x, y, width, height, owner, nullptr, GetModuleHandleW(nullptr),
+      nullptr);
+  if (!w.hwnd) return false;
+  SetWindowLongPtrW(w.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&w));
+  const DWORD round = 2;  // DWMWA_WINDOW_CORNER_PREFERENCE: rounded
+  DwmSetWindowAttribute(w.hwnd, 33, &round, sizeof(round));
+  return true;
+}
+
+// Waits for a button, Enter (IDOK) or Esc (IDCANCEL).
+inline int Wait(Window& w) {
+  w.command = 0;
+  MSG msg;
+  while (!w.command) {
+    const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
+    if (got <= 0) {
+      if (got == 0) PostQuitMessage(static_cast<int>(msg.wParam));
+      return IDCANCEL;
+    }
+    if (msg.message == WM_KEYDOWN && IsChild(w.hwnd, msg.hwnd) &&
+        (msg.wParam == VK_RETURN || msg.wParam == VK_ESCAPE)) {
+      return msg.wParam == VK_RETURN ? IDOK : IDCANCEL;
+    }
+    if (!IsDialogMessageW(w.hwnd, &msg)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+  return w.command;
+}
+
+inline void Show(Window& w, HWND owner, HWND focus) {
+  EnableWindow(owner, FALSE);
+  ShowWindow(w.hwnd, SW_SHOW);
+  SetForegroundWindow(w.hwnd);
+  SetFocus(focus);
+}
+
+inline void Close(Window& w, HWND owner) {
+  EnableWindow(owner, TRUE);
+  DestroyWindow(w.hwnd);
+  SetForegroundWindow(owner);
 }
 
 inline std::wstring TextOf(HWND control) {
@@ -197,96 +378,105 @@ inline std::wstring TextOf(HWND control) {
 
 }  // namespace bookmark_internal
 
-// Opens under `anchor` (screen point) with both fields filled in. A nested
-// message loop, like the name prompt.
+// ---- the box with the name and link ----
+
+enum class BookmarkEdit { kCancel, kDone, kRemove, kManage };
+
+// Opens under `anchor` (screen point) with both fields filled in.
 inline BookmarkEdit PromptForBookmark(HWND owner, POINT anchor, bool existing,
-                                      Bookmark* bookmark) {
+                                      Bookmark* bookmark,
+                                      bool offerManager = true) {
   using namespace bookmark_internal;
-  static bool registered = false;
-  if (!registered) {
-    WNDCLASSEXW wc{};
-    wc.cbSize = sizeof(wc);
-    wc.lpfnWndProc = PromptProc;
-    wc.hInstance = GetModuleHandleW(nullptr);
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"VibriumBookmarkPrompt";
-    registered = RegisterClassExW(&wc) != 0;
-  }
+  Window w;
+  if (!Open(w, owner, anchor.x, anchor.y, 360, 200)) return BookmarkEdit::kCancel;
+  const DWORD field = WS_TABSTOP | ES_AUTOHSCROLL;
+  w.Add(L"STATIC", existing ? L"Edit bookmark" : L"Add bookmark", 0,
+        18, 14, 180, 22, -1);
+  if (offerManager) w.Button(L"All bookmarks", 222, 8, 120, IDYES);
+  w.Add(L"STATIC", L"Name", 0, 18, 58, 48, 22, -1);
+  HWND name = w.Add(L"EDIT", bookmark->title.c_str(), field, 72, 58, 270, 22, 101);
+  w.Add(L"STATIC", L"Link", 0, 18, 100, 48, 22, -1);
+  HWND link = w.Add(L"EDIT", bookmark->url.c_str(), field, 72, 100, 270, 22, 102);
+  if (existing) w.Button(L"Remove", 18, 150, 90, IDNO);
+  w.Button(L"Cancel", 150, 150, 90, IDCANCEL);
+  w.Button(L"Done", 252, 150, 90, IDOK);
 
-  PromptState state;
-  state.back = CreateSolidBrush(name_prompt_internal::kBackground);
-  state.field = CreateSolidBrush(name_prompt_internal::kEditBackground);
-  HFONT font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-  HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"VibriumBookmarkPrompt", L"",
-      WS_POPUP | WS_BORDER, anchor.x, anchor.y, 340, 176, owner, nullptr,
-      GetModuleHandleW(nullptr), nullptr);
+  Show(w, owner, name);
+  SendMessageW(name, EM_SETSEL, 0, -1);
+  int command = 0;
+  do {
+    command = Wait(w);
+  } while (command == IDOK && TextOf(link).empty());
+
   BookmarkEdit result = BookmarkEdit::kCancel;
-  if (hwnd) {
-    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&state));
-    auto add = [&](const wchar_t* type, const wchar_t* text, DWORD style,
-                   int x, int y, int w, int h, int id) {
-      HWND c = CreateWindowExW(0, type, text, WS_CHILD | WS_VISIBLE | style,
-          x, y, w, h, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
-          GetModuleHandleW(nullptr), nullptr);
-      SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-      return c;
-    };
-    const DWORD field = WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL;
-    add(L"STATIC", existing ? L"Edit bookmark" : L"Add bookmark", 0,
-        16, 12, 300, 20, -1);
-    add(L"STATIC", L"Name", 0, 16, 48, 48, 20, -1);
-    HWND name = add(L"EDIT", bookmark->title.c_str(), field, 70, 44, 250, 26, 101);
-    add(L"STATIC", L"Link", 0, 16, 84, 48, 20, -1);
-    HWND link = add(L"EDIT", bookmark->url.c_str(), field, 70, 80, 250, 26, 102);
-    if (existing) add(L"BUTTON", L"Remove", WS_TABSTOP, 16, 128, 84, 30, IDNO);
-    add(L"BUTTON", L"Cancel", WS_TABSTOP, 142, 128, 84, 30, IDCANCEL);
-    add(L"BUTTON", L"Done", WS_TABSTOP | BS_DEFPUSHBUTTON, 236, 128, 84, 30, IDOK);
-
-    ShowWindow(hwnd, SW_SHOW);
-    EnableWindow(owner, FALSE);
-    SetForegroundWindow(hwnd);
-    SetFocus(name);
-    SendMessageW(name, EM_SETSEL, 0, -1);
-
-    MSG msg;
-    while (true) {
-      if (state.command == IDOK && TextOf(link).empty()) state.command = 0;
-      if (state.command == IDOK || state.command == IDNO ||
-          state.command == IDCANCEL) {
-        break;
-      }
-      const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
-      if (got <= 0) {
-        if (got == 0) PostQuitMessage(static_cast<int>(msg.wParam));
-        break;
-      }
-      if (msg.message == WM_KEYDOWN && IsChild(hwnd, msg.hwnd) &&
-          (msg.wParam == VK_RETURN || msg.wParam == VK_ESCAPE)) {
-        state.command = msg.wParam == VK_RETURN ? IDOK : IDCANCEL;
-        continue;
-      }
-      if (!IsDialogMessageW(hwnd, &msg)) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-      }
-    }
-    if (state.command == IDOK) {
-      bookmark->title = TextOf(name);
-      bookmark->url = TextOf(link);
-      result = BookmarkEdit::kDone;
-    } else if (state.command == IDNO) {
-      result = BookmarkEdit::kRemove;
-    }
-    EnableWindow(owner, TRUE);
-    DestroyWindow(hwnd);
-    SetForegroundWindow(owner);
+  if (command == IDOK) {
+    bookmark->title = TextOf(name);
+    bookmark->url = TextOf(link);
+    result = BookmarkEdit::kDone;
+  } else if (command == IDNO) {
+    result = BookmarkEdit::kRemove;
+  } else if (command == IDYES) {
+    result = BookmarkEdit::kManage;
   }
-  DeleteObject(font);
-  DeleteObject(state.back);
-  DeleteObject(state.field);
+  Close(w, owner);
   return result;
+}
+
+// ---- the manager: every bookmark, with open, edit and delete ----
+
+// Returns the link to open, or an empty string.
+inline std::wstring ShowBookmarkManager(HWND owner) {
+  using namespace bookmark_internal;
+  RECT frame{};
+  GetWindowRect(owner, &frame);
+  Window w;
+  if (!Open(w, owner, (frame.left + frame.right - 620) / 2,
+            (frame.top + frame.bottom - 480) / 2, 620, 480)) {
+    return {};
+  }
+  w.Add(L"STATIC", L"Bookmarks", 0, 20, 18, 300, 24, -1);
+  HWND list = w.Add(L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY |
+      LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT, 20, 54, 580, 360, kList);
+  w.Button(L"Delete", 20, 430, 90, IDNO);
+  w.Button(L"Edit", 120, 430, 90, IDRETRY);
+  w.Button(L"Close", 400, 430, 90, IDCANCEL);
+  w.Button(L"Open", 510, 430, 90, IDOK);
+  auto fill = [&](int pick) {
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    const int count = static_cast<int>(ListItems().size());
+    for (int i = 0; i < count; ++i) SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)L"");
+    if (count) SendMessageW(list, LB_SETCURSEL, std::min(pick, count - 1), 0);
+  };
+  fill(0);
+  Show(w, owner, list);
+
+  std::wstring open;
+  while (true) {
+    const int command = Wait(w);
+    if (command == IDCANCEL) break;
+    const int i = static_cast<int>(SendMessageW(list, LB_GETCURSEL, 0, 0));
+    if (i < 0 || i >= static_cast<int>(ListItems().size())) continue;
+    Bookmark item = ListItems()[i];
+    const std::wstring oldUrl = item.url;
+    if (command == IDOK) {
+      open = oldUrl;
+      break;
+    }
+    if (command == IDNO) {
+      BookmarkStore::Get().Erase(oldUrl);
+    } else {
+      RECT at{};
+      GetWindowRect(w.hwnd, &at);
+      const BookmarkEdit answer = PromptForBookmark(
+          w.hwnd, POINT{at.left + 130, at.top + 120}, true, &item, false);
+      if (answer == BookmarkEdit::kDone) BookmarkStore::Get().Put(oldUrl, item);
+      if (answer == BookmarkEdit::kRemove) BookmarkStore::Get().Erase(oldUrl);
+    }
+    fill(i);
+    SetFocus(list);
+  }
+  Close(w, owner);
+  return open;
 }
 
 // ---- the bar under the address bar ----
@@ -296,8 +486,11 @@ class BookmarkBar {
   static constexpr int kHeight = 30;
   using OpenCallback = std::function<void(const std::wstring&)>;
   using EditCallback = std::function<void(const Bookmark&, POINT)>;
+  using ManageCallback = std::function<void()>;
 
-  bool Create(HWND parent, OpenCallback open, EditCallback edit) {
+  bool Create(HWND parent, OpenCallback open, EditCallback edit,
+              ManageCallback manage) {
+    manage_ = std::move(manage);
     open_ = std::move(open);
     edit_ = std::move(edit);
     WNDCLASSEXW wc{};
@@ -325,28 +518,30 @@ class BookmarkBar {
  private:
   static constexpr int kChip = 150;
   static constexpr int kMore = 30;
+  static constexpr int kStart = 40;  // room for the manager button
 
   // How many chips fit; the rest go behind the ">>" button.
   int Visible() const {
     RECT r{};
     GetClientRect(hwnd_, &r);
     const int count = static_cast<int>(items_.size());
-    const int all = (r.right - 12) / kChip;
-    return count <= all ? count : std::max(0, (int)(r.right - 12 - kMore) / kChip);
+    const int all = (r.right - kStart - 6) / kChip;
+    return count <= all ? count : std::max(0, (int)(r.right - kStart - 6 - kMore) / kChip);
   }
 
-  int Hit(int x) const {  // item index, -2 = ">>", -1 = nothing
+  int Hit(int x) const {  // item, -2 = ">>", -3 = manager, -1 = nothing
+    if (x >= 6 && x < kStart - 4) return -3;
     const int shown = Visible();
-    const int i = (x - 6) / kChip;
-    if (x >= 6 && i < shown) return i;
-    const int more = 6 + shown * kChip;
+    const int i = (x - kStart) / kChip;
+    if (x >= kStart && i < shown) return i;
+    const int more = kStart + shown * kChip;
     return shown < (int)items_.size() && x >= more && x < more + kMore ? -2 : -1;
   }
 
   void Paint(HDC hdc) {
     RECT r{};
     GetClientRect(hwnd_, &r);
-    HBRUSH back = CreateSolidBrush(name_prompt_internal::kBackground);
+    HBRUSH back = CreateSolidBrush(bookmark_internal::Tint(20));
     FillRect(hdc, &r, back);
     DeleteObject(back);
     HGDIOBJ old = SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
@@ -355,13 +550,22 @@ class BookmarkBar {
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     SelectObject(hdc, font);
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, name_prompt_internal::kText);
-    HBRUSH hover = CreateSolidBrush(name_prompt_internal::kMutedButton);
+    SetTextColor(hdc, bookmark_internal::kWhite);
+    HBRUSH hover = CreateSolidBrush(bookmark_internal::Tint(48));
+    // Three lines: opens the bookmark manager.
+    RECT manage{6, 3, kStart - 4, r.bottom - 3};
+    if (hot_ == -3) FillRect(hdc, &manage, hover);
+    HBRUSH line = CreateSolidBrush(bookmark_internal::kWhite);
+    for (int y = -5; y <= 5; y += 5) {
+      const RECT bar{14, r.bottom / 2 + y, 28, r.bottom / 2 + y + 2};
+      FillRect(hdc, &bar, line);
+    }
+    DeleteObject(line);
     const int shown = Visible();
     const int cells = shown + (shown < (int)items_.size() ? 1 : 0);
     for (int i = 0; i < cells; ++i) {
       const bool more = i == shown;
-      const int left = 6 + i * kChip;
+      const int left = kStart + i * kChip;
       RECT cell{left, 3, left + (more ? kMore : kChip - 4), r.bottom - 3};
       if (hot_ == (more ? -2 : i)) FillRect(hdc, &cell, hover);
       InflateRect(&cell, -8, 0);
@@ -383,7 +587,7 @@ class BookmarkBar {
           items_[i].title.empty() ? items_[i].url : items_[i].title;
       AppendMenuW(menu, MF_STRING, i + 1, t.substr(0, 80).c_str());
     }
-    POINT at{6 + first * kChip, kHeight};
+    POINT at{kStart + first * kChip, kHeight};
     ClientToScreen(hwnd_, &at);
     const int picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY,
                                       at.x, at.y, 0, hwnd_, nullptr);
@@ -431,6 +635,7 @@ class BookmarkBar {
       case WM_LBUTTONUP: {
         const int i = self->Hit(x);
         if (i == -2) self->ShowMore();
+        if (i == -3) self->manage_();
         if (i >= 0) {
           const std::wstring url = self->items_[i].url;  // the list may change
           self->open_(url);
@@ -456,6 +661,7 @@ class BookmarkBar {
   int hot_ = -1;
   OpenCallback open_;
   EditCallback edit_;
+  ManageCallback manage_;
 };
 
 }  // namespace vibrium

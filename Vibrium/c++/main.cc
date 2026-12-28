@@ -1248,21 +1248,21 @@ public:
             TabRecord* tab = GetActiveTab();
             if (!tab) return;
             vibrium::Bookmark page{tab->url, tab->title};
-            if (const auto* saved = vibrium::BookmarkStore::Get().Find(
-                    tab->containerId, tab->url)) {
+            if (const auto* saved =
+                    vibrium::BookmarkStore::Get().Find(tab->url)) {
                 page = *saved;
             }
-            EditBookmark(tab->containerId, page, at);
+            EditBookmark(page, at);
         });
 
         bookmarkBar_ = std::make_unique<vibrium::BookmarkBar>();
         bookmarkBar_->Create(
             hwnd_,
-            [this](const std::wstring& url) { NavigateActiveTab(url); },
+            [this](const std::wstring& url) { OpenBookmark(url); },
             [this](const vibrium::Bookmark& item, POINT at) {
-                TabRecord* tab = GetActiveTab();
-                if (tab) EditBookmark(tab->containerId, item, at);
-            });
+                EditBookmark(item, at);
+            },
+            [this]() { ManageBookmarks(); });
 
         searchBar_->SetOnNavigate(
             [this](const std::wstring& url) {
@@ -2737,22 +2737,41 @@ public:
     }
 }
 
-    // `context` is taken by value: the tabs can change while the box is open.
-    void EditBookmark(std::string context, vibrium::Bookmark page, POINT at) {
+    // A bookmark opens in the isolation chosen in the new tab's drop menu.
+    void OpenBookmark(const std::wstring& url) {
+        const std::string chosen = ValidCurrentContainer();
+        const TabRecord* tab = GetActiveTab();
+        if (tab && !tab->internalPage && tab->containerId == chosen) {
+            NavigateActiveTab(url);
+        } else {
+            CreateTab(url, L"New Tab", kPageNone, true, chosen);
+        }
+    }
+
+    void ManageBookmarks() {
+        const std::wstring url = vibrium::ShowBookmarkManager(hwnd_);
+        UpdateBookmarks();
+        if (!url.empty()) OpenBookmark(url);
+    }
+
+    void EditBookmark(vibrium::Bookmark page, POINT at) {
         auto& store = vibrium::BookmarkStore::Get();
         const std::wstring oldUrl = page.url;
-        const bool existing = store.Find(context, oldUrl) != nullptr;
+        const bool existing = store.Find(oldUrl) != nullptr;
         const auto answer =
             vibrium::PromptForBookmark(hwnd_, at, existing, &page);
         if (answer == vibrium::BookmarkEdit::kDone) {
-            store.Put(context, oldUrl, page);
+            store.Put(oldUrl, page);
         } else if (answer == vibrium::BookmarkEdit::kRemove) {
-            store.Erase(context, oldUrl);
+            store.Erase(oldUrl);
+        } else if (answer == vibrium::BookmarkEdit::kManage) {
+            ManageBookmarks();
+            return;
         }
         UpdateBookmarks();
     }
 
-    // Shows the icon and bar of the active tab's own isolation context.
+    // The icon follows the page on screen; the bar is the same everywhere.
     void UpdateBookmarks() {
         TabRecord* tab = GetActiveTab();
         auto& store = vibrium::BookmarkStore::Get();
@@ -2760,12 +2779,12 @@ public:
             HistoryStore::ShouldRecord(tab->url);
         if (searchBar_) {
             searchBar_->SetBookmarkState(
-                web, web && store.Find(tab->containerId, tab->url));
+                web, web && store.Find(tab->url));
         }
         if (!bookmarkBar_) return;
         const bool was = !bookmarkBar_->Empty();
-        bookmarkBar_->SetItems(tab ? store.List(tab->containerId)
-                                   : std::vector<vibrium::Bookmark>());
+        vibrium::bookmark_internal::Accent() = Theme::Accent();
+        bookmarkBar_->SetItems(store.List());
         if (was == bookmarkBar_->Empty()) ResizeUI();  // shown or hidden
     }
 

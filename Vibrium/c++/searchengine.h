@@ -102,6 +102,7 @@ public:
         onBookmark_ = std::move(callback);
     }
     void SetBookmarkState(bool bookmarkable, bool bookmarked);
+    int BookmarkCenterX() const;  // at the right end of the address pill
     POINT SplitAnchorScreen() const;
 
     // Turns what the user typed into a page address: a web address is
