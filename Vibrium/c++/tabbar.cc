@@ -1114,13 +1114,21 @@ LRESULT TabBar::HandleMessage(
             ? (mx - captionLeft) / CAPTION_BUTTON_WIDTH : -1);
         const bool segChanged =
             hoveredSeg != hoverSeg_ || chevron != hoverChevron_;
+        bool overMenu = false;
+        if (hoveredSeg >= 0) {
+            const RECT dots = SegmentMenuRect(
+                GetSegmentRect(hovered, hoveredSeg), GetBarHeight());
+            overMenu = PtInRect(&dots, POINT{mx, my}) != FALSE;
+        }
+        const bool menuChanged = overMenu != hoverMenu_;
+        hoverMenu_ = overMenu;
         hoverChevron_ = chevron;
         hoverSeg_ = hoveredSeg;
         if (hovered != hoverTab_) {
             hoverTab_ = hovered;
             if (onTabHover_) onTabHover_(hovered);
         }
-        if (segChanged) InvalidateRect(hwnd_, nullptr, TRUE);
+        if (segChanged || menuChanged) InvalidateRect(hwnd_, nullptr, TRUE);
         break;
     }
 
@@ -1548,6 +1556,11 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
 
         const RECT closeRect = SegmentCloseRect(seg, H);
         const RECT menuRect = SegmentMenuRect(seg, H);
+        if (hover && hoverMenu_ && !page.empty) {
+            vibrium::DrawHoverCircle(hdc, (menuRect.left + menuRect.right) / 2,
+                (menuRect.top + menuRect.bottom) / 2,
+                menuRect.right - menuRect.left + 6, 55);
+        }
 
         // Title (shorter while the buttons are showing).
         const int titleRight = hover ? (page.empty ? closeRect.left : menuRect.left) - 4

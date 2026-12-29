@@ -9,6 +9,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+
+#include "hover_button.h"
 #include <dwmapi.h>
 
 #include <string>
@@ -75,6 +77,7 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam,
       const bool primary = item->CtlID == IDOK;
       const bool pressed = (item->itemState & ODS_SELECTED) != 0;
       COLORREF fill = primary ? state->accent : kMutedButton;
+      if (IsHot(item->hwndItem)) fill = Lift(fill);
       if (pressed) {
         fill = RGB(GetRValue(fill) * 3 / 4, GetGValue(fill) * 3 / 4,
                    GetBValue(fill) * 3 / 4);
@@ -220,6 +223,8 @@ inline bool PromptForName(HWND owner, const wchar_t* title,
       kClientWidth - 20 - 90, 98, 90, 32, hwnd,
       reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
       GetModuleHandleW(nullptr), nullptr);
+  TrackHover(cancel);
+  TrackHover(ok);
   for (HWND control : {label, state.edit, cancel, ok}) {
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(state.font),
                  TRUE);

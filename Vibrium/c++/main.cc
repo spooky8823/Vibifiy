@@ -1107,6 +1107,7 @@ struct TabRecord {
     // The split tab shrunk to one normal tab, and the name it shows then.
     bool splitCollapsed = false;
     std::wstring splitName = L"Split View";
+    int savedSplitId = 0;  // the saved view this split came from (0 = none)
     // The pane is showing the chooser to change its page. The old page is
     // kept (hidden) until the new one has loaded.
     bool splitChanging[split::kMaxPanes] = {false, false, false, false};
@@ -3772,6 +3773,7 @@ public:
         host.splitFocus = 0;
         host.splitCollapsed = false;
         host.splitName = L"Split View";
+        host.savedSplitId = 0;
 
         const bool isActive = hostIndex == activeTab_;
         if (isActive) HideChoosers();
@@ -3844,7 +3846,7 @@ public:
     // ---- saved split views ----
 
     void SaveSplitView() {
-        const TabRecord* host = HostTabConst();
+        TabRecord* host = GetHostTab();
         if (!host || !SplitVisible()) return;
         vibrium::SavedSplit view;
         view.preset = host->splitPreset;
@@ -3866,7 +3868,8 @@ public:
         view.name = host->splitName != L"Split View" || sites.empty()
                         ? host->splitName
                         : sites;
-        vibrium::SavedSplitStore::Get().Add(std::move(view));
+        const int id = vibrium::SavedSplitStore::Get().Add(std::move(view));
+        if (id) host->savedSplitId = id;
     }
 
     // Opens a saved view in a new tab, leaving the current tabs alone.
@@ -3878,6 +3881,7 @@ public:
         TabRecord* host = GetHostTab();
         if (!host || !SplitVisible()) return;
         host->splitName = view.name;
+        host->savedSplitId = view.id;
         for (int p = 1; p < host->splitLayout.panes; ++p) {
             if (!view.url[p].empty()) {
                 OpenInPane(p, view.url[p], view.container[p]);
@@ -4016,6 +4020,7 @@ public:
         index = IndexOfTab(hostTabId);
         if (index < 0) return;
         tabs_[index].splitName = name;
+        vibrium::SavedSplitStore::Get().Rename(tabs_[index].savedSplitId, name);
         SyncTabSegments();
     }
 
@@ -4131,6 +4136,7 @@ public:
         host.splitFocus = child.splitFocus;
         host.splitCollapsed = child.splitCollapsed;
         host.splitName = child.splitName;
+        host.savedSplitId = child.savedSplitId;
         for (int i = 0; i < split::kMaxPanes; ++i) {
             host.splitPane[i] = child.splitPane[i];
             host.splitChanging[i] = child.splitChanging[i];

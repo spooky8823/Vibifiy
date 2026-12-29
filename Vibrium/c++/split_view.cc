@@ -207,7 +207,9 @@ void SplitPicker::PaintSaved(HDC hdc) {
               DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     if (hot) {  // delete button
       const RECT x{r.right - 20, r.top + 2, r.right - 2, r.top + 20};
-      RoundBox(hdc, x, 18, pageui::kBg, Theme::Accent(), 1);
+      RoundBox(hdc, x, 18,
+               hoverId_ == 200 + static_cast<int>(n) ? Theme::Accent() : pageui::kBg,
+               Theme::Accent(), 1);
       PaintText(hdc, L"\u00D7", x, fontSmall_, pageui::kText,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "hover_button.h"
 #include "picture_cache.h"
 
 #include "theme.h"
@@ -244,7 +245,7 @@ struct Window {
     return c;
   }
   void Button(const wchar_t* text, int x, int y, int w, int id) {
-    Add(L"BUTTON", text, WS_TABSTOP | BS_OWNERDRAW, x, y, w, 32, id);
+    TrackHover(Add(L"BUTTON", text, WS_TABSTOP | BS_OWNERDRAW, x, y, w, 32, id));
   }
 };
 
@@ -300,6 +301,7 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam,
           FillRect(item->hDC, &r, w->back);
           COLORREF fill = item->CtlID == IDOK ? Accent() : Tint(32);
           if (item->itemState & ODS_SELECTED) fill = Tint(55);
+          if (IsHot(item->hwndItem)) fill = Lift(fill);
           Rounded(item->hDC, r, fill, 12);
           wchar_t label[32] = L"";
           GetWindowTextW(item->hwndItem, label, 32);

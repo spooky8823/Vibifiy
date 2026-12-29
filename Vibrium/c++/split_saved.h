@@ -9,6 +9,7 @@
 namespace vibrium {
 
 struct SavedSplit {
+  int id = 0;  // set by the store; not written to disk
   int preset = 0;
   std::wstring name;
   std::wstring url[split::kMaxPanes];
@@ -48,17 +49,30 @@ class SavedSplitStore {
         view.url[i] = bookmark_internal::FromUtf8(f[2 + 2 * i]);
         view.container[i] = f[3 + 2 * i];
       }
+      view.id = ++lastId_;
       items_.push_back(std::move(view));
     }
   }
 
   const std::vector<SavedSplit>& items() const { return items_; }
 
-  void Add(SavedSplit view) {
-    if (items_.size() >= kMax) return;
+  // Returns the new view's id, or 0 when the list is full.
+  int Add(SavedSplit view) {
+    if (items_.size() >= kMax) return 0;
+    view.id = ++lastId_;
     view.name = bookmark_internal::Clean(view.name);
     items_.push_back(std::move(view));
     Save();
+    return lastId_;
+  }
+
+  void Rename(int id, const std::wstring& name) {
+    for (SavedSplit& view : items_) {
+      if (view.id != id) continue;
+      view.name = bookmark_internal::Clean(name);
+      Save();
+      return;
+    }
   }
 
   void Erase(size_t index) {
@@ -81,6 +95,7 @@ class SavedSplitStore {
   }
 
   std::filesystem::path file_;
+  int lastId_ = 0;
   std::vector<SavedSplit> items_;
 };
 

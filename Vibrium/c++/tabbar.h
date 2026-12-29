@@ -165,6 +165,7 @@ private:
     std::function<void(int)> onTabHover_;
     SegmentCallback onSegment_;
     int hoverTab_ = -1;
+    bool hoverMenu_ = false;  // on a split section's three dots
     int hoverSeg_ = -1;
     bool trackingMouse_ = false;
 
