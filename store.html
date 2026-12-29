@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Download Vibifiy desktop apps and share feedback with the community.">
+<title>Vibifiy Store</title><link rel="icon" href="logo.jpg"><link rel="stylesheet" href="store.css">
+<script type="module" src="store.js"></script>
+</head>
+<body>
+<header class="topbar"><a class="brand" href="index.html"><img src="logo.jpg" alt="Vibifiy"><span>Vibifiy</span></a><nav><a href="index.html">Home</a><a class="active" href="store.html">Apps</a><a href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">Source</a></nav><a class="github-link" href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">GitHub ↗</a></header>
+<main>
+<section id="catalogView">
+<div class="eyebrow">THE VIBIFIY ECOSYSTEM</div><div class="catalog-heading"><div><h1>Software worth keeping.</h1><p>Desktop tools built in the open. Browse the apps, check the release files, and get the details before installing.</p></div><span class="catalog-count" id="appCount">3 applications</span></div>
+<div class="app-grid" id="appGrid"><div class="loading">Loading applications…</div></div>
+</section>
+<section id="detailView" hidden>
+<a class="back-link" href="store.html">← All applications</a>
+<div id="appHero" class="app-hero"></div>
+<section class="readme-panel"><div class="panel-heading"><div><span class="eyebrow">DOCUMENTATION</span><h2>About this app</h2></div><a id="sourceLink" target="_blank" rel="noreferrer">View source ↗</a></div><article id="readmeContent" class="markdown-body"><p>Loading project documentation…</p></article></section>
+<section class="community-panel"><div class="community-heading"><div><span class="eyebrow">COMMUNITY</span><h2>Community feedback</h2><p>Share a review or help track down a problem with this release.</p></div></div>
+<div class="community-tabs" role="tablist"><button class="community-tab active" data-tab="reviews" role="tab" aria-selected="true">Reviews <span id="reviewCount">0</span></button><button class="community-tab" data-tab="bugs" role="tab" aria-selected="false">Bug Reports <span id="bugCount">0</span></button></div>
+<section id="reviewsPanel" class="feedback-panel"><form id="reviewForm" class="feedback-form"><h3>Write a review</h3><label for="reviewName">Name</label><input id="reviewName" maxlength="60" required placeholder="Your name"><label>Your rating</label><div class="rating-picker" id="ratingPicker" aria-label="Choose a rating"><button type="button" data-rating="1" aria-label="1 star">★</button><button type="button" data-rating="2" aria-label="2 stars">★</button><button type="button" data-rating="3" aria-label="3 stars">★</button><button type="button" data-rating="4" aria-label="4 stars">★</button><button type="button" data-rating="5" aria-label="5 stars">★</button></div><label for="reviewText">Your review</label><textarea id="reviewText" rows="4" maxlength="2000" required placeholder="What worked well? What should improve?"></textarea><label class="upload-label" for="reviewImage">Attach an image <span>Optional · PNG, JPG or WEBP · 5 MB max</span></label><input id="reviewImage" type="file" accept="image/png,image/jpeg,image/webp"><button class="primary-button" type="submit">Post review</button><p class="form-status" id="reviewStatus" aria-live="polite"></p></form><div id="reviewsList" class="feedback-list"><p class="empty-state">Loading reviews…</p></div></section>
+<section id="bugsPanel" class="feedback-panel" hidden><form id="bugForm" class="feedback-form"><h3>Report a bug</h3><label for="bugName">Name</label><input id="bugName" maxlength="60" required placeholder="Your name"><label for="bugTitle">Short summary</label><input id="bugTitle" maxlength="120" required placeholder="What went wrong?"><label for="bugText">Details</label><textarea id="bugText" rows="4" maxlength="3000" required placeholder="Steps to reproduce, expected result, and what happened."></textarea><label class="upload-label" for="bugImage">Attach a screenshot <span>Optional · PNG, JPG or WEBP · 5 MB max</span></label><input id="bugImage" type="file" accept="image/png,image/jpeg,image/webp"><button class="primary-button" type="submit">Submit bug report</button><p class="form-status" id="bugStatus" aria-live="polite"></p></form><div id="bugsList" class="feedback-list"><p class="empty-state">Loading bug reports…</p></div></section>
+</section>
+</section>
+</main>
+<footer><span>Vibifiy</span><span>Open software. Built in public.</span><a href="https://github.com/spooky8823/Vibifiy">GitHub repository ↗</a></footer>
+</body></html>
