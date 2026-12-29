@@ -61,6 +61,7 @@ add_executable(vibrium WIN32
     c++/tabbar.cc
     c++/tabbar.h
     c++/bookmarks.h
+    c++/vibrium.manifest
     c++/profile_picker.cc
     c++/profile_picker.h
     c++/profile_storage.h

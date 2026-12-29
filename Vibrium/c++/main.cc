@@ -229,10 +229,6 @@ public:
         const CefString& process_type,
         CefRefPtr<CefCommandLine> command_line) override {
         if (!process_type.empty() || !command_line) return;
-        command_line->AppendSwitchWithValue("enable-logging", "stderr");
-        command_line->AppendSwitchWithValue("v", "1");
-        LogDiagnostic("CEF", "Chromium stderr logging enabled (verbosity=1)");
-
         const bool lowMemory =
             CurrentMemoryProfile() == MemoryProfile::kLowMemory;
 
@@ -5735,16 +5731,6 @@ int WINAPI wWinMain(
         return subprocessExit;
     }
 
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        SetConsoleOutputCP(CP_UTF8);
-        SetConsoleCP(CP_UTF8);
-        FILE* stream = nullptr;
-        _wfreopen_s(&stream, L"CONOUT$", L"w", stdout);
-        _wfreopen_s(&stream, L"CONOUT$", L"w", stderr);
-        std::ios::sync_with_stdio(true);
-        vibrium::LogDiagnostic("PROCESS", "attached to launching terminal");
-    }
-
     // A second desktop launch asks the existing Vibrium process to create a
     // fresh native MainWindow. CEF is initialized only once per browser
     // process, and each requested window gets Vibrium's complete UI.
@@ -5888,7 +5874,7 @@ int WINAPI wWinMain(
     // c++/adblock/README.md, "Sandbox").
     settings.no_sandbox = true;
     settings.multi_threaded_message_loop = false;
-    settings.log_severity = LOGSEVERITY_INFO;
+    settings.log_severity = LOGSEVERITY_WARNING;
     vibrium::LogDiagnostic("CEF", "initialize root_cache=" + profileStorage.Root().string() +
         " normal_cache=" + profileStorage.CefRoot().string() + " persist_session_cookies=true");
 

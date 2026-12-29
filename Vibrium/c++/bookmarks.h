@@ -11,8 +11,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
+
+#include "picture_cache.h"
 
 namespace vibrium {
 
@@ -197,7 +200,18 @@ inline void Text(HDC dc, const std::wstring& text, RECT r, COLORREF color,
             DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | flags);
 }
 
+// The site's icon, or its first letter until one has been fetched.
+inline void SiteIcon(HDC dc, const Bookmark& b, int cx, int cy) {
+  if (FaviconCache::Get().DrawPlain(dc, FaviconHost(b.url), cx, cy, 16)) return;
+  const RECT disc{cx - 8, cy - 8, cx + 8, cy + 8};
+  Rounded(dc, disc, Accent(), 16);
+  const std::wstring& name = b.title.empty() ? b.url : b.title;
+  Text(dc, name.substr(0, 1), disc, kWhite, DT_CENTER);
+}
+
 struct Window {
+  bool dismissable = false;  // a click anywhere else cancels
+  bool dismissed = false;
   HWND hwnd = nullptr;
   HFONT font = Font(15);
   HFONT small_font = Font(13);
@@ -263,7 +277,8 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam,
           const Bookmark& b = list[item->itemID];
           InflateRect(&r, -4, -2);
           if (picked) Rounded(item->hDC, r, Tint(55), 10);
-          r.left += 12;
+          SiteIcon(item->hDC, b, r.left + 18, (r.top + r.bottom) / 2);
+          r.left += 36;
           r.right -= 12;
           HGDIOBJ old = SelectObject(item->hDC, w->font);
           Text(item->hDC, b.title.empty() ? b.url : b.title,
@@ -296,6 +311,13 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam,
         const LRESULT hit = DefWindowProcW(hwnd, message, wParam, lParam);
         return hit == HTCLIENT ? HTCAPTION : hit;  // drag by the background
       }
+      case WM_ACTIVATE:
+        if (w->dismissable && LOWORD(wParam) == WA_INACTIVE && !w->command) {
+          w->command = IDCANCEL;
+          w->dismissed = true;
+          PostMessageW(hwnd, WM_NULL, 0, 0);  // wake the waiting loop
+        }
+        return 0;
       case WM_CLOSE:
         w->command = IDCANCEL;
         return 0;
@@ -325,7 +347,9 @@ inline bool Open(Window& w, HWND owner, int x, int y, int width, int height) {
     y = std::max<int>(monitor.rcWork.top,
                       std::min<int>(y, monitor.rcWork.bottom - height));
   }
-  w.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"VibriumBookmarkWindow", L"",
+  w.hwnd = CreateWindowExW(
+      WS_EX_TOOLWINDOW | (w.dismissable ? WS_EX_LAYERED : 0),
+      L"VibriumBookmarkWindow", L"",
       WS_POPUP, x, y, width, height, owner, nullptr, GetModuleHandleW(nullptr),
       nullptr);
   if (!w.hwnd) return false;
@@ -357,17 +381,34 @@ inline int Wait(Window& w) {
   return w.command;
 }
 
+// Fades a layered window in or out over about an eighth of a second.
+inline void Fade(HWND hwnd, bool in) {
+  constexpr int kSteps = 8;
+  for (int i = 1; i <= kSteps; ++i) {
+    const int step = in ? i : kSteps - i;
+    SetLayeredWindowAttributes(hwnd, 0,
+                               static_cast<BYTE>(255 * step / kSteps), LWA_ALPHA);
+    UpdateWindow(hwnd);
+    Sleep(15);
+  }
+}
+
 inline void Show(Window& w, HWND owner, HWND focus) {
-  EnableWindow(owner, FALSE);
+  // A dismissable box leaves the browser clickable, so a click closes it.
+  if (!w.dismissable) EnableWindow(owner, FALSE);
+  if (w.dismissable) SetLayeredWindowAttributes(w.hwnd, 0, 0, LWA_ALPHA);
   ShowWindow(w.hwnd, SW_SHOW);
   SetForegroundWindow(w.hwnd);
   SetFocus(focus);
+  if (w.dismissable) Fade(w.hwnd, true);
 }
 
 inline void Close(Window& w, HWND owner) {
+  if (w.dismissable) Fade(w.hwnd, false);
   EnableWindow(owner, TRUE);
   DestroyWindow(w.hwnd);
-  SetForegroundWindow(owner);
+  // Clicked away: whatever was clicked keeps the focus.
+  if (!w.dismissed) SetForegroundWindow(owner);
 }
 
 inline std::wstring TextOf(HWND control) {
@@ -387,7 +428,11 @@ inline BookmarkEdit PromptForBookmark(HWND owner, POINT anchor, bool existing,
                                       Bookmark* bookmark,
                                       bool offerManager = true) {
   using namespace bookmark_internal;
+  // The click that dismissed the box may be on the icon that opens it.
+  static ULONGLONG dismissedAt = 0;
+  if (GetTickCount64() - dismissedAt < 250) return BookmarkEdit::kCancel;
   Window w;
+  w.dismissable = true;
   if (!Open(w, owner, anchor.x, anchor.y, 360, 200)) return BookmarkEdit::kCancel;
   const DWORD field = WS_TABSTOP | ES_AUTOHSCROLL;
   w.Add(L"STATIC", existing ? L"Edit bookmark" : L"Add bookmark", 0,
@@ -399,7 +444,7 @@ inline BookmarkEdit PromptForBookmark(HWND owner, POINT anchor, bool existing,
   HWND link = w.Add(L"EDIT", bookmark->url.c_str(), field, 72, 100, 270, 22, 102);
   if (existing) w.Button(L"Remove", 18, 150, 90, IDNO);
   w.Button(L"Cancel", 150, 150, 90, IDCANCEL);
-  w.Button(L"Done", 252, 150, 90, IDOK);
+  w.Button(L"Save", 252, 150, 90, IDOK);
 
   Show(w, owner, name);
   SendMessageW(name, EM_SETSEL, 0, -1);
@@ -419,6 +464,7 @@ inline BookmarkEdit PromptForBookmark(HWND owner, POINT anchor, bool existing,
     result = BookmarkEdit::kManage;
   }
   Close(w, owner);
+  if (w.dismissed) dismissedAt = GetTickCount64();
   return result;
 }
 
@@ -510,15 +556,66 @@ class BookmarkBar {
   bool Empty() const { return items_.empty(); }
 
   void SetItems(const std::vector<Bookmark>& items) {
-    items_ = items;
-    hot_ = -1;
-    if (hwnd_) InvalidateRect(hwnd_, nullptr, TRUE);
+    const bool same = std::equal(items.begin(), items.end(), items_.begin(),
+        items_.end(), [](const Bookmark& a, const Bookmark& b) {
+          return a.url == b.url && a.title == b.title;
+        });
+    if (!same) {
+      items_ = items;
+      hot_ = -1;
+      level_.clear();
+      std::vector<std::wstring> hosts;
+      for (const Bookmark& b : items_) hosts.push_back(FaviconHost(b.url));
+      FaviconCache::Get().Request(hosts);
+      // Missing icons arrive in the background: repaint once they should be in.
+      if (hwnd_) SetTimer(hwnd_, kIconTimer, 2500, nullptr);
+    }
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
   }
 
  private:
   static constexpr int kChip = 150;
   static constexpr int kMore = 30;
   static constexpr int kStart = 40;  // room for the manager button
+  static constexpr UINT_PTR kHoverTimer = 1;
+  static constexpr UINT_PTR kIconTimer = 2;
+
+  // Moves every pill's hover strength a step towards where it should be.
+  void Animate() {
+    bool moving = false;
+    for (auto& [key, level] : level_) {
+      const float target = key == hot_ ? 1.0f : 0.0f;
+      level = target > level ? std::min(target, level + 0.14f)
+                             : std::max(target, level - 0.10f);
+      if (level != target) moving = true;
+    }
+    if (!moving) KillTimer(hwnd_, kHoverTimer);
+    InvalidateRect(hwnd_, nullptr, FALSE);
+  }
+
+  void SetHot(int hot) {
+    if (hot == hot_) return;
+    hot_ = hot;
+    if (hot != -1) level_.emplace(hot, 0.0f);
+    SetTimer(hwnd_, kHoverTimer, 16, nullptr);
+  }
+
+  // A pill that brightens and gets an accent rim as the mouse arrives.
+  void Pill(HDC hdc, RECT r, int key, int rest) const {
+    const auto found = level_.find(key);
+    const float p = found == level_.end() ? 0.0f : found->second;
+    const int height = r.bottom - r.top;
+    if (p > 0.0f) {
+      RECT rim = r;
+      InflateRect(&rim, 1, 1);
+      bookmark_internal::Rounded(hdc, rim,
+          bookmark_internal::Tint(rest + static_cast<int>((90 - rest) * p)),
+          height + 2);
+    }
+    bookmark_internal::Rounded(hdc, r,
+        bookmark_internal::Tint(rest + static_cast<int>((48 - rest) * p)),
+        height);
+  }
 
   // How many chips fit; the rest go behind the ">>" button.
   int Visible() const {
@@ -551,10 +648,8 @@ class BookmarkBar {
     SelectObject(hdc, font);
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, bookmark_internal::kWhite);
-    HBRUSH hover = CreateSolidBrush(bookmark_internal::Tint(48));
-    // Three lines: opens the bookmark manager.
-    RECT manage{6, 3, kStart - 4, r.bottom - 3};
-    if (hot_ == -3) FillRect(hdc, &manage, hover);
+        // Three lines: opens the bookmark manager.
+    Pill(hdc, RECT{6, 4, kStart - 4, r.bottom - 4}, -3, 20);
     HBRUSH line = CreateSolidBrush(bookmark_internal::kWhite);
     for (int y = -5; y <= 5; y += 5) {
       const RECT bar{14, r.bottom / 2 + y, 28, r.bottom / 2 + y + 2};
@@ -566,8 +661,13 @@ class BookmarkBar {
     for (int i = 0; i < cells; ++i) {
       const bool more = i == shown;
       const int left = kStart + i * kChip;
-      RECT cell{left, 3, left + (more ? kMore : kChip - 4), r.bottom - 3};
-      if (hot_ == (more ? -2 : i)) FillRect(hdc, &cell, hover);
+      RECT cell{left, 4, left + (more ? kMore : kChip - 6), r.bottom - 4};
+      Pill(hdc, cell, more ? -2 : i, 28);
+      if (!more) {
+        bookmark_internal::SiteIcon(hdc, items_[i], cell.left + 16,
+                                    r.bottom / 2);
+        cell.left += 20;
+      }
       InflateRect(&cell, -8, 0);
       const std::wstring text = more ? std::wstring(L"\u00BB")
           : (items_[i].title.empty() ? items_[i].url : items_[i].title);
@@ -575,7 +675,6 @@ class BookmarkBar {
           DT_END_ELLIPSIS | DT_NOPREFIX);
     }
     SelectObject(hdc, old);
-    DeleteObject(hover);
     DeleteObject(font);
   }
 
@@ -614,24 +713,39 @@ class BookmarkBar {
       case WM_PAINT: {
         PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hwnd, &ps);
-        self->Paint(hdc);
+        // Drawn off screen first, so the animation does not flicker.
+        RECT area{};
+        GetClientRect(hwnd, &area);
+        HDC memory = CreateCompatibleDC(hdc);
+        HBITMAP buffer = CreateCompatibleBitmap(hdc, area.right, area.bottom);
+        HGDIOBJ before = SelectObject(memory, buffer);
+        self->Paint(memory);
+        BitBlt(hdc, 0, 0, area.right, area.bottom, memory, 0, 0, SRCCOPY);
+        SelectObject(memory, before);
+        DeleteObject(buffer);
+        DeleteDC(memory);
         EndPaint(hwnd, &ps);
         return 0;
       }
       case WM_MOUSEMOVE: {
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
         TrackMouseEvent(&track);
-        const int hot = self->Hit(x);
-        if (hot != self->hot_) {
-          self->hot_ = hot;
-          InvalidateRect(hwnd, nullptr, FALSE);
-        }
+        self->SetHot(self->Hit(x));
         return 0;
       }
       case WM_MOUSELEAVE:
-        self->hot_ = -1;
-        InvalidateRect(hwnd, nullptr, FALSE);
+        self->SetHot(-1);
         return 0;
+      case WM_TIMER:
+        if (wParam == kHoverTimer) {
+          self->Animate();
+        } else {
+          KillTimer(hwnd, kIconTimer);
+          InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+      case WM_ERASEBKGND:
+        return 1;  // Paint() covers everything
       case WM_LBUTTONUP: {
         const int i = self->Hit(x);
         if (i == -2) self->ShowMore();
@@ -659,6 +773,7 @@ class BookmarkBar {
   HWND hwnd_ = nullptr;
   std::vector<Bookmark> items_;
   int hot_ = -1;
+  std::map<int, float> level_;  // hover strength per pill
   OpenCallback open_;
   EditCallback edit_;
   ManageCallback manage_;
