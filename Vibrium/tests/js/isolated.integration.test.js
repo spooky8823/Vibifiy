@@ -264,12 +264,11 @@ test('CEF owns localStorage in every request context; Vibrium does not replace i
     'every normal tab is created with its resolved native request context');
 });
 
-test('only the CEF browser process attaches to the launching terminal', () => {
-  const execute = native.indexOf('const int subprocessExit =');
-  const subprocessReturn = native.indexOf('if (subprocessExit >= 0)');
-  const attach = native.indexOf('if (AttachConsole(ATTACH_PARENT_PROCESS))');
-  assert.ok(execute >= 0 && subprocessReturn > execute && attach > subprocessReturn,
-    'CEF subprocesses return before the browser process attaches to the console');
+test('Vibrium never attaches to or creates a terminal', () => {
+  assert.doesNotMatch(native, /AttachConsole|AllocConsole/,
+    'the browser runs without a console');
+  assert.doesNotMatch(native, /AppendSwitchWithValue\("enable-logging"/,
+    'Chromium console logging stays off unless asked for on the command line');
 });
 
 const contextsSource = read('c++', 'isolated_contexts.h');
