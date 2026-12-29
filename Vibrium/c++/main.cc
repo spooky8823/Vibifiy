@@ -1264,7 +1264,7 @@ public:
             [this](const vibrium::Bookmark& item, POINT at) {
                 EditBookmark(item, at);
             },
-            [this]() { ManageBookmarks(); });
+            {});
 
         searchBar_->SetOnNavigate(
             [this](const std::wstring& url) {
@@ -1449,9 +1449,13 @@ public:
         } else {
             splitPicker_->SetOnChoose(
                 [this](int presetId) { ApplySplitPreset(presetId); });
+            splitPicker_->SetOnSave([this]() { SaveSplitView(); });
+            splitPicker_->SetOnLoad(
+                [this](const vibrium::SavedSplit& view) { LoadSplitView(view); });
             if (searchBar_) {
                 searchBar_->SetOnSplit([this]() {
                     if (splitPicker_ && searchBar_) {
+                        splitPicker_->SetCanSave(SplitVisible());
                         splitPicker_->Toggle(searchBar_->SplitAnchorScreen());
                     }
                 });
@@ -2756,12 +2760,6 @@ public:
         }
     }
 
-    void ManageBookmarks() {
-        const std::wstring url = vibrium::ShowBookmarkManager(hwnd_);
-        UpdateBookmarks();
-        if (!url.empty()) OpenBookmark(url);
-    }
-
     void EditBookmark(vibrium::Bookmark page, POINT at) {
         auto& store = vibrium::BookmarkStore::Get();
         const std::wstring oldUrl = page.url;
@@ -2772,8 +2770,6 @@ public:
             store.Put(oldUrl, page);
         } else if (answer == vibrium::BookmarkEdit::kRemove) {
             store.Erase(oldUrl);
-        } else if (answer == vibrium::BookmarkEdit::kManage) {
-            ManageBookmarks();
             return;
         }
         UpdateBookmarks();
@@ -3843,6 +3839,51 @@ public:
             splitChildren_.erase(splitChildren_.begin() + i);
             return;
         }
+    }
+
+    // ---- saved split views ----
+
+    void SaveSplitView() {
+        const TabRecord* host = HostTabConst();
+        if (!host || !SplitVisible()) return;
+        vibrium::SavedSplit view;
+        view.preset = host->splitPreset;
+        std::wstring sites;
+        for (int p = 0; p < host->splitLayout.panes; ++p) {
+            const int id = host->splitPane[p];
+            const TabRecord* page = id == host->id ? host : nullptr;
+            for (const TabRecord& child : splitChildren_) {
+                if (child.id == id) page = &child;
+            }
+            if (!page) continue;
+            view.url[p] = page->url;
+            view.container[p] = page->containerId;
+            std::wstring site = vibrium::FaviconHost(page->url);
+            if (site.rfind(L"www.", 0) == 0) site.erase(0, 4);
+            site = site.substr(0, site.find(L'.'));
+            if (!site.empty()) sites += (sites.empty() ? L"" : L" + ") + site;
+        }
+        view.name = host->splitName != L"Split View" || sites.empty()
+                        ? host->splitName
+                        : sites;
+        vibrium::SavedSplitStore::Get().Add(std::move(view));
+    }
+
+    // Opens a saved view in a new tab, leaving the current tabs alone.
+    void LoadSplitView(const vibrium::SavedSplit& view) {
+        if (closeRequested_) return;
+        CreateTab(view.url[0].empty() ? GetNewTabUrl() : view.url[0],
+                  L"New Tab", kPageNone, true, view.container[0]);
+        ApplySplitPreset(view.preset);
+        TabRecord* host = GetHostTab();
+        if (!host || !SplitVisible()) return;
+        host->splitName = view.name;
+        for (int p = 1; p < host->splitLayout.panes; ++p) {
+            if (!view.url[p].empty()) {
+                OpenInPane(p, view.url[p], view.container[p]);
+            }
+        }
+        SyncTabSegments();
     }
 
     // ---- filling a pane ----
@@ -5853,6 +5894,7 @@ int WINAPI wWinMain(
     // path). Finish any pending deletions before CEF can lock their files.
     vibrium::IsolatedContainers::Get().Initialize(profileStorage.Root());
     vibrium::BookmarkStore::Get().Initialize(profileStorage.App() / "bookmarks");
+    vibrium::SavedSplitStore::Get().Initialize(profileStorage.App() / "splits");
     vibrium::FaviconCache::Get().Init(profileStorage.Root());
     std::string initialContainer = profileStorage.ReadSelectedContainer();
     if (!vibrium::IsolatedContainers::Get().Find(initialContainer))

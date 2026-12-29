@@ -447,7 +447,7 @@ inline BookmarkEdit PromptForBookmark(HWND owner, POINT anchor, bool existing,
   const DWORD field = WS_TABSTOP | ES_AUTOHSCROLL;
   w.Add(L"STATIC", existing ? L"Edit bookmark" : L"Add bookmark", 0,
         18, 14, 180, 22, -1);
-  if (offerManager) w.Button(L"All bookmarks", 222, 8, 120, IDYES);
+  (void)offerManager;
   w.Add(L"STATIC", L"Name", 0, 18, 58, 48, 22, -1);
   HWND name = w.Add(L"EDIT", bookmark->title.c_str(), field, 72, 58, 270, 22, 101);
   w.Add(L"STATIC", L"Link", 0, 18, 100, 48, 22, -1);
@@ -477,65 +477,6 @@ inline BookmarkEdit PromptForBookmark(HWND owner, POINT anchor, bool existing,
   if (w.dismissed) dismissedAt = GetTickCount64();
   return result;
 }
-
-// ---- the manager: every bookmark, with open, edit and delete ----
-
-// Returns the link to open, or an empty string.
-inline std::wstring ShowBookmarkManager(HWND owner) {
-  using namespace bookmark_internal;
-  RECT frame{};
-  GetWindowRect(owner, &frame);
-  Window w;
-  if (!Open(w, owner, (frame.left + frame.right - 620) / 2,
-            (frame.top + frame.bottom - 480) / 2, 620, 480)) {
-    return {};
-  }
-  w.Add(L"STATIC", L"Bookmarks", 0, 20, 18, 300, 24, -1);
-  HWND list = w.Add(L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY |
-      LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT, 20, 54, 580, 360, kList);
-  w.Button(L"Delete", 20, 430, 90, IDNO);
-  w.Button(L"Edit", 120, 430, 90, IDRETRY);
-  w.Button(L"Close", 400, 430, 90, IDCANCEL);
-  w.Button(L"Open", 510, 430, 90, IDOK);
-  auto fill = [&](int pick) {
-    SendMessageW(list, LB_RESETCONTENT, 0, 0);
-    const int count = static_cast<int>(ListItems().size());
-    for (int i = 0; i < count; ++i) SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)L"");
-    if (count) SendMessageW(list, LB_SETCURSEL, std::min(pick, count - 1), 0);
-  };
-  fill(0);
-  Show(w, owner, list);
-
-  std::wstring open;
-  while (true) {
-    const int command = Wait(w);
-    if (command == IDCANCEL) break;
-    const int i = static_cast<int>(SendMessageW(list, LB_GETCURSEL, 0, 0));
-    if (i < 0 || i >= static_cast<int>(ListItems().size())) continue;
-    Bookmark item = ListItems()[i];
-    const std::wstring oldUrl = item.url;
-    if (command == IDOK) {
-      open = oldUrl;
-      break;
-    }
-    if (command == IDNO) {
-      BookmarkStore::Get().Erase(oldUrl);
-    } else {
-      RECT at{};
-      GetWindowRect(w.hwnd, &at);
-      const BookmarkEdit answer = PromptForBookmark(
-          w.hwnd, POINT{at.left + 130, at.top + 120}, true, &item, false);
-      if (answer == BookmarkEdit::kDone) BookmarkStore::Get().Put(oldUrl, item);
-      if (answer == BookmarkEdit::kRemove) BookmarkStore::Get().Erase(oldUrl);
-    }
-    fill(i);
-    SetFocus(list);
-  }
-  Close(w, owner);
-  return open;
-}
-
-// ---- the bar under the address bar ----
 
 class BookmarkBar {
  public:
@@ -586,7 +527,7 @@ class BookmarkBar {
  private:
   static constexpr int kChip = 150;
   static constexpr int kMore = 30;
-  static constexpr int kStart = 40;  // room for the manager button
+  static constexpr int kStart = 6;  // left margin
   static constexpr UINT_PTR kHoverTimer = 1;
   static constexpr UINT_PTR kIconTimer = 2;
 
@@ -636,8 +577,7 @@ class BookmarkBar {
     return count <= all ? count : std::max(0, (int)(r.right - kStart - 6 - kMore) / kChip);
   }
 
-  int Hit(int x) const {  // item, -2 = ">>", -3 = manager, -1 = nothing
-    if (x >= 6 && x < kStart - 4) return -3;
+  int Hit(int x) const {  // item, -2 = ">>", -1 = nothing
     const int shown = Visible();
     const int i = (x - kStart) / kChip;
     if (x >= kStart && i < shown) return i;
@@ -658,14 +598,6 @@ class BookmarkBar {
     SelectObject(hdc, font);
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, bookmark_internal::kWhite);
-        // Three lines: opens the bookmark manager.
-    Pill(hdc, RECT{6, 4, kStart - 4, r.bottom - 4}, -3, 20);
-    HBRUSH line = CreateSolidBrush(bookmark_internal::kWhite);
-    for (int y = -5; y <= 5; y += 5) {
-      const RECT bar{14, r.bottom / 2 + y, 28, r.bottom / 2 + y + 2};
-      FillRect(hdc, &bar, line);
-    }
-    DeleteObject(line);
     const int shown = Visible();
     const int cells = shown + (shown < (int)items_.size() ? 1 : 0);
     for (int i = 0; i < cells; ++i) {
@@ -759,7 +691,6 @@ class BookmarkBar {
       case WM_LBUTTONUP: {
         const int i = self->Hit(x);
         if (i == -2) self->ShowMore();
-        if (i == -3) self->manage_();
         if (i >= 0) {
           const std::wstring url = self->items_[i].url;  // the list may change
           self->open_(url);

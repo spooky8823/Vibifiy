@@ -145,7 +145,73 @@ void SplitPicker::BuildLayout() {
     }
     y += kThumbHeight + kSectionGap;
   }
-  height_ = y + kPad - kSectionGap;
+
+  savedLabel_ = RECT{kPad + 2, y, width_ - kPad, y + kLabelHeight};
+  y += kLabelHeight;
+  saveRect_ = RECT{kPad, y, width_ - kPad, y + 28};
+  y += 36;
+  saved_.clear();
+  const int tileW = (contentWidth - 2 * kThumbGap) / 3;
+  const int count = static_cast<int>(SavedSplitStore::Get().items().size());
+  for (int i = 0; i < count; ++i) {
+    const int x = kPad + (i % 3) * (tileW + kThumbGap);
+    const int top = y + (i / 3) * 100;
+    saved_.push_back(RECT{x, top, x + tileW, top + 72});
+  }
+  height_ = y + (count + 2) / 3 * 100 + kPad;
+}
+
+void SplitPicker::PaintSaved(HDC hdc) {
+  const auto& items = SavedSplitStore::Get().items();
+  PaintText(hdc, L"Saved Split Views", savedLabel_, fontSmall_, pageui::kMuted,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+  const bool full = items.size() >= SavedSplitStore::kMax;
+  const wchar_t* text = full ? L"Full: delete one to save another"
+                        : canSave_ ? L"+ Save this split view"
+                                   : L"Open a split view to save it";
+  RoundBox(hdc, saveRect_, 10, pageui::kPanel2,
+           hoverId_ == 99 && canSave_ && !full ? Theme::Accent() : pageui::kPanel2, 1);
+  PaintText(hdc, text, saveRect_, fontSmall_, pageui::kText,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+  for (size_t n = 0; n < saved_.size() && n < items.size(); ++n) {
+    const SavedSplit& view = items[n];
+    const split::Preset* preset = split::FindPreset(view.preset);
+    if (!preset) continue;
+    const RECT& r = saved_[n];
+    const bool hot = hoverId_ == 100 + static_cast<int>(n) ||
+                     hoverId_ == 200 + static_cast<int>(n);
+    RoundBox(hdc, r, kThumbRadius, pageui::kPanel2,
+             hot ? Theme::Accent() : pageui::kPanel2, 1);
+    const split::PixelRect inner{r.left + 6, r.top + 6, r.right - 6, r.bottom - 6};
+    for (int i = 0; i < preset->panes; ++i) {
+      const split::PixelRect p = split::PaneRect(*preset, i, inner, 3);
+      const RECT pane{p.left, p.top, p.right, p.bottom};
+      RoundBox(hdc, pane, 4, pageui::kBg, pageui::kBorder, 1);
+      const std::wstring host = FaviconHost(view.url[i]);
+      const int cx = (p.left + p.right) / 2, cy = (p.top + p.bottom) / 2;
+      // Narrow rows and columns get a smaller icon so it stays inside.
+      const int size = std::max<int>(
+          8, std::min<int>({16, static_cast<int>(p.right - p.left) - 2,
+                            static_cast<int>(p.bottom - p.top) - 2}));
+      if (!host.empty() &&
+          !FaviconCache::Get().DrawPlain(hdc, host, cx, cy, size)) {
+        const std::wstring letter(1, static_cast<wchar_t>(towupper(
+            host[host.rfind(L"www.", 0) == 0 && host.size() > 4 ? 4 : 0])));
+        PaintText(hdc, letter, RECT{cx - 8, cy - 8, cx + 8, cy + 8}, fontSmall_,
+                  pageui::kText, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+      }
+    }
+    PaintText(hdc, view.name, RECT{r.left, r.bottom + 2, r.right, r.bottom + 20},
+              fontSmall_, pageui::kText,
+              DT_CENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (hot) {  // delete button
+      const RECT x{r.right - 20, r.top + 2, r.right - 2, r.top + 20};
+      RoundBox(hdc, x, 18, pageui::kBg, Theme::Accent(), 1);
+      PaintText(hdc, L"\u00D7", x, fontSmall_, pageui::kText,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+  }
 }
 
 void SplitPicker::Place(POINT topRightScreen) {
@@ -174,6 +240,15 @@ void SplitPicker::Toggle(POINT topRightScreen) {
     Hide();
     return;
   }
+  anchor_ = topRightScreen;
+  BuildLayout();
+  std::vector<std::wstring> hosts;
+  for (const SavedSplit& view : SavedSplitStore::Get().items()) {
+    for (const std::wstring& url : view.url) {
+      if (!url.empty()) hosts.push_back(FaviconHost(url));
+    }
+  }
+  FaviconCache::Get().Request(hosts);
   Place(topRightScreen);
   visible_ = true;
   hoverId_ = -1;
@@ -200,6 +275,13 @@ int SplitPicker::HitTest(int x, int y) const {
   const POINT point{x, y};
   for (const Thumb& thumb : thumbs_) {
     if (PtInRect(&thumb.rect, point)) return thumb.presetId;
+  }
+  if (PtInRect(&saveRect_, point)) return 99;
+  for (size_t i = 0; i < saved_.size(); ++i) {
+    const RECT& r = saved_[i];
+    if (!PtInRect(&r, point)) continue;
+    const bool onDelete = x >= r.right - 20 && y <= r.top + 20;
+    return (onDelete ? 200 : 100) + static_cast<int>(i);
   }
   return -1;
 }
@@ -232,6 +314,7 @@ void SplitPicker::Paint(HDC hdc, const RECT& client) {
     DrawThumb(hdc, thumb.rect, *preset, hoverId_ == thumb.presetId,
               currentId_ == thumb.presetId, accent);
   }
+  PaintSaved(hdc);
 }
 
 LRESULT CALLBACK SplitPicker::WindowProc(HWND hwnd, UINT message, WPARAM wParam,
@@ -317,7 +400,19 @@ LRESULT SplitPicker::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
       }
       if (message != WM_LBUTTONDOWN) return 0;
       const int id = HitTest(x, y);
-      if (id >= 0) {
+      auto& store = SavedSplitStore::Get();
+      if (id >= 200 || id == 99) {  // delete or save: stay open
+        if (id >= 200) store.Erase(id - 200);
+        else if (canSave_ && onSave_) onSave_();
+        BuildLayout();
+        Place(anchor_);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+      } else if (id >= 100) {
+        if (static_cast<size_t>(id - 100) >= store.items().size()) return 0;
+        const SavedSplit view = store.items()[id - 100];
+        Hide();
+        if (onLoad_) onLoad_(view);
+      } else if (id >= 0) {
         const auto callback = onChoose_;
         Hide();
         if (callback) callback(id);

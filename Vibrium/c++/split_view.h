@@ -14,6 +14,8 @@
 #include <functional>
 #include <vector>
 
+#include "split_saved.h"
+
 namespace vibrium {
 
 class SplitPicker {
@@ -33,6 +35,13 @@ class SplitPicker {
 
   // Layout that is on right now; its thumbnail gets the accent outline.
   void SetCurrentPreset(int presetId);
+
+  // "Saved Split Views": whether there is a split to save, and what to do.
+  void SetCanSave(bool canSave) { canSave_ = canSave; }
+  void SetOnSave(std::function<void()> callback) { onSave_ = std::move(callback); }
+  void SetOnLoad(std::function<void(const SavedSplit&)> callback) {
+    onLoad_ = std::move(callback);
+  }
 
   // Called with the chosen preset id (0 = turn split screen off) after the
   // picker has closed.
@@ -57,6 +66,16 @@ class SplitPicker {
   void Place(POINT topRightScreen);
   void Paint(HDC hdc, const RECT& client);
   int HitTest(int x, int y) const;  // preset id under the point, -1 = none
+
+  void PaintSaved(HDC hdc);
+
+  std::vector<RECT> saved_;
+  RECT saveRect_{};
+  RECT savedLabel_{};
+  POINT anchor_{};
+  bool canSave_ = false;
+  std::function<void()> onSave_;
+  std::function<void(const SavedSplit&)> onLoad_;
 
   HWND hwnd_ = nullptr;
   HWND owner_ = nullptr;
