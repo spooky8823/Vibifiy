@@ -100,6 +100,9 @@ constexpr UINT_PTR kPasswordPromptTimer = 9;
 constexpr UINT_PTR kSplitHoverTimer = 10;
 constexpr UINT_PTR kSplitHoverHideTimer = 11;
 constexpr UINT_PTR kSplitCornerTimer = 12;
+// How long the mouse must rest in a page pane's top-right corner before the
+// close / menu controls appear, so they do not cover the page's own buttons.
+constexpr ULONGLONG kSplitCornerDwellMs = 1500;
 constexpr UINT kFinalizeShutdownMessage = WM_APP + 1;
 // Posted by BrowserClient when a page asks for a new window/tab. lParam is
 // an OpenTabRequest* (owned by the receiver).
@@ -4346,6 +4349,7 @@ public:
         HWND under = WindowFromPoint(cursor);
         HWND root = under ? GetAncestor(under, GA_ROOT) : nullptr;
         if (root != hwnd_ && root != corner_->handle()) {
+            if (!corner_->IsShown()) cornerDwellPane_ = -1;
             corner_->RequestHide();
             return;
         }
@@ -4357,12 +4361,23 @@ public:
             GetCornerStackScreenRect(*host, pane, emptyPane, stack);
             if (PtInRect(&stack, cursor)) {
                 // Do not pop up while the user is dragging something across.
-                if (!buttonDown || corner_->IsShown()) {
+                const ULONGLONG now = GetTickCount64();
+                if (pane != cornerDwellPane_) {
+                    cornerDwellPane_ = pane;
+                    cornerDwellStart_ = now;
+                }
+                // Clicking the page restarts the wait.
+                if (buttonDown && !corner_->IsShown()) cornerDwellStart_ = now;
+                // An empty pane has no page underneath: show at once.
+                if (emptyPane || now - cornerDwellStart_ >= kSplitCornerDwellMs) {
                     corner_->ShowFor(pane, emptyPane, stack);
+                } else {
+                    corner_->RequestHide();  // another pane's controls
                 }
                 return;
             }
         }
+        if (!corner_->IsShown()) cornerDwellPane_ = -1;
         corner_->RequestHide();
     }
 
@@ -5225,6 +5240,8 @@ private:
     std::unique_ptr<SplitPicker> splitPicker_;
     std::unique_ptr<SplitHoverCard> hoverCard_;
     std::unique_ptr<SplitCorner> corner_;  // close / menu in a pane's corner
+    int cornerDwellPane_ = -1;       // pane whose corner the mouse is in
+    ULONGLONG cornerDwellStart_ = 0;  // when it got there
     std::unique_ptr<SplitPaneMenu> paneMenu_;  // menu of a split tab's section
     int paneMenuHostId_ = -1;
     int paneMenuPane_ = -1;
