@@ -2178,6 +2178,8 @@ public:
         const HWND known[] = {
             tabBar_ ? tabBar_->GetHandle() : nullptr,
             searchBar_ ? searchBar_->GetHandle() : nullptr,
+            // Without this the bar is hidden on every tab switch.
+            bookmarkBar_ ? bookmarkBar_->Handle() : nullptr,
             settingsPage_ ? settingsPage_->handle() : nullptr,
             historyPage_ ? historyPage_->handle() : nullptr,
             downloadsPage_ ? downloadsPage_->handle() : nullptr,
