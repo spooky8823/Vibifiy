@@ -4,6 +4,7 @@
 #endif
 #include <windows.h>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -218,6 +219,31 @@ inline COLORREF LightOf(COLORREF dark) {
     }
   }
 }
+// Light surfaces keep the accent's hue but stay bright and clean. Mixing a
+// dark accent into grey (the old way) looked muddy. `amount` is 0..92.
+inline COLORREF PastelOf(COLORREF acc, COLORREF lightBase, int amount) {
+  const double r = GetRValue(acc) / 255.0, g = GetGValue(acc) / 255.0,
+               b = GetBValue(acc) / 255.0;
+  const double hi = std::max({r, g, b}), lo = std::min({r, g, b}), d = hi - lo;
+  double h = 0, s = 0;
+  if (d > 0.02) {  // greys stay grey
+    s = std::max(d / (1 - std::abs(hi + lo - 1)), 0.80);
+    if (hi == r) h = std::fmod((g - b) / d + 6, 6.0);
+    else if (hi == g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+  }
+  // Darker neutral bases (hover, borders) stay a step darker than the page.
+  const double depth = std::max(0, 245 - GetRValue(lightBase)) / 255.0;
+  const double l = 0.98 - depth * 0.6 - amount * 0.0018;
+  const double c = (1 - std::abs(2 * l - 1)) * s;
+  const double x = c * (1 - std::abs(std::fmod(h, 2.0) - 1));
+  const double m = l - c / 2;
+  const double rgb[6][3] = {{c, x, 0}, {x, c, 0}, {0, c, x},
+                            {0, x, c}, {x, 0, c}, {c, 0, x}};
+  const double* p = rgb[static_cast<int>(h) % 6];
+  auto byte = [m](double v) { return static_cast<int>((v + m) * 255 + 0.5); };
+  return RGB(byte(p[0]), byte(p[1]), byte(p[2]));
+}
 // `base` is a neutral dark shade. Dark mode: it with a share of a darkened
 // accent mixed in. Light mode: its light counterpart mixed with a lightened
 // accent scaled by `strength` (1..100).
@@ -225,8 +251,7 @@ inline COLORREF TintedForStrength(COLORREF acc, COLORREF base, int percent, int 
   const int s = std::clamp(strength, 1, 100);
   const int scaled = std::clamp(percent * s / 30, 1, 92);
   if (!IsLight()) return Mix(base, Mix(acc, RGB(0, 0, 0), 35), scaled);
-  const int whiteWash = 55 - (s * 35) / 100;  // 55 at 1% down to 20 at 100%
-  return Mix(LightOf(base), Mix(acc, RGB(255, 255, 255), whiteWash), scaled);
+  return PastelOf(acc, LightOf(base), scaled);
 }
 inline COLORREF TintedFor(COLORREF acc, COLORREF base, int percent) {
   return TintedForStrength(acc, base, percent, tintStrength);

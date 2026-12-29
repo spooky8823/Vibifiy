@@ -17,6 +17,8 @@
 
 #include "picture_cache.h"
 
+#include "theme.h"
+
 namespace vibrium {
 
 struct Bookmark {
@@ -166,12 +168,19 @@ inline COLORREF& Accent() {
 // A dark background tinted with the accent; `percent` of accent.
 inline COLORREF Tint(int percent) {
   const COLORREF a = Accent();
+  if (Theme::IsLight()) return Theme::TintedFor(a, RGB(18, 18, 20), percent);
   auto mix = [percent](int c) { return (c * percent + 18 * (100 - percent)) / 100; };
   return RGB(mix(GetRValue(a)), mix(GetGValue(a)), mix(GetBValue(a)));
 }
 
-constexpr COLORREF kWhite = RGB(245, 245, 247);
-constexpr COLORREF kDim = RGB(165, 160, 185);
+// Text colours that follow dark / light mode.
+struct ThemeInk {
+  COLORREF dark, light;
+  operator COLORREF() const { return Theme::IsLight() ? light : dark; }
+};
+constexpr ThemeInk kWhite{RGB(245, 245, 247), RGB(28, 26, 38)};
+constexpr ThemeInk kDim{RGB(165, 160, 185), RGB(98, 94, 116)};
+constexpr COLORREF kOnAccent = RGB(245, 245, 247);
 constexpr int kList = 200;
 
 inline HFONT Font(int size, int weight = FW_NORMAL) {
@@ -206,7 +215,7 @@ inline void SiteIcon(HDC dc, const Bookmark& b, int cx, int cy) {
   const RECT disc{cx - 8, cy - 8, cx + 8, cy + 8};
   Rounded(dc, disc, Accent(), 16);
   const std::wstring& name = b.title.empty() ? b.url : b.title;
-  Text(dc, name.substr(0, 1), disc, kWhite, DT_CENTER);
+  Text(dc, name.substr(0, 1), disc, kOnAccent, DT_CENTER);
 }
 
 struct Window {
@@ -295,7 +304,8 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam,
           wchar_t label[32] = L"";
           GetWindowTextW(item->hwndItem, label, 32);
           HGDIOBJ old = SelectObject(item->hDC, w->font);
-          Text(item->hDC, label, r, kWhite, DT_CENTER);
+          Text(item->hDC, label, r,
+               item->CtlID == IDOK ? kOnAccent : COLORREF(kWhite), DT_CENTER);
           SelectObject(item->hDC, old);
         }
         return TRUE;

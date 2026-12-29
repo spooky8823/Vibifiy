@@ -1359,6 +1359,10 @@ public:
                     searchBar_->RefreshColours();
                     InvalidateRect(searchBar_->GetHandle(), nullptr, TRUE);
                 }
+                // Bookmark strip and the frame around the page.
+                UpdateBookmarks();
+                RedrawWindow(hwnd_, nullptr, nullptr,
+                             RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             });
         }
 
@@ -4958,6 +4962,7 @@ private:
                 Theme::NotifyPaletteChanged();
                 self->ApplyTitleBarTheme();
                 if (self->searchBar_) self->searchBar_->RefreshColours();
+                self->UpdateBookmarks();
                 RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             }
             break;
