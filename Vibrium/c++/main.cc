@@ -103,6 +103,9 @@ constexpr UINT_PTR kSplitCornerTimer = 12;
 // How long the mouse must rest in a page pane's top-right corner before the
 // close / menu controls appear, so they do not cover the page's own buttons.
 constexpr ULONGLONG kSplitCornerDwellMs = 1500;
+// Size of the corner area that counts as resting there. Bigger than the
+// controls themselves, so nobody has to hold the mouse on an invisible dot.
+constexpr int kSplitCornerZone = 80;
 constexpr UINT kFinalizeShutdownMessage = WM_APP + 1;
 // Posted by BrowserClient when a page asks for a new window/tab. lParam is
 // an OpenTabRequest* (owned by the receiver).
@@ -4359,7 +4362,10 @@ public:
             const bool emptyPane = host->splitPane[pane] < 0;
             RECT stack{};
             GetCornerStackScreenRect(*host, pane, emptyPane, stack);
-            if (PtInRect(&stack, cursor)) {
+            // Up to the pane's very edge (the controls sit 4px inside it).
+            const RECT zone{stack.right + 4 - kSplitCornerZone, stack.top - 4,
+                            stack.right + 4, stack.top - 4 + kSplitCornerZone};
+            if (PtInRect(&zone, cursor)) {
                 // Do not pop up while the user is dragging something across.
                 const ULONGLONG now = GetTickCount64();
                 if (pane != cornerDwellPane_) {
