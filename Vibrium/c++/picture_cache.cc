@@ -411,21 +411,23 @@ void FaviconCache::Store(const std::wstring& pageUrl, HBITMAP bitmap) {
   const std::wstring host = HostOfUrl(pageUrl);
   if (s.dir.empty() || host.empty() || !bitmap) return;
   const std::filesystem::path file = s.dir / (host + L".png");
+  // The browser's icon is better than a /favicon.ico download (or a stale
+  // file), so it replaces the file on the first visit of each session.
+  static auto* stored = new std::set<std::wstring>();  // UI thread only
   ULONGLONG age = 0;
-  if (FileAge(file, &age) && age < kDayTicks) return;  // fresh enough
+  if (stored->count(host) && FileAge(file, &age) && age < kDayTicks) return;
 
-  DIBSECTION dib{};
-  if (GetObjectW(bitmap, sizeof(dib), &dib) != sizeof(dib) ||
-      !dib.dsBm.bmBits || dib.dsBm.bmBitsPixel != 32 ||
-      dib.dsBmih.biHeight >= 0) {
-    return;  // only the browser's own top-down PARGB icons are handled
-  }
+  std::vector<BYTE> pixels;
+  int width = 0, height = 0;
+  if (!ReadBitmapPixels(bitmap, &pixels, &width, &height)) return;
   EnsureGdiplus();
-  Gdiplus::Bitmap view(dib.dsBm.bmWidth, dib.dsBm.bmHeight,
-                       dib.dsBm.bmWidthBytes, PixelFormat32bppPARGB,
-                       static_cast<BYTE*>(dib.dsBm.bmBits));
+  Gdiplus::Bitmap view(width, height, width * 4, PixelFormat32bppPARGB,
+                       pixels.data());
   BitmapPtr square = SquareOf(view, kFaviconSize);
-  if (square && SavePng(*square, file)) ForgetPicture(L"fav:" + host);
+  if (square && SavePng(*square, file)) {
+    stored->insert(host);
+    ForgetPicture(L"fav:" + host);
+  }
 }
 
 bool FaviconCache::Draw(HDC hdc, const std::wstring& host, int cx, int cy,

@@ -6,6 +6,8 @@
 
 #include <windows.h>
 
+#include <vector>
+
 namespace vibrium {
 
 // Starts GDI+ once for the process (safe to call repeatedly).
@@ -16,6 +18,10 @@ void EnsureGdiplus();
 // caller can draw a fallback.
 bool DrawTintedIcon(HDC hdc, const wchar_t* name, COLORREF tint, int cx,
                     int cy, int size);
+
+// Copies a bitmap's 32-bit pixels, alpha included, as top-down rows.
+bool ReadBitmapPixels(HBITMAP bitmap, std::vector<BYTE>* pixels, int* width,
+                      int* height);
 
 // Draws a favicon (the 32-bit bitmap CEF hands over) scaled to `size` x
 // `size` with its top-left corner at (x, y). Keeps transparency. Does nothing

@@ -108,29 +108,49 @@ bool DrawTintedIcon(HDC hdc, const wchar_t* name, COLORREF tint, int cx,
   return true;
 }
 
+// GetObject() reports a positive biHeight even for top-down DIB sections, so
+// orientation cannot be read from it. GetDIBits returns the order we ask for.
+bool ReadBitmapPixels(HBITMAP bitmap, std::vector<BYTE>* pixels, int* width,
+                      int* height) {
+  BITMAP source{};
+  if (!bitmap || GetObjectW(bitmap, sizeof(source), &source) != sizeof(source) ||
+      source.bmBitsPixel != 32 || source.bmWidth <= 0 || source.bmHeight <= 0) {
+    return false;
+  }
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = source.bmWidth;
+  info.bmiHeader.biHeight = -source.bmHeight;  // top-down
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+  pixels->resize(static_cast<size_t>(source.bmWidth) * source.bmHeight * 4);
+  HDC screen = GetDC(nullptr);
+  const int lines = GetDIBits(screen, bitmap, 0, source.bmHeight,
+                              pixels->data(), &info, DIB_RGB_COLORS);
+  ReleaseDC(nullptr, screen);
+  *width = source.bmWidth;
+  *height = source.bmHeight;
+  return lines == source.bmHeight;
+}
+
 void DrawFavicon(HDC hdc, HBITMAP bitmap, int x, int y, int size) {
-  if (!bitmap || size <= 0) return;
+  if (size <= 0) return;
   EnsureGdiplus();
 
-  // Bitmap(HBITMAP) throws the alpha channel away (transparent icons get a
-  // black box), so wrap the DIB's own premultiplied pixels when possible.
-  DIBSECTION dib{};
-  std::unique_ptr<Gdiplus::Bitmap> image;
-  if (GetObjectW(bitmap, sizeof(dib), &dib) == sizeof(dib) &&
-      dib.dsBm.bmBits && dib.dsBm.bmBitsPixel == 32 &&
-      dib.dsBmih.biHeight < 0) {
-    image = std::make_unique<Gdiplus::Bitmap>(
-        dib.dsBm.bmWidth, dib.dsBm.bmHeight, dib.dsBm.bmWidthBytes,
-        PixelFormat32bppPARGB, static_cast<BYTE*>(dib.dsBm.bmBits));
-  } else {
-    image = std::make_unique<Gdiplus::Bitmap>(bitmap, nullptr);
-  }
-  if (image->GetLastStatus() != Gdiplus::Ok) return;
+  // Gdiplus::Bitmap(HBITMAP) discards alpha (transparent icons get a black
+  // box), so hand GDI+ the premultiplied pixels themselves.
+  std::vector<BYTE> pixels;
+  int width = 0, height = 0;
+  if (!ReadBitmapPixels(bitmap, &pixels, &width, &height)) return;
+  Gdiplus::Bitmap image(width, height, width * 4, PixelFormat32bppPARGB,
+                        pixels.data());
+  if (image.GetLastStatus() != Gdiplus::Ok) return;
 
   Gdiplus::Graphics g(hdc);
   g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
   g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-  g.DrawImage(image.get(), x, y, size, size);
+  g.DrawImage(&image, x, y, size, size);
 }
 
 void DrawHoverCircle(HDC hdc, int cx, int cy, int diameter, int alpha) {
