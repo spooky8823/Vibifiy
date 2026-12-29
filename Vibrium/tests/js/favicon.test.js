@@ -44,7 +44,12 @@ test('the icon survives moves inside one site (single-page apps)', () => {
   assert.match(main, /bool SameSiteForIcon\(/);
 });
 
+const iconUtil = fs.readFileSync(path.join(root, 'c++', 'icon_util.cc'), 'utf8');
+
 test('the tab strip keeps the icon transparency', () => {
-  assert.match(tabbar, /PixelFormat32bppPARGB/);
-  assert.match(tabbar, /dib\.dsBmih\.biHeight < 0/);
+  assert.match(tabbar, /vibrium::DrawFavicon\(hdc, tabs_\[i\]\.iconBitmap/);
+  assert.match(iconUtil, /GetDIBits\(/);
+  assert.match(iconUtil, /PixelFormat32bppPARGB/);
+  // GetObject() reports a positive height even for top-down bitmaps.
+  assert.doesNotMatch(iconUtil, /dsBmih\.biHeight/);
 });
