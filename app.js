@@ -75,7 +75,7 @@ function inlineReadme(source){
   let text=String(source).replace(/<img\b[^>]*\/?>/gi,tag=>{const token="READMEHTML"+fragments.length+"TOKEN";fragments.push(sanitizeReadmeHtml(tag));return token});
   text=esc(text);
   text=text.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g,(m,alt,url)=>'<img src="'+esc(url)+'" alt="'+esc(alt)+'" loading="lazy">');
-  text=text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,(m,label,url)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>');
+  text=text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(m,label,url)=>{let href=safeReadmeUrl(url);if(!href)return label;if(/^\.\.?\//.test(url)){try{href=new URL(url,"https://github.com/"+OWNER+"/"+REPO+"/tree/main/").href}catch(e){return label}}return '<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>'});
   text=text.replace(/\x60([^\x60]+)\x60/g,"<code>$1</code>").replace(/\*\*(.*?)\*\*/g,"<strong>$1</strong>").replace(/\*([^*]+)\*/g,"<em>$1</em>");
   fragments.forEach((fragment,index)=>{text=text.replace("READMEHTML"+index+"TOKEN",fragment)});
   return text;
