@@ -265,3 +265,14 @@ html[data-theme="dark"] .app-card .card-desc{color:#b7b0c3}
     padding-right:clamp(28px,5.8vw,92px);
   }
 }
+
+/* README HTML blocks, images and centered repository badges */
+.repository-readme-content img{display:inline-block;max-width:100%;height:auto;vertical-align:middle}
+.repository-readme-content p[align="center"],.repository-readme-content div[align="center"]{text-align:center}
+.repository-readme-content p[align="center"] img{margin:8px auto}
+.repository-readme-content a{color:var(--purple);text-decoration:underline;text-underline-offset:3px}
+.repository-readme-content blockquote{border-left:3px solid var(--purple);padding:4px 16px;margin:18px 0;color:var(--muted)}
+.repository-readme-content pre{overflow:auto;padding:15px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.repository-readme-content code{font-family:"DM Mono",monospace}
+.repository-readme-content ul{padding-left:24px}
+.repository-readme-content li{margin:5px 0}
