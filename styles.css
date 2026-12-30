@@ -220,3 +220,11 @@ html[data-theme="dark"] .app-card .card-desc{color:#b7b0c3}
 .readme-section h2,.feedback h2,.related-apps h2{font:600 26px Manrope,sans-serif;letter-spacing:-1px;margin:9px 0 20px}
 .readme{max-width:900px}
 @media(max-width:760px){.product-hero{grid-template-columns:1fr;gap:22px}.product-identity{align-items:flex-start;gap:16px}.product-identity .app-icon{width:76px;height:76px;border-radius:17px}.detail-actions{max-width:320px}}
+
+.platform-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:0 0 12px}
+.platform-choice{display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:8px 7px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--muted);font:11px Manrope,sans-serif;cursor:pointer}
+.platform-choice svg{width:17px;height:17px;flex:0 0 auto}
+.platform-choice:hover,.platform-choice.selected{border-color:var(--purple);color:var(--ink)}
+.platform-choice.selected{background:color-mix(in srgb,var(--purple) 13%,transparent);box-shadow:inset 0 0 0 1px var(--purple)}
+.other-download-heading{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:760px){.platform-choice{font-size:10px;gap:5px}.platform-choice svg{width:15px;height:15px}}
