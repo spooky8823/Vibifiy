@@ -68,3 +68,23 @@ html[data-theme="dark"] .readme th,html[data-theme="dark"] .readme td{border-col
 html[data-theme="dark"] .feedback-form{background:#24212b;border-color:#393541}
 @media(max-width:760px){.app-page .detail-shell{padding:22px 7% 65px}.product-hero{grid-template-columns:1fr;gap:24px;padding:18px 0 28px}.product-identity{align-items:flex-start;gap:16px}.product-identity .app-icon{width:76px;height:76px;border-radius:16px}.product-identity h1{font-size:34px}.product-hero .detail-actions{flex-direction:row;flex-wrap:wrap}.product-hero .detail-actions a{width:auto;flex:1 1 150px}.readme-section{padding-top:32px}.related-apps{margin-top:42px}}
 @media(max-width:430px){.product-identity p{font-size:12px}.product-identity h1{font-size:29px}.readme-section>h2,.related-apps>h2,.feedback>h2{font-size:24px}}
+
+/* Single download action with an expandable list of release files */
+.download-menu{position:relative;min-width:190px}
+.download-trigger{width:100%;min-height:48px;gap:14px;cursor:pointer;font:700 13px "DM Sans",sans-serif}
+.download-trigger span{font-size:17px;transition:transform .18s}
+.download-trigger[aria-expanded="true"] span{transform:rotate(180deg)}
+.download-options{position:absolute;z-index:12;top:calc(100% + 9px);left:0;right:0;min-width:260px;padding:13px;background:var(--white);border:1px solid var(--line);box-shadow:0 14px 35px rgba(0,0,0,.16)}
+.download-options[hidden]{display:none}
+.download-options-title{font:10px "DM Mono",monospace;letter-spacing:1px;color:var(--muted);padding:3px 5px 10px}
+.download-option{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:12px 7px;border-top:1px solid var(--line);color:var(--ink);font-size:12px;text-decoration:none}
+.download-option:hover{color:var(--purple);background:rgba(120,90,210,.06)}
+.download-option-meta{color:var(--purple);white-space:nowrap;font-size:11px}
+.release-notes-link{display:block;border-top:1px solid var(--line);padding:12px 7px 3px;color:var(--muted);font-size:11px}
+.download-empty{margin:5px;padding:8px;color:var(--muted);font-size:12px;line-height:1.6}
+.download-empty a{color:var(--purple)}
+html[data-theme="dark"] .download-options{background:#211e28;border-color:#494451;box-shadow:0 14px 35px rgba(0,0,0,.4)}
+html[data-theme="dark"] .download-option{color:#f0eef5;border-color:#494451}
+html[data-theme="dark"] .download-option:hover{background:#302a3a}
+html[data-theme="dark"] .release-notes-link{border-color:#494451}
+@media(max-width:760px){.download-menu{width:100%}.download-options{min-width:0}}
