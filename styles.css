@@ -228,3 +228,29 @@ html[data-theme="dark"] .app-card .card-desc{color:#b7b0c3}
 .platform-choice.selected{background:color-mix(in srgb,var(--purple) 13%,transparent);box-shadow:inset 0 0 0 1px var(--purple)}
 .other-download-heading{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
 @media(max-width:760px){.platform-choice{font-size:10px;gap:5px}.platform-choice svg{width:15px;height:15px}}
+
+/* Compact four-column application catalogue */
+@media(min-width:1101px){
+ .app-list{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+ .app-card{aspect-ratio:1 / 1.08;min-height:0;padding:19px;border-radius:18px}
+ .app-card .app-icon{width:52px;height:52px;border-radius:14px;padding:4px}
+ .app-card .card-title{font-size:21px;margin:20px 0 6px;letter-spacing:-.7px}
+ .app-card .card-desc{font-size:11px;line-height:1.6;margin-bottom:16px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+ .app-card .card-status{font-size:9px;padding:5px 7px}
+ .app-card .card-bottom{padding-top:12px;font-size:9px;gap:8px}
+ .app-card .card-bottom strong{font-size:10px}
+ .app-card .card-arrow{font-size:13px;margin-left:4px}
+}
+@media(min-width:761px) and (max-width:1100px){
+ .app-list{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+ .app-card{aspect-ratio:1 / .9;min-height:0;padding:23px;border-radius:19px}
+ .app-card .app-icon{width:58px;height:58px}
+ .app-card .card-title{font-size:24px;margin-top:22px}
+}
+@media(max-width:760px){
+ .app-list{grid-template-columns:1fr;gap:14px}
+ .app-card{aspect-ratio:auto;min-height:245px;padding:20px;border-radius:17px}
+ .app-card .app-icon{width:54px;height:54px}
+ .app-card .card-title{font-size:23px;margin-top:19px}
+ .app-card .card-desc{font-size:12px;line-height:1.6}
+}
