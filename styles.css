@@ -88,3 +88,60 @@ html[data-theme="dark"] .download-option{color:#f0eef5;border-color:#494451}
 html[data-theme="dark"] .download-option:hover{background:#302a3a}
 html[data-theme="dark"] .release-notes-link{border-color:#494451}
 @media(max-width:760px){.download-menu{width:100%}.download-options{min-width:0}}
+
+/* Polished community form surfaces */
+.feedback-form{
+  border:1px solid var(--line);
+  border-radius:16px;
+  padding:26px;
+  background:var(--white);
+  box-shadow:0 10px 30px rgba(25,18,40,.06);
+}
+.feedback-form .field input,
+.feedback-form .field textarea{
+  border-radius:8px;
+  transition:border-color .18s,box-shadow .18s;
+}
+.feedback-form .field input:focus,
+.feedback-form .field textarea:focus{
+  border-color:var(--purple);
+  box-shadow:0 0 0 3px rgba(145,105,235,.13);
+}
+.feedback-form .submit-button{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:9px;
+  min-height:46px;
+  padding:0 24px;
+  border:1px solid transparent;
+  border-radius:9px;
+  background:linear-gradient(135deg,#9868ed,#7044d4);
+  color:#fff;
+  font:700 12px "DM Sans",sans-serif;
+  letter-spacing:.35px;
+  box-shadow:0 5px 15px rgba(112,68,212,.24);
+  transition:transform .18s,box-shadow .18s,filter .18s;
+}
+.feedback-form .submit-button:not(:disabled):hover{
+  transform:translateY(-2px);
+  filter:brightness(1.08);
+  box-shadow:0 9px 22px rgba(112,68,212,.32);
+}
+.feedback-form .submit-button:not(:disabled):active{transform:translateY(0)}
+.feedback-form .submit-button:disabled{
+  opacity:.48;
+  cursor:not-allowed;
+  box-shadow:none;
+}
+html[data-theme="dark"] .feedback-form{
+  background:#24212b;
+  border-color:#45404f;
+  box-shadow:0 12px 32px rgba(0,0,0,.2);
+}
+html[data-theme="dark"] .feedback-form .field input,
+html[data-theme="dark"] .feedback-form .field textarea{
+  border-color:#494451;
+  border-radius:8px;
+}
+@media(max-width:600px){.feedback-form{padding:19px;border-radius:13px}}
