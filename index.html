@@ -14,9 +14,9 @@
 </head>
 <body>
   <header class="site-header">
-    <a class="brand" href="./" aria-label="Vibifiy home"><img src="logo.jpg" alt=""><span>vibifiy</span></a>
+    <a class="brand" href="#home" id="homeNav" aria-label="Vibifiy home"><img src="logo.jpg" alt=""><span>vibifiy</span></a>
     <nav class="main-nav" aria-label="Main navigation">
-      <a class="nav-link active" href="#apps" id="appsNav">Apps</a>
+      <a class="nav-link" href="#apps" id="appsNav">Apps</a>
       <a class="nav-link" href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">GitHub <span class="external">↗</span></a>
     </nav>
     <a class="header-note" href="#about">Independent software studio <span>↗</span></a>
@@ -24,8 +24,33 @@
     <button class="mobile-menu" id="mobileMenu" aria-label="Open navigation">☰</button>
   </header>
 
-  <main>
-    <section class="catalog" id="apps">
+  <main class="page-stage">
+    <section class="page-view home-view active" id="homePage">
+      <section class="intro" id="home">
+        <div class="eyebrow"><span class="live-dot"></span>THE VIBIFIY SOFTWARE CATALOGUE</div>
+        <div class="intro-grid">
+          <h1>Useful software.<br><em>Open by design.</em></h1>
+          <div class="intro-copy">
+            <p>Tools built in public, shaped by real projects, and made available for people to use, inspect and improve.</p>
+            <a class="text-link" href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">Explore the source code <span>↗</span></a>
+          </div>
+        </div>
+        <div class="intro-rule"><span>01 / THE STUDIO</span><span>OPEN SOURCE · COMMUNITY BUILT</span></div>
+      </section>
+      <section class="repository-readme" id="repositoryReadme" aria-label="Vibifiy repository README">
+        <div class="eyebrow muted">ABOUT THE PROJECT</div>
+        <div class="repository-readme-content" id="repositoryReadmeContent"><p class="catalog-foot">Loading the repository README…</p></div>
+      </section>
+      <section class="studio-note">
+        <div class="studio-mark">V.</div>
+        <div><div class="eyebrow muted">A NOTE ON THE WORK</div><h2>Built openly.<br>Improved together.</h2></div>
+        <p>Every project has its own pace and purpose. Browse the source, try a release, and leave useful feedback where it can help shape what comes next.</p>
+        <a class="round-link" href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer" aria-label="Open GitHub">↗</a>
+      </section>
+    </section>
+
+    <section class="page-view apps-view" id="appsPage" aria-label="Applications">
+      <section class="catalog" id="apps">
       <div class="catalog-tools">
         <label class="search-wrap"><span>⌕</span><input id="searchInput" type="search" placeholder="Search applications" autocomplete="off"></label>
       </div>
@@ -34,10 +59,6 @@
       </div>
       <p class="catalog-foot" id="catalogStatus">Loading the catalogue from GitHub…</p>
     </section>
-
-    <section class="repository-readme" id="repositoryReadme" aria-label="Vibifiy repository README">
-      <div class="eyebrow muted">ABOUT THE PROJECT</div>
-      <div class="repository-readme-content" id="repositoryReadmeContent"><p class="catalog-foot">Loading the repository README…</p></div>
     </section>
 
     <section id="appPage" class="app-page" hidden>
@@ -45,12 +66,6 @@
         <a href="./#apps" class="detail-back" id="backToApps">← ALL APPS</a>
         <div id="detailContent"></div>
       </div>
-    </section>
-    <section class="studio-note">
-      <div class="studio-mark">V.</div>
-      <div><div class="eyebrow muted">A NOTE ON THE WORK</div><h2>Built openly.<br>Improved together.</h2></div>
-      <p>Every project has its own pace and purpose. Browse the source, try a release, and leave useful feedback where it can help shape what comes next.</p>
-      <a class="round-link" href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer" aria-label="Open GitHub">↗</a>
     </section>
   </main>
 
