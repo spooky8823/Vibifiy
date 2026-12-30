@@ -254,3 +254,14 @@ html[data-theme="dark"] .app-card .card-desc{color:#b7b0c3}
  .app-card .card-title{font-size:23px;margin-top:19px}
  .app-card .card-desc{font-size:12px;line-height:1.6}
 }
+
+/* Catalogue alignment: comfortably inset from the left edge */
+@media(min-width:761px){
+  .apps-view .catalog{
+    max-width:1500px;
+    margin-left:clamp(28px,5vw,88px);
+    margin-right:auto;
+    padding-left:clamp(28px,5.8vw,92px);
+    padding-right:clamp(28px,5.8vw,92px);
+  }
+}
