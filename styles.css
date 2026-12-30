@@ -145,3 +145,22 @@ html[data-theme="dark"] .feedback-form .field textarea{
   border-radius:8px;
 }
 @media(max-width:600px){.feedback-form{padding:19px;border-radius:13px}}
+
+/* Repository README on the storefront homepage */
+.repository-readme{max-width:1240px;margin:70px auto 90px;padding:42px 5.6%;border-top:1px solid var(--line)}
+.repository-readme-content{max-width:920px;color:var(--muted);font-size:14px;line-height:1.85;overflow-wrap:anywhere}
+.repository-readme-content h1,.repository-readme-content h2,.repository-readme-content h3,.repository-readme-content h4{color:var(--ink);font-family:Manrope,sans-serif;line-height:1.25;letter-spacing:-.7px;margin:1.8em 0 .65em}
+.repository-readme-content h1{font-size:34px}.repository-readme-content h2{font-size:25px}.repository-readme-content h3{font-size:19px}
+.repository-readme-content p{margin:1em 0}
+.repository-readme-content img{max-width:100%;height:auto}
+.repository-readme-content a{color:var(--purple);text-decoration:underline;text-underline-offset:3px}
+.repository-readme-content ul,.repository-readme-content ol{padding-left:24px}
+.repository-readme-content li{margin:6px 0}
+.repository-readme-content blockquote{margin:18px 0;padding:4px 18px;border-left:3px solid var(--purple);color:var(--muted)}
+.repository-readme-content pre{max-width:100%;overflow:auto;padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.repository-readme-content code{font-family:"DM Mono",monospace;font-size:.88em}
+.repository-readme-content table{display:block;max-width:100%;overflow:auto;border-collapse:collapse}
+.repository-readme-content th,.repository-readme-content td{border:1px solid var(--line);padding:8px 12px}
+.repository-readme-content hr{border:0;border-top:1px solid var(--line);margin:28px 0}
+.repository-readme[hidden]{display:none}
+@media(max-width:760px){.repository-readme{margin:45px auto 60px;padding:30px 7%}.repository-readme-content h1{font-size:28px}.repository-readme-content h2{font-size:22px}}
