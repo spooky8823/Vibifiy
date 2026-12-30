@@ -197,3 +197,26 @@ html[data-theme="dark"] .app-card .card-desc{color:#b7b0c3}
 #appsNav{transition:color .2s}
 #appsNav.active{color:var(--ink);font-weight:700}
 @media(prefers-reduced-motion:reduce){.page-view{transition:none;transform:none}}
+
+/* Product detail layout */
+.product-hero{display:grid;grid-template-columns:minmax(0,1fr) 245px;gap:36px;align-items:center;padding:38px 0 34px;border-bottom:1px solid var(--line)}
+.product-identity{display:flex;align-items:center;gap:25px;min-width:0}
+.product-identity .app-icon{width:112px;height:112px;border-radius:24px;flex:0 0 auto}
+.product-identity h1{font:700 clamp(38px,5vw,58px)/1.05 Manrope,sans-serif;letter-spacing:-2.5px;margin:8px 0}
+.product-identity p{font-size:14px;line-height:1.7;color:var(--muted);max-width:650px;margin:0}
+.product-meta{display:flex;gap:9px;flex-wrap:wrap;margin-top:18px}
+.product-meta span{border:1px solid var(--line);border-radius:30px;padding:7px 10px;font:10px 'DM Mono',monospace;color:var(--muted)}
+.detail-actions{display:block;margin:0}
+.download-menu{position:relative}
+.download-trigger{width:100%;min-height:48px;border-radius:8px;cursor:pointer;font-size:13px}
+.download-options{position:absolute;z-index:3;top:calc(100% + 8px);left:0;right:0;padding:12px;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 35px #0002}
+.download-options[hidden]{display:none}
+.download-options-title{font:10px 'DM Mono',monospace;letter-spacing:1px;color:var(--muted);padding:4px 5px 10px}
+.download-option{display:flex;justify-content:space-between;gap:12px;padding:11px 7px;border-top:1px solid var(--line);font-size:11px}
+.download-option-meta,.release-notes-link{color:var(--purple);font-weight:700;white-space:nowrap}
+.release-notes-link{display:block;border-top:1px solid var(--line);padding:11px 7px;font-size:11px}
+.download-empty{font-size:11px;line-height:1.6;color:var(--muted);padding:4px}
+.readme-section{padding:32px 0 8px}
+.readme-section h2,.feedback h2,.related-apps h2{font:600 26px Manrope,sans-serif;letter-spacing:-1px;margin:9px 0 20px}
+.readme{max-width:900px}
+@media(max-width:760px){.product-hero{grid-template-columns:1fr;gap:22px}.product-identity{align-items:flex-start;gap:16px}.product-identity .app-icon{width:76px;height:76px;border-radius:17px}.detail-actions{max-width:320px}}
