@@ -284,3 +284,25 @@ html[data-theme="dark"] .app-card .card-desc{color:#b7b0c3}
 .repository-readme-content .readme-source-badge:hover{transform:translateY(-2px) scale(1.025);box-shadow:0 7px 22px rgba(155,89,200,.42);filter:brightness(1.12);text-decoration:none}
 @keyframes readmeBadgePulse{0%,100%{box-shadow:0 4px 14px rgba(111,55,151,.2)}50%{box-shadow:0 4px 22px rgba(155,89,200,.42)}}
 @media(prefers-reduced-motion:reduce){.repository-readme-content .readme-source-badge{animation:none;transition:none}}
+
+
+/* Match the product Download button glow to the Post Review button */
+.download-trigger{
+  border:1px solid transparent;
+  border-radius:9px;
+  background:linear-gradient(135deg,#9868ed,#7044d4);
+  color:#fff;
+  box-shadow:0 5px 15px rgba(112,68,212,.24);
+  transition:transform .18s,box-shadow .18s,filter .18s;
+}
+.download-trigger:hover{
+  transform:translateY(-2px);
+  filter:brightness(1.08);
+  box-shadow:0 9px 22px rgba(112,68,212,.32);
+}
+.download-trigger:active{transform:translateY(0)}
+html[data-theme="dark"] .download-trigger{
+  background:linear-gradient(135deg,#9868ed,#7044d4);
+  color:#fff;
+}
+@media(prefers-reduced-motion:reduce){.download-trigger{transition:none}}
