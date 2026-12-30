@@ -276,3 +276,11 @@ html[data-theme="dark"] .app-card .card-desc{color:#b7b0c3}
 .repository-readme-content code{font-family:"DM Mono",monospace}
 .repository-readme-content ul{padding-left:24px}
 .repository-readme-content li{margin:5px 0}
+
+
+/* Animated source badges rendered from the repository README */
+.repository-readme-content .readme-source-badge{display:inline-flex;align-items:center;justify-content:center;gap:9px;vertical-align:middle;margin:2px 0;padding:9px 17px;border:1px solid rgba(255,255,255,.12);border-radius:999px;background:linear-gradient(135deg,#9b59c8 0%,#6d3b8d 55%,#50306f 100%);box-shadow:0 4px 14px rgba(111,55,151,.22);color:#fff;text-decoration:none;font-weight:700;line-height:1.2;transition:transform .2s ease,box-shadow .2s ease,filter .2s ease;animation:readmeBadgePulse 2.8s ease-in-out infinite}
+.repository-readme-content .readme-source-badge svg{width:17px;height:17px;flex:0 0 17px}
+.repository-readme-content .readme-source-badge:hover{transform:translateY(-2px) scale(1.025);box-shadow:0 7px 22px rgba(155,89,200,.42);filter:brightness(1.12);text-decoration:none}
+@keyframes readmeBadgePulse{0%,100%{box-shadow:0 4px 14px rgba(111,55,151,.2)}50%{box-shadow:0 4px 22px rgba(155,89,200,.42)}}
+@media(prefers-reduced-motion:reduce){.repository-readme-content .readme-source-badge{animation:none;transition:none}}
