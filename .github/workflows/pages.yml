@@ -10,6 +10,11 @@ on:
       - "app.js"
       - "store-config.js"
       - "logo.jpg"
+      - "README.md"
+      - "VibiPass/README.md"
+      - "Vibrium/README.md"
+      - "VibiClaw/README.md"
+      - "site-content/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -31,6 +36,17 @@ jobs:
     steps:
       - name: Checkout website
         uses: actions/checkout@v4
+
+      - name: Validate website JavaScript
+        run: node --check app.js
+
+      - name: Prepare same-origin README files
+        run: |
+          mkdir -p site-content
+          cp README.md site-content/repository-readme.txt
+          cp VibiPass/README.md site-content/vibipass-readme.txt
+          cp Vibrium/README.md site-content/vibrium-readme.txt
+          cp VibiClaw/README.md site-content/vibiclaw-readme.txt
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
