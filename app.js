@@ -1,8 +1,8 @@
 const OWNER="spooky8823",REPO="Vibifiy",API="https://api.github.com/repos/"+OWNER+"/"+REPO;
 const projects=[
-{id:"vibiclaw",name:"VibiClaw",summary:"A desktop AI coding assistant built around developer control, transparent workflows and permission-aware project access.",status:"Development paused",repo:"VibiClaw",readme:"VibiClaw/README.md",icon:null,kind:"AI coding assistant"},
 {id:"vibipass",name:"VibiPass",summary:"A privacy-first password and secure information manager designed around local encryption and ownership of your data.",status:"Released · v1.0.97",repo:"VibiPass",readme:"VibiPass/README.md",icon:"VibiPass/assets/vibipass.png",kind:"Password manager"},
-{id:"vibrium",name:"Vibrium",summary:"A desktop web browser with customizable browsing, privacy controls, ad blocking and isolated browsing features.",status:"Active development",repo:"Vibrium",readme:"Vibrium/README.md",icon:"Vibrium/icons/appicon.png",kind:"Desktop browser"}
+{id:"vibrium",name:"Vibrium",summary:"A desktop web browser with customizable browsing, privacy controls, ad blocking and isolated browsing features.",status:"Active development",repo:"Vibrium",readme:"Vibrium/README.md",icon:"Vibrium/icons/appicon.png",kind:"Desktop browser"},
+{id:"vibiclaw",name:"VibiClaw",summary:"A desktop AI coding assistant built around developer control, transparent workflows and permission-aware project access.",status:"Development paused",repo:"VibiClaw",readme:"VibiClaw/README.md",icon:null,kind:"AI coding assistant"}
 ];
 let releases=[],current=null,feedbackTab="reviews",rating=0,client=null;
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -36,7 +36,7 @@ $("#homePageNav").addEventListener("click",e=>{e.preventDefault();showHomePage()
 $("#appsNav").addEventListener("click",e=>{e.preventDefault();showAppsPage()});
 $("#homeNav").addEventListener("click",e=>{e.preventDefault();showHomePage()});
 $("#backToApps").addEventListener("click",e=>{e.preventDefault();closeApp()});
-$("#searchInput").addEventListener("input",e=>renderCards(e.target.value));
+
 $("#mobileMenu").addEventListener("click",()=>document.querySelector(".main-nav").classList.toggle("menu-open"));
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#appOverlay").hidden)closeApp()});
 window.addEventListener("popstate",()=>{const id=new URLSearchParams(location.search).get("app");if(id)openApp(id,true);else if(location.hash==="#apps")setPage("apps",false);else setPage(location.hash==="#apps"?"apps":"home",false)});
