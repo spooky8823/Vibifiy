@@ -9,7 +9,77 @@ const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>
 const raw=path=>"https://raw.githubusercontent.com/"+OWNER+"/"+REPO+"/main/"+path;
 const voter=()=>{let id=localStorage.getItem("vibifiy-voter");if(!id){id=crypto.randomUUID();localStorage.setItem("vibifiy-voter",id)}return id};
 function supabase(){const c=window.VIBIFIY_STORE_CONFIG||{};if(!c.supabaseUrl||!c.supabaseAnonKey)return null;if(window.supabase)return window.supabase.createClient(c.supabaseUrl,c.supabaseAnonKey);if(!window.__vibifiySupabaseLoading){window.__vibifiySupabaseLoading=true;const script=document.createElement("script");script.src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";script.async=true;script.onload=()=>{window.__vibifiySupabaseLoading=false;if(window.supabase){client=window.supabase.createClient(c.supabaseUrl,c.supabaseAnonKey);if(current)renderFeedback()}};script.onerror=()=>{window.__vibifiySupabaseLoading=false};document.head.appendChild(script)}return null}
-function renderMarkdown(source){const lines=String(source).replace(/\r/g,"").split("\n");let html="",list=false;const endList=()=>{if(list){html+="</ul>";list=false}};for(const rawLine of lines){const line=rawLine.trimEnd(),safe=esc(line);if(!line.trim()){endList();continue}if(line.startsWith("# ")){endList();html+="<h1>"+esc(line.slice(2))+"</h1>";continue}if(line.startsWith("## ")){endList();html+="<h2>"+esc(line.slice(3))+"</h2>";continue}if(line.startsWith("### ")){endList();html+="<h3>"+esc(line.slice(4))+"</h3>";continue}if(line.startsWith("- ")||line.startsWith("* ")){if(!list){html+="<ul>";list=true}html+="<li>"+esc(line.slice(2))+"</li>";continue}endList();if(line==="---"||line==="***"){html+="<hr>";continue}if(line.startsWith("> ")){html+="<blockquote>"+esc(line.slice(2))+"</blockquote>";continue}html+="<p>"+safe.replace(/\*\*(.*?)\*\*/g,"<strong>$1</strong>").replace(/\*([^*]+)\*/g,"<em>$1</em>")+"</p>"}endList();return html}
+function safeReadmeUrl(value){
+  const raw=String(value||"").trim();
+  if(!raw)return "";
+  if(/^(\.\/|\/|#)/.test(raw))return raw;
+  try{const u=new URL(raw,location.href);return ["https:","http:","mailto:"].includes(u.protocol)?u.href:""}catch(e){return ""}
+}
+function sanitizeReadmeHtml(source){
+  const parsed=new DOMParser().parseFromString(String(source),"text/html");
+  const allowed=new Set(["p","div","span","img","a","br","hr","h1","h2","h3","h4","strong","b","em","i","ul","ol","li","blockquote","pre","code","table","thead","tbody","tr","th","td"]);
+  const voidTags=new Set(["img","br","hr"]);
+  function walk(node){
+    if(node.nodeType===3)return esc(node.nodeValue||"");
+    if(node.nodeType!==1)return "";
+    const tag=node.tagName.toLowerCase();
+    if(["script","style","iframe","object","embed","svg","math","form","input","video","audio"].includes(tag))return "";
+    const children=Array.from(node.childNodes).map(walk).join("");
+    if(!allowed.has(tag))return children;
+    const attrs=[];
+    if(tag==="img"){
+      const src=safeReadmeUrl(node.getAttribute("src"));
+      if(!src)return "";
+      attrs.push('src="'+esc(src)+'"');
+      for(const key of ["alt","width","height"]){const v=node.getAttribute(key);if(v&&(/^(alt)$/.test(key)||/^\d{1,4}$/.test(v)))attrs.push(key+'="'+esc(v)+'"')}
+      attrs.push('loading="lazy"');
+      const align=node.getAttribute("align");if(align&&["left","right","center"].includes(align.toLowerCase()))attrs.push('align="'+align.toLowerCase()+'"');
+    }else if(tag==="a"){
+      const href=safeReadmeUrl(node.getAttribute("href"));
+      if(!href)return children;
+      attrs.push('href="'+esc(href)+'"','target="_blank"','rel="noopener noreferrer"');
+    }else if(["p","div","h1","h2","h3","h4","th","td"].includes(tag)){
+      const align=node.getAttribute("align");if(align&&["left","right","center"].includes(align.toLowerCase()))attrs.push('align="'+align.toLowerCase()+'"');
+    }
+    return "<"+tag+(attrs.length?" "+attrs.join(" "):"")+(voidTags.has(tag)?">":">"+children+"</"+tag+">");
+  }
+  return Array.from(parsed.body.childNodes).map(walk).join("");
+}
+function renderMarkdown(source){
+  const lines=String(source).replace(/\r/g,"").split("\n");
+  let html="",paragraph=[],list=false,rawBlock=[];
+  const endList=()=>{if(list){html+="</ul>";list=false}};
+  const flushParagraph=()=>{if(paragraph.length){html+="<p>"+inlineReadme(paragraph.join(" "))+"</p>";paragraph=[]}};
+  const flushRaw=()=>{if(rawBlock.length){html+=sanitizeReadmeHtml(rawBlock.join("\n"));rawBlock=[]}};
+  for(const original of lines){
+    const line=original.trimEnd(),trimmed=line.trim();
+    if(rawBlock.length){
+      if(!trimmed){flushRaw();continue}
+      rawBlock.push(line);continue;
+    }
+    if(!trimmed){flushParagraph();endList();continue}
+    if(/^<(p|div|img|a|h[1-6]|table|thead|tbody|tr|th|td|ul|ol|li|blockquote|hr|br)\b/i.test(trimmed)){
+      flushParagraph();endList();rawBlock.push(line);continue;
+    }
+    const heading=trimmed.match(/^(#{1,6})\s+(.+)$/);
+    if(heading){flushParagraph();endList();const level=heading[1].length;html+="<h"+level+">"+inlineReadme(heading[2])+"</h"+level+">";continue}
+    if(/^---+\s*$/.test(trimmed)||/^\*\*\*+\s*$/.test(trimmed)){flushParagraph();endList();html+="<hr>";continue}
+    if(/^[-*]\s+/.test(trimmed)){flushParagraph();if(!list){html+="<ul>";list=true}html+="<li>"+inlineReadme(trimmed.replace(/^[-*]\s+/,""))+"</li>";continue}
+    if(/^>\s?/.test(trimmed)){flushParagraph();endList();html+="<blockquote>"+inlineReadme(trimmed.replace(/^>\s?/,""))+"</blockquote>";continue}
+    endList();paragraph.push(trimmed);
+  }
+  flushRaw();flushParagraph();endList();return html;
+}
+function inlineReadme(source){
+  const fragments=[];
+  let text=String(source).replace(/<img\b[^>]*\/?>/gi,tag=>{const token="READMEHTML"+fragments.length+"TOKEN";fragments.push(sanitizeReadmeHtml(tag));return token});
+  text=esc(text);
+  text=text.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g,(m,alt,url)=>'<img src="'+esc(url)+'" alt="'+esc(alt)+'" loading="lazy">');
+  text=text.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,(m,label,url)=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>');
+  text=text.replace(/\x60([^\x60]+)\x60/g,"<code>$1</code>").replace(/\*\*(.*?)\*\*/g,"<strong>$1</strong>").replace(/\*([^*]+)\*/g,"<em>$1</em>");
+  fragments.forEach((fragment,index)=>{text=text.replace("READMEHTML"+index+"TOKEN",fragment)});
+  return text;
+}
 function releaseFor(id){if(id==="vibrium")return releases.find(r=>r.tag_name==="vibrium-latest");if(id==="vibipass")return releases.find(r=>r.tag_name==="v1.0.97"||r.name?.startsWith("VibiPass"));return null}
 function iconMarkup(p){return p.icon?'<img class="app-icon" src="'+raw(p.icon)+'" alt="'+esc(p.name)+' icon">':'<div class="app-icon app-icon-fallback" aria-label="VibiClaw icon placeholder">🦾</div>'}
 function card(p){const r=releaseFor(p.id),available=!!(r?.assets?.some(a=>!/(sha256|BUILD_INFO)/i.test(a.name)));return '<article class="app-card" data-app="'+p.id+'" tabindex="0" role="button" aria-label="View '+p.name+'"><div class="card-top">'+iconMarkup(p)+'<span class="card-status '+(available?"available":"")+'">'+esc(p.status)+'</span></div><h3 class="card-title">'+p.name+'</h3><p class="card-desc">'+esc(p.summary)+'</p><div class="card-bottom"><span>'+esc(p.kind.toUpperCase())+'</span><strong>EXPLORE APP <span class="card-arrow">↗</span></strong></div></article>'}
