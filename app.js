@@ -72,11 +72,11 @@ function renderMarkdown(source){
 }
 function inlineReadme(source){
   const fragments=[];
-  let text=String(source).replace(/<img\\b[^>]*\\/?>/gi,tag=>{const token="READMEHTML"+fragments.length+"TOKEN";fragments.push(sanitizeReadmeHtml(tag));return token});
-  text=text.replace(/\\[!\\[([^\\]]*)\\]\\((https?:\\/\\/[^)\\s]+)\\)\\]\\(([^)\\s]+)\\)/g,(match,alt,imageUrl,linkUrl)=>{
+  let text=String(source).replace(/<img\b[^>]*\/?>/gi,tag=>{const token="READMEHTML"+fragments.length+"TOKEN";fragments.push(sanitizeReadmeHtml(tag));return token});
+  text=text.replace(/\[!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)\]\(([^)\s]+)\)/g,(match,alt,imageUrl,linkUrl)=>{
     const image=safeReadmeUrl(imageUrl);
     let href=safeReadmeUrl(linkUrl);
-    if(/^\\.\\.?\\//.test(linkUrl)){try{href=new URL(linkUrl,"https://github.com/"+OWNER+"/"+REPO+"/tree/main/").href}catch(e){href=""}}
+    if(/^\.\.?\//.test(linkUrl)){try{href=new URL(linkUrl,"https://github.com/"+OWNER+"/"+REPO+"/tree/main/").href}catch(e){href=""}}
     if(!image||!href)return alt;
     const token="READMEBADGE"+fragments.length+"TOKEN";
     const icon=/icon=github/i.test(imageUrl)?'<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.76-.24.76-.54v-2.1c-3.1.67-3.76-1.32-3.76-1.32-.51-1.3-1.24-1.65-1.24-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1 .1.75 2.02 3.18 1.54.1-.73.39-1.22.7-1.5-2.48-.28-5.08-1.24-5.08-5.52 0-1.22.44-2.22 1.16-3-.12-.28-.5-1.42.11-2.96 0 0 .95-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.62 1.54.23 2.68.12 2.96.72.78 1.15 1.78 1.15 3.0 0 4.29-2.6 5.23-5.09 5.51.4.35.75 1.02.75 2.06v3.05c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .8Z"/></svg>':/icon=mail/i.test(imageUrl)?'<span aria-hidden="true">✉</span>':'<span aria-hidden="true">↗</span>';
@@ -84,9 +84,9 @@ function inlineReadme(source){
     return token;
   });
   text=esc(text);
-  text=text.replace(/!\\[([^\\]]*)\\]\\((https?:\\/\\/[^)\\s]+)\\)/g,(m,alt,url)=>'<img src="'+esc(url)+'" alt="'+esc(alt)+'" loading="lazy">');
-  text=text.replace(/\\[([^\\]]+)\\]\\(([^)\\s]+)\\)/g,(m,label,url)=>{let href=safeReadmeUrl(url);if(!href)return label;if(/^\\.\\.?\\//.test(url)){try{href=new URL(url,"https://github.com/"+OWNER+"/"+REPO+"/tree/main/").href}catch(e){return label}}return '<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>'});
-  text=text.replace(/\\x60([^\\x60]+)\\x60/g,"<code>$1</code>").replace(/\\*\\*(.*?)\\*\\*/g,"<strong>$1</strong>").replace(/\\*([^*]+)\\*/g,"<em>$1</em>");
+  text=text.replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g,(m,alt,url)=>'<img src="'+esc(url)+'" alt="'+esc(alt)+'" loading="lazy">');
+  text=text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(m,label,url)=>{let href=safeReadmeUrl(url);if(!href)return label;if(/^\.\.?\//.test(url)){try{href=new URL(url,"https://github.com/"+OWNER+"/"+REPO+"/tree/main/").href}catch(e){return label}}return '<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>'});
+  text=text.replace(/\x60([^\x60]+)\x60/g,"<code>$1</code>").replace(/\*\*(.*?)\*\*/g,"<strong>$1</strong>").replace(/\*([^*]+)\*/g,"<em>$1</em>");
   fragments.forEach((fragment,index)=>{text=text.replace("READMEHTML"+index+"TOKEN",fragment).replace("READMEBADGE"+index+"TOKEN",fragment)});
   return text;
 }
