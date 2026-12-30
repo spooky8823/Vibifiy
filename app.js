@@ -33,3 +33,7 @@ $("#mobileMenu").addEventListener("click",()=>document.querySelector(".main-nav"
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#appOverlay").hidden)closeApp()});
 window.addEventListener("popstate",()=>{const id=new URLSearchParams(location.search).get("app");if(id)openApp(id);else closeApp()});
 (async()=>{client=supabase();await loadReleases();renderCards();const id=new URLSearchParams(location.search).get("app");if(id)openApp(id)})();
+
+function applyTheme(theme){const dark=theme==="dark";document.documentElement.dataset.theme=dark?"dark":"light";const button=$("#themeToggle");if(button){button.setAttribute("aria-label",dark?"Switch to light mode":"Switch to dark mode");button.title=dark?"Switch to light mode":"Switch to dark mode";button.querySelector(".theme-label").textContent=dark?"Light":"Dark";button.querySelector(".theme-symbol").textContent=dark?"☼":"◐"}const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.content=dark?"#141318":"#f5f3ef"}
+const savedTheme=localStorage.getItem("vibifiy-theme");applyTheme(savedTheme==="dark"?"dark":"light");
+$("#themeToggle").addEventListener("click",()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";localStorage.setItem("vibifiy-theme",next);applyTheme(next)});
