@@ -856,3 +856,21 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
 .app-page .distro-choice.distro-arch span {
   transform: translateY(24px) !important;
 }
+
+
+/* Align only the Fedora and Arch logos with the Debian logo.
+   Their captions are already aligned; leave all label rules untouched. */
+#downloadControls .distro-choice.distro-fedora img,
+#downloadControls .distro-choice.distro-arch img,
+.app-page .distro-choice.distro-fedora img,
+.app-page .distro-choice.distro-arch img {
+  transform: translateY(24px) !important;
+}
+@media (max-width: 760px) {
+  #downloadControls .distro-choice.distro-fedora img,
+  #downloadControls .distro-choice.distro-arch img,
+  .app-page .distro-choice.distro-fedora img,
+  .app-page .distro-choice.distro-arch img {
+    transform: translateY(20px) !important;
+  }
+}
