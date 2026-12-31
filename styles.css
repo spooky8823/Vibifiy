@@ -307,3 +307,20 @@ html[data-theme="dark"] .download-trigger{
   color:#fff;
 }
 @media(prefers-reduced-motion:reduce){.download-trigger{transition:none}}
+
+
+/* Branded operating-system and Linux distribution selectors */
+.platform-choice,.distro-choice{transition:transform .18s ease,border-color .18s ease,background .18s ease,box-shadow .18s ease}
+.platform-choice img{width:21px;height:21px;object-fit:contain;flex:0 0 auto}
+.platform-choice.platform-windows.selected{border-color:#0078d4;background:rgba(0,120,212,.12);color:var(--ink);box-shadow:inset 0 0 0 1px #0078d4}
+.platform-choice.platform-linux.selected{border-color:#e5a000;background:rgba(229,160,0,.12);color:var(--ink);box-shadow:inset 0 0 0 1px #e5a000}
+.platform-choice.platform-macos.selected{border-color:#929292;background:rgba(145,145,145,.13);color:var(--ink);box-shadow:inset 0 0 0 1px #929292}
+.platform-choice:hover,.distro-choice:hover{transform:translateY(-2px)}
+.distro-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:-2px 0 12px;padding:10px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--paper) 65%,transparent)}
+.distro-choice{display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:7px 5px;border:1px solid var(--line);border-radius:8px;background:var(--white);color:var(--muted);font:11px Manrope,sans-serif;cursor:pointer}
+.distro-choice img{width:20px;height:20px;object-fit:contain;flex:0 0 auto}
+.distro-choice.distro-debian.selected{border-color:#d70a53;background:rgba(215,10,83,.10);color:var(--ink);box-shadow:inset 0 0 0 1px #d70a53}
+.distro-choice.distro-fedora.selected{border-color:#294172;background:rgba(41,65,114,.12);color:var(--ink);box-shadow:inset 0 0 0 1px #294172}
+.distro-choice.distro-arch.selected{border-color:#1793d1;background:rgba(23,147,209,.12);color:var(--ink);box-shadow:inset 0 0 0 1px #1793d1}
+html[data-theme="dark"] .distro-choice{background:#211e28}
+@media(max-width:760px){.distro-choice{font-size:10px;gap:4px}.distro-choice img{width:17px;height:17px}}
