@@ -830,3 +830,19 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     transform: translateY(16px) !important;
   }
 }
+
+
+/* Final caption alignment: move only Fedora and Arch labels to Debian's
+   caption baseline. Keep their logos in their current position and size. */
+#downloadControls .distro-choice.distro-fedora img,
+#downloadControls .distro-choice.distro-arch img,
+.app-page .distro-choice.distro-fedora img,
+.app-page .distro-choice.distro-arch img {
+  transform: none !important;
+}
+#downloadControls .distro-choice.distro-fedora span,
+#downloadControls .distro-choice.distro-arch span,
+.app-page .distro-choice.distro-fedora span,
+.app-page .distro-choice.distro-arch span {
+  transform: translateY(6px) !important;
+}
