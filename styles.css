@@ -389,3 +389,74 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
 .app-page .distro-choice.selected{
   box-shadow:inset 0 0 0 1px currentColor;
 }
+
+
+/* Icon-silhouette OS selection: never draw a rectangular button perimeter. */
+#downloadControls .platform-choice,
+.app-page .platform-choice,
+#downloadControls .distro-choice,
+.app-page .distro-choice{
+  border:0 !important;
+  outline:0;
+  border-radius:0;
+  background:transparent !important;
+  box-shadow:none !important;
+  padding:6px 7px;
+  min-height:46px;
+  color:var(--muted);
+}
+#downloadControls .platform-choice:hover,
+.app-page .platform-choice:hover,
+#downloadControls .distro-choice:hover,
+.app-page .distro-choice:hover{
+  border:0 !important;
+  background:transparent !important;
+  box-shadow:none !important;
+}
+#downloadControls .platform-choice.selected,
+.app-page .platform-choice.selected,
+#downloadControls .distro-choice.selected,
+.app-page .distro-choice.selected{
+  border:0 !important;
+  outline:0;
+  background:transparent !important;
+  box-shadow:none !important;
+  color:var(--ink);
+}
+#downloadControls .platform-choice img,
+.app-page .platform-choice img,
+#downloadControls .distro-choice img,
+.app-page .distro-choice img{
+  filter:none;
+  transition:filter .18s ease,transform .18s ease;
+}
+#downloadControls .platform-choice.selected img,
+.app-page .platform-choice.selected img,
+#downloadControls .distro-choice.selected img,
+.app-page .distro-choice.selected img{
+  filter:
+    drop-shadow(0 0 1px var(--selection-color, var(--purple)))
+    drop-shadow(0 0 2px var(--selection-color, var(--purple)))
+    drop-shadow(0 0 3px var(--selection-color, var(--purple)));
+  transform:scale(1.06);
+}
+#downloadControls .platform-windows.selected img,
+.app-page .platform-windows.selected img{--selection-color:#168bd2}
+#downloadControls .platform-macos.selected img,
+.app-page .platform-macos.selected img{--selection-color:#b7b7b7}
+#downloadControls .platform-linux.selected img,
+.app-page .platform-linux.selected img{--selection-color:#e5a000}
+#downloadControls .distro-debian.selected img,
+.app-page .distro-debian.selected img{--selection-color:#d70a53}
+#downloadControls .distro-fedora.selected img,
+.app-page .distro-fedora.selected img{--selection-color:#4b83d1}
+#downloadControls .distro-arch.selected img,
+.app-page .distro-arch.selected img{--selection-color:#1793d1}
+#downloadControls .platform-choice:focus-visible,
+.app-page .platform-choice:focus-visible,
+#downloadControls .distro-choice:focus-visible,
+.app-page .distro-choice:focus-visible{
+  outline:2px solid var(--purple);
+  outline-offset:4px;
+  border-radius:4px;
+}
