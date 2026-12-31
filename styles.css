@@ -643,3 +643,10 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     drop-shadow(0 0 8px #ff1768)
     drop-shadow(0 0 15px rgba(255, 23, 104, .95)) !important;
 }
+
+
+/* Bring the Linux distro choices closer to the main OS selector row. */
+#downloadControls .distro-picker,
+.app-page .distro-picker {
+  margin-top: -26px !important;
+}
