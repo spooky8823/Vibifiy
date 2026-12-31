@@ -324,3 +324,19 @@ html[data-theme="dark"] .download-trigger{
 .distro-choice.distro-arch.selected{border-color:#1793d1;background:rgba(23,147,209,.12);color:var(--ink);box-shadow:inset 0 0 0 1px #1793d1}
 html[data-theme="dark"] .distro-choice{background:#211e28}
 @media(max-width:760px){.distro-choice{font-size:10px;gap:4px}.distro-choice img{width:17px;height:17px}}
+
+
+/* Keep each platform and distro selector as its own outlined control. */
+.platform-picker,
+.distro-picker {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.distro-picker {
+  margin: -2px 0 12px;
+}
+.distro-choice img {
+  width: 30px;
+  height: 30px;
+}
