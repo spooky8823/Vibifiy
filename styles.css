@@ -736,3 +736,23 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     min-height:92px !important;
   }
 }
+
+
+/* Keep the macOS mark in proportion with the Windows and Linux icons. */
+#downloadControls .platform-choice.platform-macos img,
+.app-page .platform-choice.platform-macos img {
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px !important;
+  min-height: 34px !important;
+  object-fit: contain;
+}
+@media (max-width: 760px) {
+  #downloadControls .platform-choice.platform-macos img,
+  .app-page .platform-choice.platform-macos img {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+  }
+}
