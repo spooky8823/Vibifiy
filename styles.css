@@ -189,6 +189,7 @@ html[data-theme="dark"] .app-card .card-desc{color:#b7b0c3}
 
 /* Separate home and Apps screens with a horizontal slide transition */
 .page-stage{position:relative;min-height:calc(100vh - 82px)}
+.page-stage.apps-active{min-height:0}
 .page-view{width:100%;visibility:hidden;opacity:0;pointer-events:none;transform:translateX(56px);transition:transform .42s cubic-bezier(.22,.75,.25,1),opacity .32s ease,visibility .42s}
 .page-view.active{position:relative;visibility:visible;opacity:1;pointer-events:auto;transform:translateX(0)}
 .page-view:not(.active){position:absolute;top:0;left:0}
