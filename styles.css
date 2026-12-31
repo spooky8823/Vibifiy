@@ -874,3 +874,10 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     transform: translateY(20px) !important;
   }
 }
+
+/* Source browser link under the platform download action */
+.source-view-button{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:42px;margin-top:5px;border:1px solid var(--line);border-radius:7px;color:var(--ink);font-size:12px;font-weight:600;transition:border-color .2s,color .2s,background .2s}
+.source-view-button:hover{border-color:var(--purple);color:var(--purple);background:rgba(120,90,210,.07)}
+.source-view-button span{font-size:15px}
+html[data-theme="dark"] .source-view-button{border-color:#494451;color:#e7e1f2}
+html[data-theme="dark"] .source-view-button:hover{border-color:#ad91ff;color:#c5b3ff}
