@@ -756,3 +756,51 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     min-height: 32px !important;
   }
 }
+
+
+/* Final Linux distro alignment: keep Debian's caption tucked under its mark,
+   and align Fedora and Arch artwork with the Debian logo's visual center. */
+#downloadControls .distro-choice.distro-debian,
+.app-page .distro-choice.distro-debian {
+  position: relative;
+  justify-content: flex-start;
+}
+#downloadControls .distro-choice.distro-debian span,
+.app-page .distro-choice.distro-debian span {
+  position: absolute !important;
+  top: 90px !important;
+  bottom: auto !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  white-space: nowrap;
+}
+#downloadControls .distro-choice.distro-fedora img,
+#downloadControls .distro-choice.distro-arch img,
+.app-page .distro-choice.distro-fedora img,
+.app-page .distro-choice.distro-arch img {
+  transform: translateY(16px);
+}
+#downloadControls .distro-choice.distro-fedora span,
+#downloadControls .distro-choice.distro-arch span,
+.app-page .distro-choice.distro-fedora span,
+.app-page .distro-choice.distro-arch span {
+  transform: translateY(16px);
+}
+@media (max-width: 760px) {
+  #downloadControls .distro-choice.distro-debian span,
+  .app-page .distro-choice.distro-debian span {
+    top: 82px !important;
+  }
+  #downloadControls .distro-choice.distro-fedora img,
+  #downloadControls .distro-choice.distro-arch img,
+  .app-page .distro-choice.distro-fedora img,
+  .app-page .distro-choice.distro-arch img {
+    transform: translateY(12px);
+  }
+  #downloadControls .distro-choice.distro-fedora span,
+  #downloadControls .distro-choice.distro-arch span,
+  .app-page .distro-choice.distro-fedora span,
+  .app-page .distro-choice.distro-arch span {
+    transform: translateY(12px);
+  }
+}
