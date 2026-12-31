@@ -545,3 +545,27 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     min-height: 92px !important;
   }
 }
+
+
+/* Crisp branded halo for the selected OS/distro icon.
+   Keep the halo tight: no scaling, stacked shadows, or large soft blur. */
+#downloadControls .platform-choice.selected img,
+.app-page .platform-choice.selected img,
+#downloadControls .distro-choice.selected img,
+.app-page .distro-choice.selected img {
+  filter: drop-shadow(0 0 2px var(--selection-color, var(--purple))) !important;
+  -webkit-filter: drop-shadow(0 0 2px var(--selection-color, var(--purple))) !important;
+  transform: none !important;
+}
+#downloadControls .platform-windows.selected img,
+.app-page .platform-windows.selected img { --selection-color: #168bd2; }
+#downloadControls .platform-macos.selected img,
+.app-page .platform-macos.selected img { --selection-color: #b7b7b7; }
+#downloadControls .platform-linux.selected img,
+.app-page .platform-linux.selected img { --selection-color: #e5a000; }
+#downloadControls .distro-debian.selected img,
+.app-page .distro-debian.selected img { --selection-color: #e6005c; }
+#downloadControls .distro-fedora.selected img,
+.app-page .distro-fedora.selected img { --selection-color: #4b9ddd; }
+#downloadControls .distro-arch.selected img,
+.app-page .distro-arch.selected img { --selection-color: #1793d1; }
