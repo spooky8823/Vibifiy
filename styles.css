@@ -804,3 +804,29 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     transform: translateY(12px);
   }
 }
+
+
+/* Align Fedora and Arch with the larger Debian mark.
+   Override the earlier !important icon reset rules. */
+#downloadControls .distro-choice.distro-fedora img,
+#downloadControls .distro-choice.distro-arch img,
+.app-page .distro-choice.distro-fedora img,
+.app-page .distro-choice.distro-arch img,
+#downloadControls .distro-choice.distro-fedora span,
+#downloadControls .distro-choice.distro-arch span,
+.app-page .distro-choice.distro-fedora span,
+.app-page .distro-choice.distro-arch span {
+  transform: translateY(22px) !important;
+}
+@media (max-width: 760px) {
+  #downloadControls .distro-choice.distro-fedora img,
+  #downloadControls .distro-choice.distro-arch img,
+  .app-page .distro-choice.distro-fedora img,
+  .app-page .distro-choice.distro-arch img,
+  #downloadControls .distro-choice.distro-fedora span,
+  #downloadControls .distro-choice.distro-arch span,
+  .app-page .distro-choice.distro-fedora span,
+  .app-page .distro-choice.distro-arch span {
+    transform: translateY(16px) !important;
+  }
+}
