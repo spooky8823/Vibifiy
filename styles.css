@@ -628,3 +628,18 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     min-height: 92px !important;
   }
 }
+
+
+/* Debian gets its own unmistakable crimson halo when selected. */
+#downloadControls .distro-choice.distro-debian.selected img,
+.app-page .distro-choice.distro-debian.selected img {
+  --selection-color: #ff1768 !important;
+  filter:
+    drop-shadow(0 0 3px #ff1768)
+    drop-shadow(0 0 8px #ff1768)
+    drop-shadow(0 0 15px rgba(255, 23, 104, .95)) !important;
+  -webkit-filter:
+    drop-shadow(0 0 3px #ff1768)
+    drop-shadow(0 0 8px #ff1768)
+    drop-shadow(0 0 15px rgba(255, 23, 104, .95)) !important;
+}
