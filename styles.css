@@ -650,3 +650,89 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
 .app-page .distro-picker {
   margin-top: -26px !important;
 }
+
+
+/* Linux distro selectors: stack every distro name beneath its logo. */
+#downloadControls .distro-choice,
+.app-page .distro-choice {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-start;
+  gap:5px;
+  min-height:116px;
+  padding:0 4px 6px;
+  text-align:center;
+}
+#downloadControls .distro-choice img,
+.app-page .distro-choice img {
+  width:58px;
+  height:58px;
+  min-width:58px;
+  min-height:58px;
+  object-fit:contain;
+}
+#downloadControls .distro-choice.distro-debian,
+.app-page .distro-choice.distro-debian {
+  height:116px;
+  min-height:116px;
+  gap:0;
+  padding:0 4px 6px;
+}
+#downloadControls .distro-choice.distro-debian img,
+.app-page .distro-choice.distro-debian img {
+  width:104px !important;
+  height:104px !important;
+  min-width:104px !important;
+  min-height:104px !important;
+}
+#downloadControls .distro-choice.distro-debian span,
+.app-page .distro-choice.distro-debian span {
+  position:static;
+  left:auto;
+  bottom:auto;
+  transform:none;
+  z-index:auto;
+  padding:0;
+  border-radius:0;
+  color:var(--ink);
+  background:transparent;
+  font-size:11px;
+  font-weight:600;
+  text-shadow:none;
+}
+
+/* Make Linux and macOS platform marks visually match the larger distro artwork. */
+#downloadControls .platform-linux img,
+.app-page .platform-linux img,
+#downloadControls .platform-macos img,
+.app-page .platform-macos img {
+  width:48px;
+  height:48px;
+  object-fit:contain;
+}
+@media(max-width:760px) {
+  #downloadControls .platform-linux img,
+  .app-page .platform-linux img,
+  #downloadControls .platform-macos img,
+  .app-page .platform-macos img {
+    width:42px;
+    height:42px;
+  }
+  #downloadControls .distro-choice,
+  .app-page .distro-choice {
+    min-height:108px;
+  }
+  #downloadControls .distro-choice.distro-debian,
+  .app-page .distro-choice.distro-debian {
+    height:108px;
+    min-height:108px;
+  }
+  #downloadControls .distro-choice.distro-debian img,
+  .app-page .distro-choice.distro-debian img {
+    width:92px !important;
+    height:92px !important;
+    min-width:92px !important;
+    min-height:92px !important;
+  }
+}
