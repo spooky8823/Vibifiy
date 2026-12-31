@@ -846,3 +846,13 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
 .app-page .distro-choice.distro-arch span {
   transform: translateY(6px) !important;
 }
+
+
+/* Correct the distro caption baseline: Fedora and Arch labels were only
+   shifted 6px, leaving them visibly above Debian. Move labels 24px down. */
+#downloadControls .distro-choice.distro-fedora span,
+#downloadControls .distro-choice.distro-arch span,
+.app-page .distro-choice.distro-fedora span,
+.app-page .distro-choice.distro-arch span {
+  transform: translateY(24px) !important;
+}
