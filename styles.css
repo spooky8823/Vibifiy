@@ -494,3 +494,54 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
     min-height:52px;
   }
 }
+
+
+/* Final icon rendering: keep all platform marks sharp and glow-free. */
+#downloadControls .platform-choice img,
+.app-page .platform-choice img,
+#downloadControls .distro-choice img,
+.app-page .distro-choice img {
+  filter: none !important;
+  -webkit-filter: none !important;
+  transform: none !important;
+}
+
+/* Debian's source PNG has generous transparent margins, so give it a larger
+   image box and stack its label underneath instead of squeezing it inline. */
+#downloadControls .distro-choice.distro-debian,
+.app-page .distro-choice.distro-debian {
+  min-height: 112px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  padding: 2px 0;
+}
+#downloadControls .distro-choice.distro-debian img,
+.app-page .distro-choice.distro-debian img {
+  width: 104px !important;
+  height: 104px !important;
+  min-width: 104px !important;
+  min-height: 104px !important;
+  object-fit: contain;
+  filter: none !important;
+  -webkit-filter: none !important;
+  transform: none !important;
+}
+#downloadControls .distro-choice.distro-debian.selected img,
+.app-page .distro-choice.distro-debian.selected img {
+  filter: none !important;
+  transform: none !important;
+}
+@media (max-width: 760px) {
+  #downloadControls .distro-choice.distro-debian,
+  .app-page .distro-choice.distro-debian {
+    min-height: 100px;
+  }
+  #downloadControls .distro-choice.distro-debian img,
+  .app-page .distro-choice.distro-debian img {
+    width: 92px !important;
+    height: 92px !important;
+    min-width: 92px !important;
+    min-height: 92px !important;
+  }
+}
