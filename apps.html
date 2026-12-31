@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#141318">
+  <meta name="description" content="Explore and download open-source desktop applications from Vibifiy.">
+  <title>Apps — Vibifiy</title>
+  <link rel="icon" href="logo.jpg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <script>try{const t=localStorage.getItem("vibifiy-theme");document.documentElement.dataset.theme=t==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
+  <link rel="stylesheet" href="styles.css?v=20261231c">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="index.html" id="homeNav" aria-label="Vibifiy home"><img src="logo.jpg" alt=""><span>vibifiy</span></a>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a class="nav-link" href="index.html" id="homePageNav">Home</a>
+      <a class="nav-link active" href="apps.html" id="appsNav">Apps</a>
+      <a class="nav-link" href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">GitHub <span class="external">↗</span></a>
+    </nav>
+    <a class="header-note" href="index.html#about">Independent software studio <span>↗</span></a>
+    <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><span class="theme-symbol" aria-hidden="true">◐</span><span class="theme-label">Light</span></button>
+    <button class="mobile-menu" id="mobileMenu" aria-label="Open navigation">☰</button>
+  </header>
+  <main id="mainContent">
+    <div class="page-stage apps-active" id="pageStage">
+      <section class="page-view apps-view active" id="appsPage" aria-label="Applications">
+        <section class="catalog" id="apps">
+          <div class="app-list" id="appList">
+            <article class="app-card skeleton"></article><article class="app-card skeleton"></article>
+          </div>
+          <p class="catalog-foot" id="catalogStatus">Loading the catalogue from GitHub…</p>
+        </section>
+      </section>
+    </div>
+    <section id="appPage" class="app-page" hidden>
+      <div class="detail-shell">
+        <a href="apps.html" class="detail-back" id="backToApps">← ALL APPS</a>
+        <div id="detailContent"></div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer"><a class="brand footer-brand" href="index.html"><img src="logo.jpg" alt=""><span>vibifiy</span></a><span>Open software, built in public.</span><a href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">GITHUB ↗</a></footer>
+  <script src="store-config.js"></script>
+  <script src="app.js?v=20261231b"></script>
+</body>
+</html>
