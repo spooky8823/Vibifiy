@@ -460,3 +460,37 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
   outline-offset:4px;
   border-radius:4px;
 }
+
+
+/* Give the Debian mark real visual weight in the Linux distro row. */
+#downloadControls .distro-choice.distro-debian,
+.app-page .distro-choice.distro-debian{
+  min-height:76px;
+  gap:9px;
+}
+#downloadControls .distro-choice.distro-debian img,
+.app-page .distro-choice.distro-debian img{
+  width:60px !important;
+  height:60px !important;
+  min-width:60px;
+  min-height:60px;
+  object-fit:contain;
+  transform:scale(1.08);
+}
+#downloadControls .distro-choice.distro-debian.selected img,
+.app-page .distro-choice.distro-debian.selected img{
+  filter:
+    drop-shadow(0 0 2px #d70a53)
+    drop-shadow(0 0 5px #d70a53)
+    drop-shadow(0 0 9px rgba(215,10,83,.85));
+  transform:scale(1.14);
+}
+@media(max-width:760px){
+  #downloadControls .distro-choice.distro-debian img,
+  .app-page .distro-choice.distro-debian img{
+    width:52px !important;
+    height:52px !important;
+    min-width:52px;
+    min-height:52px;
+  }
+}
