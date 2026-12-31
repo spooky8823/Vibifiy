@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "index.html"
+      - "apps.html"
       - "styles.css"
       - "app.js"
       - "store-config.js"
