@@ -90,7 +90,9 @@ function inlineReadme(source){
   fragments.forEach((fragment,index)=>{text=text.replace("READMEHTML"+index+"TOKEN",fragment).replace("READMEBADGE"+index+"TOKEN",fragment)});
   return text;
 }
-function releaseFor(id){if(id==="vibrium")return releases.find(r=>r.tag_name==="vibrium-latest");if(id==="vibipass")return releases.find(r=>r.tag_name==="v1.0.97"||r.name?.startsWith("VibiPass"));return null}
+const VIBIPASS_BASE="https://github.com/spooky8823/Vibifiy/releases/download/vibipass/";
+const VIBIPASS_RELEASE={assets:["linux-debian.deb","linux-fedora.rpm","linux-arch.pkg.tar.zst","windows-setup.exe","macos.dmg"].map(file=>({name:"VibiPass-"+file,browser_download_url:VIBIPASS_BASE+"VibiPass-"+file}))};
+function releaseFor(id){if(id==="vibrium")return releases.find(r=>r.tag_name==="vibrium-latest");if(id==="vibipass")return VIBIPASS_RELEASE;return null}
 function iconMarkup(p){return p.icon?'<img class="app-icon" src="'+raw(p.icon)+'" alt="'+esc(p.name)+' icon">':'<div class="app-icon app-icon-fallback" aria-label="VibiClaw icon placeholder">🦾</div>'}
 function card(p){const r=releaseFor(p.id),available=!!(r?.assets?.some(a=>!/(sha256|BUILD_INFO)/i.test(a.name)));return '<article class="app-card" data-app="'+p.id+'" tabindex="0" role="button" aria-label="View '+p.name+'"><div class="card-top">'+iconMarkup(p)+'<span class="card-status '+(available?"available":"")+'">'+esc(p.status)+'</span></div><h3 class="card-title">'+p.name+'</h3><p class="card-desc">'+esc(p.summary)+'</p><div class="card-bottom"><span>'+esc(p.kind.toUpperCase())+'</span><strong>EXPLORE APP <span class="card-arrow">↗</span></strong></div></article>'}
 function renderCards(filter=""){if(!$("#appList"))return;const list=projects.filter(p=>(p.name+" "+p.summary+" "+p.kind).toLowerCase().includes(filter.toLowerCase()));$("#appList").innerHTML=list.map(card).join("")||'<p class="empty-state">No applications match that search.</p>';if($("#catalogStatus"))$("#catalogStatus").textContent="";document.querySelectorAll(".app-card[data-app]").forEach(el=>{el.addEventListener("click",()=>openApp(el.dataset.app));el.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openApp(el.dataset.app)}})})}
@@ -108,14 +110,14 @@ function distroIcon(distro){
 }
 function downloads(p,selected=detectedPlatform(),distro="debian"){
   const config={
-    windows:{label:"Windows",extension:/\\.exe$/i},
-    macos:{label:"macOS",extension:/\\.dmg$/i},
+    windows:{label:"Windows",extension:/\.exe$/i},
+    macos:{label:"macOS",extension:/\.dmg$/i},
     linux:{label:"Linux",extension:null}
   };
   const distros={
-    debian:{label:"Debian",extension:/\\.deb$/i},
-    fedora:{label:"Fedora",extension:/\\.rpm$/i},
-    arch:{label:"Arch Linux",extension:/\\.(pkg\\.tar\\.zst|tar\\.zst)$/i}
+    debian:{label:"Debian",extension:/\.deb$/i},
+    fedora:{label:"Fedora",extension:/\.rpm$/i},
+    arch:{label:"Arch Linux",extension:/\.(pkg\.tar\.zst|tar\.zst)$/i}
   };
   const release=releaseFor(p.id),assets=(release?.assets||[]).filter(a=>!/(sha256|BUILD_INFO)/i.test(a.name));
   const target=config[selected];
