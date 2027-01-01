@@ -10,6 +10,7 @@ on:
       - "styles.css"
       - "app.js"
       - "sourceview.html"
+      - "viewsource.html"
       - "VibiClaw/vibi-core/src/icons/**"
       - "store-config.js"
       - "logo.jpg"
