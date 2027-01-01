@@ -1177,3 +1177,41 @@ html[data-theme="dark"] .main-nav .nav-link.active{
   .flow-copy h3{font-size:20px}
   .flow-copy p{font-size:11px}
 }
+
+
+/* Homepage About refinements: full-strength icons and wider flowing copy. */
+.vibifiy-about{
+  max-width:none;
+  width:100%;
+  padding-left:5.6%;
+  padding-right:5.6%;
+}
+.about-heading{
+  max-width:none;
+  width:100%;
+}
+.about-heading>p{
+  max-width:none;
+  width:100%;
+  overflow-wrap:break-word;
+}
+.app-flow{
+  max-width:none;
+  width:100%;
+  column-gap:clamp(36px,7vw,100px);
+}
+.flow-icon,
+.flow-app:nth-child(2) .flow-icon{
+  mask-image:none !important;
+  -webkit-mask-image:none !important;
+}
+.flow-copy{min-width:0}
+.flow-copy p{
+  max-width:none;
+  width:100%;
+  overflow-wrap:break-word;
+}
+@media(max-width:760px){
+  .vibifiy-about{padding-left:7%;padding-right:7%}
+  .app-flow{width:100%}
+}
