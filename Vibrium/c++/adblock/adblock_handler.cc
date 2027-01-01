@@ -3,6 +3,7 @@
 #include <chrono>
 #include <utility>
 
+#include "adblock_sitestats.h"
 #include "include/cef_browser.h"
 #include "include/cef_frame.h"
 #include "include/cef_request.h"
@@ -172,6 +173,9 @@ AdblockEngine::Decision AdblockResourceRequestHandler::Evaluate(
   }
   if (history_) {
     history_->Record(decision, url);
+  }
+  if (decision == AdblockEngine::Decision::kBlock) {
+    AdblockSiteStats::Get().Record(source);
   }
   return decision;
 }

@@ -105,6 +105,13 @@ public:
     int BookmarkCenterX() const;  // at the right end of the address pill
     POINT SplitAnchorScreen() const;
 
+    // The ad-block button left of the split button: always red, with a badge
+    // showing how many requests were blocked on the current website.
+    void SetOnAdblock(SettingsCallback callback) {
+        onAdblock_ = std::move(callback);
+    }
+    void SetAdblockCount(unsigned long long count);
+
     // Turns what the user typed into a page address: a web address is
     // completed (https:// added), anything else becomes a search. Empty input
     // gives an empty string.
@@ -190,7 +197,8 @@ private:
     // Buttons 0-3 are back, home, reload, forward; 4 is the three-dots menu;
     // 5 is the download indicator (only present while it is visible); 6 is the
     // split-screen button.
-    static constexpr int kButtonCount = 7;
+    // 7 is the ad-block button.
+    static constexpr int kButtonCount = 8;
     int HitButton(int x, int y) const;
     POINT ButtonCenter(int index, const RECT& client) const;
     void SetHot(int index);
@@ -208,6 +216,9 @@ private:
     SettingsCallback onDownloadIndicator_;
     SettingsCallback onSplit_;
     bool splitActive_ = false;
+
+    SettingsCallback onAdblock_;
+    unsigned long long adblockCount_ = 0;
 
     SettingsAnchorCallback onBookmark_;
     bool bookmarkable_ = false;

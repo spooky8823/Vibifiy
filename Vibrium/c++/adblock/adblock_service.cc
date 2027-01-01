@@ -1,5 +1,7 @@
 #include "adblock_service.h"
 
+#include "adblock_sitestats.h"
+
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -153,6 +155,7 @@ AdblockService::AdblockService()
 void AdblockService::Shutdown() {
   shutting_down_ = true;
   history_->Stop();  // final save; idempotent
+  AdblockSiteStats::Get().Save();
   if (updater_) {
     updater_->Cancel();
     updater_.reset();
@@ -230,6 +233,10 @@ bool AdblockService::Initialize(CefRefPtr<CefCommandLine> command_line) {
   history_->SetBackgroundRunner(
       [](std::function<void()> work) { PostBackground(std::move(work)); });
   history_->Start(history_file);
+  AdblockSiteStats::Get().Start(
+      history_file.empty()
+          ? std::filesystem::path()
+          : history_file.parent_path() / "adblock-sites.tsv");
 
   if (auto engine = BuildEngine()) {
     engine_->Set(std::move(engine));

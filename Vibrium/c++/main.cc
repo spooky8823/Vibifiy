@@ -77,6 +77,8 @@
 #include "picture_cache.h"
 #include "name_prompt.h"
 #include "adblock/adblock_service.h"
+#include "adblock/adblock_sitestats.h"
+#include "adblock_popup.h"
 #include "adblock/request_policy.h"
 #include "adblock/scriptlet_engine.h"
 #include <cwctype>
@@ -100,6 +102,7 @@ constexpr UINT_PTR kPasswordPromptTimer = 9;
 constexpr UINT_PTR kSplitHoverTimer = 10;
 constexpr UINT_PTR kSplitHoverHideTimer = 11;
 constexpr UINT_PTR kSplitCornerTimer = 12;
+constexpr UINT_PTR kAdblockTimer = 13;  // live badge and panel numbers
 // How long the mouse must rest in a page pane's top-right corner before the
 // close / menu controls appear, so they do not cover the page's own buttons.
 constexpr ULONGLONG kSplitCornerDwellMs = 1500;
@@ -1462,6 +1465,24 @@ public:
                 });
             }
         }
+        adblockPopup_ = std::make_unique<vibrium::AdblockPopup>();
+        if (!adblockPopup_->Create(hwnd_, instance_)) {
+            adblockPopup_.reset();
+        } else {
+            adblockPopup_->SetOnEnabled(
+                [this](bool on) { SetAdblockEnabled(on); });
+            adblockPopup_->SetOnSiteEnabled(
+                [this](bool on) { SetAdblockOnSite(on); });
+            if (searchBar_) {
+                searchBar_->SetOnAdblock([this]() {
+                    if (adblockPopup_ && searchBar_) {
+                        adblockPopup_->Show(searchBar_->SplitAnchorScreen(),
+                                            AdblockData());
+                    }
+                });
+            }
+        }
+        SetTimer(hwnd_, kAdblockTimer, 500, nullptr);
         hoverCard_ = std::make_unique<SplitHoverCard>();
         if (!hoverCard_->Create(hwnd_, instance_)) {
             hoverCard_.reset();
@@ -2793,6 +2814,73 @@ public:
         if (was == bookmarkBar_->Empty()) ResizeUI();  // shown or hidden
     }
 
+    // Site of the page on screen (the focused pane while split), or empty.
+    std::string AdblockSite() {
+        TabRecord* tab = GetActiveTab();
+        if (!tab || tab->internalPage) return std::string();
+        return vibrium::AdblockSiteStats::SiteOf(
+            CefString(tab->url).ToString());
+    }
+
+    vibrium::AdblockPopup::Data AdblockData() {
+        auto& service = vibrium::AdblockService::Get();
+        const std::string site = AdblockSite();
+        const auto counts = vibrium::AdblockSiteStats::Get().For(site);
+        vibrium::AdblockPopup::Data data;
+        data.site = CefString(site).ToWString();
+        data.siteSession = counts.session;
+        data.siteLifetime = counts.lifetime;
+        data.allLifetime = service.history().Summarize().lifetime_blocked;
+        data.listsLoaded = service.enabled();
+        data.enabled = service.policy().blocking_enabled();
+        data.siteEnabled = site.empty() ||
+            !service.policy().IsSiteAllowed("https://" + site + "/");
+        return data;
+    }
+
+    void UpdateAdblock() {
+        if (!searchBar_) return;
+        searchBar_->SetAdblockCount(
+            vibrium::AdblockSiteStats::Get().For(AdblockSite()).session);
+        if (adblockPopup_ && adblockPopup_->IsOpen()) {
+            adblockPopup_->Update(AdblockData());
+        }
+    }
+
+    // A switch applies to what is already on screen only after a reload.
+    void ApplyAdblockChange() {
+        TabRecord* tab = GetActiveTab();
+        if (tab && tab->browser) tab->browser->Reload();
+        UpdateAdblock();
+    }
+
+    void SetAdblockEnabled(bool on) {
+        vibrium::AdblockService::Get().policy().SetBlockingEnabled(on);
+        ApplyAdblockChange();
+    }
+
+    void SetAdblockOnSite(bool on) {
+        const std::string site = AdblockSite();
+        if (site.empty()) return;
+        auto& policy = vibrium::AdblockService::Get().policy();
+        if (on) {
+            // Drop every allowlist entry that covers this site, including a
+            // parent domain added from Settings.
+            for (const std::string& entry : policy.AllowedSites()) {
+                const std::string suffix = "." + entry;
+                if (site == entry ||
+                    (site.size() > suffix.size() &&
+                     site.compare(site.size() - suffix.size(), suffix.size(),
+                                  suffix) == 0)) {
+                    policy.RemoveAllowedSite(entry);
+                }
+            }
+        } else {
+            policy.AddAllowedSite(site, nullptr);
+        }
+        ApplyAdblockChange();
+    }
+
     int BookmarkBarHeight() const {
         return bookmarkBar_ && !bookmarkBar_->Empty()
             ? vibrium::BookmarkBar::kHeight : 0;
@@ -2800,6 +2888,7 @@ public:
 
     void UpdateAddressBar() {
         UpdateBookmarks();
+        UpdateAdblock();
         TabRecord* tab = GetActiveTab();
 
         // A pane that still shows the chooser has no address.
@@ -5054,6 +5143,12 @@ private:
             } else if (wParam == kSplitHoverHideTimer) {
                 KillTimer(hwnd, kSplitHoverHideTimer);
                 self->MaybeHideSplitHover();
+            } else if (wParam == kAdblockTimer) {
+                self->UpdateAdblock();
+                static int ticks = 0;  // save the counts every 30 seconds
+                if (++ticks % 60 == 0) {
+                    vibrium::AdblockSiteStats::Get().Save();
+                }
             } else if (wParam == kSplitCornerTimer) {
                 self->PollSplitCorners();
             } else if (wParam == kPasswordPromptTimer) {
@@ -5291,6 +5386,7 @@ private:
 
     // Split screen (the state itself lives in the host tab's TabRecord).
     std::unique_ptr<SplitPicker> splitPicker_;
+    std::unique_ptr<vibrium::AdblockPopup> adblockPopup_;
     std::unique_ptr<SplitHoverCard> hoverCard_;
     std::unique_ptr<SplitCorner> corner_;  // close / menu in a pane's corner
     int cornerDwellPane_ = -1;       // pane whose corner the mouse is in

@@ -54,6 +54,10 @@ constexpr int kGearSize = 32;
 // Split-screen button, between the address pill and the three dots.
 constexpr int kSplitAreaWidth = 36;
 constexpr int kSplitIconSize = 22;
+// Ad-block button, left of the split button. Red whatever the theme is.
+constexpr int kAdblockAreaWidth = 38;
+constexpr int kAdblockIconSize = 22;
+constexpr COLORREF kAdblockRed = RGB(232, 54, 54);
 inline COLORREF GearHoverFill() { return vibrium::Theme::Tinted(RGB(52, 52, 58), 40); }
 
 constexpr int kNavIconSize = 22;     // back / home / forward PNGs
@@ -623,11 +627,16 @@ POINT SearchEngine::ButtonCenter(int index, const RECT& client) const {
     }
     if (index == 5) {
         return POINT{client.right - kGearAreaWidth - kSplitAreaWidth -
-                         ChipSpace() - kIndicatorWidth / 2 - 2,
+                         kAdblockAreaWidth - ChipSpace() - kIndicatorWidth / 2 - 2,
                      client.bottom / 2};
     }
     if (index == 6) {
         return POINT{client.right - kGearAreaWidth - kSplitAreaWidth / 2,
+                     client.bottom / 2};
+    }
+    if (index == 7) {
+        return POINT{client.right - kGearAreaWidth - kSplitAreaWidth -
+                         kAdblockAreaWidth / 2,
                      client.bottom / 2};
     }
     const RECT gear = GearRect(client);
@@ -676,7 +685,7 @@ void SearchEngine::StepHover() {
 }
 
 int SearchEngine::RightReserve() const {
-    return kSplitAreaWidth + (dlVisible_ ? kIndicatorWidth : 0) + ChipSpace();
+    return kSplitAreaWidth + kAdblockAreaWidth + (dlVisible_ ? kIndicatorWidth : 0) + ChipSpace();
 }
 
 int SearchEngine::ChipSpace() const {
@@ -684,7 +693,8 @@ int SearchEngine::ChipSpace() const {
 }
 
 RECT SearchEngine::ChipRect(const RECT& client) const {
-    const int right = client.right - kGearAreaWidth - kSplitAreaWidth;
+    const int right = client.right - kGearAreaWidth - kSplitAreaWidth -
+                      kAdblockAreaWidth;
     const int top = (client.bottom - kChipHeight) / 2;
     return RECT{right - chipWidth_, top, right, top + kChipHeight};
 }
@@ -755,6 +765,12 @@ void SearchEngine::SetOnDownloadIndicator(SettingsCallback callback) {
 
 void SearchEngine::SetOnSplit(SettingsCallback callback) {
     onSplit_ = std::move(callback);
+}
+
+void SearchEngine::SetAdblockCount(unsigned long long count) {
+    if (adblockCount_ == count) return;
+    adblockCount_ = count;
+    if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void SearchEngine::SetSplitActive(bool active) {
@@ -991,6 +1007,55 @@ void SearchEngine::Paint(HDC hdc) {
         LineTo(hdc, arrowX + 5, midY - 3);
         SelectObject(hdc, oldPen);
         DeleteObject(arrowPen);
+    }
+
+    // Ad-block button (adblock.png) and its count badge.
+    {
+        const POINT c = ButtonCenter(7, client);
+        if (!DrawPngIcon(hdc, L"adblock.png", kAdblockRed, c.x, c.y,
+                         kAdblockIconSize)) {
+            HPEN pen = CreatePen(PS_SOLID, 2, kAdblockRed);
+            HGDIOBJ oldPen = SelectObject(hdc, pen);
+            HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Ellipse(hdc, c.x - 9, c.y - 9, c.x + 10, c.y + 10);
+            MoveToEx(hdc, c.x - 6, c.y - 6, nullptr);
+            LineTo(hdc, c.x + 6, c.y + 6);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(pen);
+        }
+        if (adblockCount_ > 0) {
+            const std::wstring label = adblockCount_ > 999
+                ? std::to_wstring(adblockCount_ / 1000) + L"k"
+                : std::to_wstring(adblockCount_);
+            HFONT small = CreateFontW(-11, 0, 0, 0, FW_BOLD, FALSE, FALSE,
+                FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            HGDIOBJ oldFont = SelectObject(hdc, small);
+            SIZE size{};
+            GetTextExtentPoint32W(hdc, label.c_str(),
+                                  static_cast<int>(label.size()), &size);
+            const int w = std::max<int>(14, size.cx + 7);
+            const int right = c.x + kAdblockAreaWidth / 2;
+            RECT badge{right - w, c.y + 1, right, c.y + 15};
+            HBRUSH fill = CreateSolidBrush(kAdblockRed);
+            HPEN ring = CreatePen(PS_SOLID, 1, Background());
+            HGDIOBJ oldBrush = SelectObject(hdc, fill);
+            HGDIOBJ oldPen = SelectObject(hdc, ring);
+            RoundRect(hdc, badge.left, badge.top, badge.right, badge.bottom,
+                      14, 14);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, RGB(255, 255, 255));
+            DrawTextW(hdc, label.c_str(), -1, &badge,
+                      DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            SelectObject(hdc, oldFont);
+            DeleteObject(fill);
+            DeleteObject(ring);
+            DeleteObject(small);
+        }
     }
 
     // Split-screen button (split_screen.png): accent while a layout is on.
@@ -1476,6 +1541,8 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                 if (self->onDownloadIndicator_) self->onDownloadIndicator_();
             } else if (button == 6) {
                 if (self->onSplit_) self->onSplit_();
+            } else if (button == 7) {
+                if (self->onAdblock_) self->onAdblock_();
             } else if (self->onNavigation_) {
                 self->onNavigation_(button);
             }

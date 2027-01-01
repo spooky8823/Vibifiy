@@ -1,5 +1,7 @@
 #include "settings/settings_adblock.h"
 
+#include "adblock/adblock_sitestats.h"
+
 #include <commdlg.h>
 
 #include <algorithm>
@@ -1390,6 +1392,7 @@ void AdblockSection::ClearHistory() {
     return;
   }
   AdblockService::Get().history().Clear();
+  AdblockSiteStats::Get().Clear();
   ReloadAll();
   Flash(L"History cleared.");
   RepaintContent();
