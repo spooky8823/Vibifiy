@@ -31,6 +31,10 @@ h2{font:700 24px Manrope,sans-serif;letter-spacing:-.7px;margin:22px 0 7px}.desc
 @media(max-width:760px){.topbar{height:68px;padding:0 14px}.brand{font-size:17px}.brand img{width:28px;height:28px}.main-nav{gap:0;padding:3px}.nav-link{min-height:33px;padding:0 9px;font-size:10px}.theme{padding:7px 8px;font-size:10px}main{padding:42px 18px 60px}.app-grid{grid-template-columns:1fr;gap:13px}.source-card{min-height:220px;padding:20px}}
 @media(min-width:761px) and (max-width:1050px){.app-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){.source-card,.main-nav:before{transition:none}}
+html[data-theme="dark"] .main-nav .nav-link:not(.active),
+html[data-theme="dark"] .main-nav .nav-link:not(.active):hover{color:#fff}
+html[data-theme="dark"] .main-nav::before{background:#fff}
+html[data-theme="dark"] .main-nav .nav-link.active{color:#111}
 </style>
 </head>
 <body>
@@ -74,7 +78,4 @@ document.getElementById("themeToggle").addEventListener("click",()=>{const next=
 </script>
 </body>
 </html>
-html[data-theme="dark"] .main-nav .nav-link:not(.active),
-html[data-theme="dark"] .main-nav .nav-link:not(.active):hover{color:#fff}
-html[data-theme="dark"] .main-nav::before{background:#fff}
-html[data-theme="dark"] .main-nav .nav-link.active{color:#111}
+
