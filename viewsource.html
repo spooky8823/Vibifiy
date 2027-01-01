@@ -20,7 +20,10 @@ html[data-theme=dark]{color-scheme:dark;--bg:#141318;--panel:#1c1922;--ink:#f0ee
 .main-nav{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:3px;padding:5px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(18px);box-shadow:0 6px 22px rgba(0,0,0,.1);isolation:isolate}
 .main-nav:before{content:"";position:absolute;z-index:0;left:0;top:5px;width:var(--nav-pill-width,0px);height:calc(100% - 10px);border-radius:999px;background:#fff;transform:translateX(var(--nav-pill-x,0px));transition:transform .34s cubic-bezier(.22,.8,.25,1),width .34s cubic-bezier(.22,.8,.25,1);pointer-events:none}
 .nav-link{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border-radius:999px;color:#111;font-size:12px;transition:color .2s}.nav-link:hover{color:var(--ink);background:rgba(130,100,210,.1)}.nav-link.active{color:#111;font-weight:700}.main-nav .nav-link.active{background:transparent;color:#111}
-.theme{margin-left:auto;border:1px solid var(--line);border-radius:999px;background:transparent;padding:9px 12px;cursor:pointer;font-size:12px}
+.theme-toggle{margin-left:auto;display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:transparent;color:var(--ink);padding:9px 12px;border-radius:999px;font-size:11px;cursor:pointer;white-space:nowrap;transition:background .2s,border-color .2s}
+.theme-toggle:hover{border-color:var(--purple);background:rgba(110,80,190,.07)}
+.theme-symbol{font-size:16px;line-height:1;color:var(--purple)}
+html[data-theme="dark"] .theme-toggle{border-color:#494451}
 main{max-width:1240px;margin:0 auto;padding:58px 28px 90px}.eyebrow{font:10px "DM Mono",monospace;letter-spacing:1.5px;color:var(--muted)}h1{font:800 clamp(34px,5vw,54px)/1.05 Manrope,sans-serif;letter-spacing:-2.5px;margin:12px 0}.intro{max-width:650px;color:var(--muted);font-size:14px;line-height:1.7;margin:0 0 36px}
 .app-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
 .source-card{display:flex;flex-direction:column;min-height:255px;padding:24px;border:1px solid var(--line);border-radius:22px;background:var(--panel);box-shadow:0 12px 35px rgba(15,12,25,.07);transition:transform .22s,border-color .22s,box-shadow .22s}
@@ -28,7 +31,7 @@ main{max-width:1240px;margin:0 auto;padding:58px 28px 90px}.eyebrow{font:10px "D
 .card-top{display:flex;align-items:center;justify-content:space-between;gap:12px}.app-icon{width:58px;height:58px;object-fit:cover;border-radius:16px;box-shadow:0 5px 15px rgba(0,0,0,.12)}.app-icon-fallback{display:grid;place-items:center;background:linear-gradient(135deg,#7557d8,#32215e);font-size:28px}
 .status{font:10px "DM Mono",monospace;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:7px 10px}
 h2{font:700 24px Manrope,sans-serif;letter-spacing:-.7px;margin:22px 0 7px}.desc{font-size:12px;line-height:1.6;color:var(--muted);margin:0 0 20px}.card-bottom{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:auto;padding-top:15px;border-top:1px solid var(--line);font:10px "DM Mono",monospace;color:var(--muted)}.card-bottom strong{color:var(--ink);font-weight:600}.arrow{color:var(--purple);font-size:15px;margin-left:4px}
-@media(max-width:760px){.topbar{height:68px;padding:0 14px}.brand{font-size:17px}.brand img{width:28px;height:28px}.main-nav{gap:0;padding:3px}.nav-link{min-height:33px;padding:0 9px;font-size:10px}.theme{padding:7px 8px;font-size:10px}main{padding:42px 18px 60px}.app-grid{grid-template-columns:1fr;gap:13px}.source-card{min-height:220px;padding:20px}}
+@media(max-width:760px){.topbar{height:68px;padding:0 14px}.brand{font-size:17px}.brand img{width:28px;height:28px}.main-nav{gap:0;padding:3px}.nav-link{min-height:33px;padding:0 9px;font-size:10px}.theme-toggle{padding:7px 8px;gap:5px}.theme-label{display:none}main{padding:42px 18px 60px}.app-grid{grid-template-columns:1fr;gap:13px}.source-card{min-height:220px;padding:20px}}
 @media(min-width:761px) and (max-width:1050px){.app-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){.source-card,.main-nav:before{transition:none}}
 html[data-theme="dark"] .main-nav .nav-link:not(.active),
@@ -46,7 +49,7 @@ html[data-theme="dark"] .main-nav .nav-link.active{color:#111}
 <a class="nav-link active" href="viewsource.html" aria-current="page">Source Code</a>
 <a class="nav-link" href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">GitHub ↗</a>
 </nav>
-<button class="theme" id="themeToggle" type="button">◐ Theme</button>
+<button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><span class="theme-symbol" aria-hidden="true">☼</span><span class="theme-label">Light</span></button>
 </header>
 <main>
 <div class="eyebrow">VIBIFIY · OPEN SOURCE</div>
@@ -74,7 +77,9 @@ html[data-theme="dark"] .main-nav .nav-link.active{color:#111}
 const nav=document.querySelector(".main-nav"),active=nav.querySelector(".nav-link.active");
 function updateNavPill(){nav.style.setProperty("--nav-pill-x",active.offsetLeft+"px");nav.style.setProperty("--nav-pill-width",active.offsetWidth+"px")}
 window.addEventListener("resize",updateNavPill);requestAnimationFrame(updateNavPill);
-document.getElementById("themeToggle").addEventListener("click",()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("vibifiy-theme",next)}catch(e){}});
+function applyTheme(theme){const dark=theme==="dark";document.documentElement.dataset.theme=dark?"dark":"light";const button=document.getElementById("themeToggle");button.setAttribute("aria-label",dark?"Switch to light mode":"Switch to dark mode");button.title=dark?"Switch to light mode":"Switch to dark mode";button.querySelector(".theme-label").textContent=dark?"Light":"Dark";button.querySelector(".theme-symbol").textContent=dark?"☼":"◐";const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.content=dark?"#141318":"#f5f3ef"}
+const savedTheme=localStorage.getItem("vibifiy-theme");applyTheme(savedTheme==="light"?"light":"dark");
+document.getElementById("themeToggle").addEventListener("click",()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";try{localStorage.setItem("vibifiy-theme",next)}catch(e){}applyTheme(next)});
 </script>
 </body>
 </html>
