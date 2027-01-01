@@ -1215,3 +1215,48 @@ html[data-theme="dark"] .main-nav .nav-link.active{
   .vibifiy-about{padding-left:7%;padding-right:7%}
   .app-flow{width:100%}
 }
+
+
+/* Give every zigzag app row the full available width for readable descriptions. */
+.app-flow{
+  width:100%;
+  max-width:none;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+}
+.flow-app,
+.flow-app:nth-child(1),
+.flow-app:nth-child(2),
+.flow-app:nth-child(3){
+  grid-column:1 / -1;
+  width:100%;
+  min-width:0;
+}
+.flow-app{
+  grid-template-columns:150px minmax(0,1fr);
+}
+.flow-app:nth-child(2){
+  grid-template-columns:minmax(0,1fr) 150px;
+}
+.flow-copy{
+  width:100%;
+  min-width:0;
+}
+.flow-copy p{
+  max-width:none;
+  width:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  line-height:1.9;
+}
+@media(max-width:760px){
+  .flow-app,.flow-app:nth-child(2){
+    grid-column:1 / -1;
+    grid-template-columns:100px minmax(0,1fr);
+    width:100%;
+  }
+}
+@media(max-width:420px){
+  .flow-app,.flow-app:nth-child(2){
+    grid-template-columns:78px minmax(0,1fr);
+  }
+}
