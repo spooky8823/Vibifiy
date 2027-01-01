@@ -1119,3 +1119,12 @@ html[data-theme="dark"] .main-nav .nav-link.active{
 .main-nav .nav-link:hover{
   color:#111 !important;
 }
+
+
+/* Dark theme navbar: inactive labels switch to white; active pill stays white with black text. */
+html[data-theme="dark"] .main-nav .nav-link:not(.active),
+html[data-theme="dark"] .main-nav .nav-link:not(.active):hover{
+  color:#fff !important;
+}
+html[data-theme="dark"] .main-nav::before{background:#fff !important}
+html[data-theme="dark"] .main-nav .nav-link.active{color:#111 !important}
