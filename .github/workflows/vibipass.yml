@@ -151,11 +151,11 @@ jobs:
 
           Download:
           Linux:
-          Debian: $BASE/VibiPass-linux-debian.deb
-          Fedora: $BASE/VibiPass-linux-fedora.rpm
-          Arch: $BASE/VibiPass-linux-arch.pkg.tar.zst
-          Windows: $BASE/VibiPass-windows-setup.exe
-          MacOS: $BASE/VibiPass-macos.dmg
+          <img src="https://raw.githubusercontent.com/$GH_REPO/main/debian-icon.png" height="20" alt=""> Debian: $BASE/VibiPass-linux-debian.deb
+          <img src="https://raw.githubusercontent.com/$GH_REPO/main/fedora.png" height="20" alt=""> Fedora: $BASE/VibiPass-linux-fedora.rpm
+          <img src="https://raw.githubusercontent.com/$GH_REPO/main/arch.png" height="20" alt=""> Arch: $BASE/VibiPass-linux-arch.pkg.tar.zst
+          <img src="https://raw.githubusercontent.com/$GH_REPO/main/windows.png" height="20" alt=""> Windows: $BASE/VibiPass-windows-setup.exe
+          <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/$GH_REPO/main/macos-white.png"><img src="https://raw.githubusercontent.com/$GH_REPO/main/macos.png" height="20" alt=""></picture> MacOS: $BASE/VibiPass-macos.dmg
 
           Thanks For Downloading VibiPass
           NOTES
