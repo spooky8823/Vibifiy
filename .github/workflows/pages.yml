@@ -9,6 +9,8 @@ on:
       - "apps.html"
       - "styles.css"
       - "app.js"
+      - "sourceview.html"
+      - "VibiClaw/vibi-core/src/icons/**"
       - "store-config.js"
       - "logo.jpg"
       - "README.md"
