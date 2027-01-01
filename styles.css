@@ -1103,3 +1103,19 @@ html[data-theme="dark"] body header.site-header .main-nav{
   background:color-mix(in srgb,#191720 88%,transparent) !important;
   border-color:#403b4a !important;
 }
+
+
+/* Shared navigation palette: white sliding selection, black labels on every page/theme. */
+.main-nav::before{
+  background:#fff !important;
+  box-shadow:0 2px 8px rgba(0,0,0,.14);
+}
+.main-nav .nav-link,
+.main-nav .nav-link.active,
+html[data-theme="dark"] .main-nav .nav-link,
+html[data-theme="dark"] .main-nav .nav-link.active{
+  color:#111 !important;
+}
+.main-nav .nav-link:hover{
+  color:#111 !important;
+}
