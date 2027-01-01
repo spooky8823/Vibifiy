@@ -16,13 +16,13 @@
 html[data-theme=dark]{color-scheme:dark;--bg:#141318;--panel:#1c1922;--ink:#f0eef5;--muted:#a29daa;--line:#393541;--purple:#ad91ff;--code:#100f14}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"DM Sans",sans-serif}a{color:inherit;text-decoration:none}button{font:inherit;color:inherit}.topbar{height:76px;padding:0 max(5.5%,calc((100% - 1500px)/2));display:flex;align-items:center;gap:26px;background:transparent;position:sticky;top:0;z-index:5;border:0}
 .main-nav{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:3px;padding:5px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(18px);box-shadow:0 6px 22px rgba(0,0,0,.1)}
-.nav-link{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border-radius:999px;color:var(--muted);font-size:12px;transition:background .2s,color .2s}
+.nav-link{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border-radius:999px;color:#111;font-size:12px;transition:background .2s,color .2s}
 .nav-link:hover{background:rgba(130,100,210,.1);color:var(--ink)}
-.nav-link.active{background:var(--ink);color:var(--bg);font-weight:700}
+.nav-link.active{background:transparent;color:#111;font-weight:700}
 .main-nav{position:absolute;isolation:isolate}
-.main-nav:before{content:"";position:absolute;z-index:0;left:0;top:5px;width:var(--nav-pill-width,0px);height:calc(100% - 10px);border-radius:999px;background:var(--ink);transform:translateX(var(--nav-pill-x,0px));transition:transform .34s cubic-bezier(.22,.8,.25,1),width .34s cubic-bezier(.22,.8,.25,1);pointer-events:none}
+.main-nav:before{content:"";position:absolute;z-index:0;left:0;top:5px;width:var(--nav-pill-width,0px);height:calc(100% - 10px);border-radius:999px;background:#fff;transform:translateX(var(--nav-pill-x,0px));transition:transform .34s cubic-bezier(.22,.8,.25,1),width .34s cubic-bezier(.22,.8,.25,1);pointer-events:none}
 .main-nav .nav-link{position:relative;z-index:1;background:transparent}
-.main-nav .nav-link.active{color:var(--bg)}
+.main-nav .nav-link.active{color:#111}
 html[data-theme=dark] .main-nav:before{background:#eeeaf7}
 html[data-theme=dark] .main-nav .nav-link.active{color:#211d29}
 @media(prefers-reduced-motion:reduce){.main-nav:before{transition:none}}
