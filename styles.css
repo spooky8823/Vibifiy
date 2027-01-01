@@ -29,11 +29,11 @@ html[data-theme="dark"] .readme code{background:#302b38;color:#eee9fa}
 html[data-theme="dark"] .readme pre{background:#0d0c10}
 html[data-theme="dark"] .secondary-button{border-color:#ad91ff;color:#c5b3ff}
 html[data-theme="dark"] .close-detail{border-color:#494451;color:#f0eef5}
-.theme-toggle{margin-left:18px;flex:none;display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:transparent;color:var(--ink);padding:9px 12px;border-radius:4px;font-size:11px;cursor:pointer;white-space:nowrap;transition:background .2s,border-color .2s}
+.theme-toggle{margin-left:auto;flex:none;display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:transparent;color:var(--ink);padding:9px 12px;border-radius:4px;font-size:11px;cursor:pointer;white-space:nowrap;transition:background .2s,border-color .2s}
 .theme-toggle:hover{border-color:var(--purple);background:rgba(110,80,190,.07)}
 .theme-symbol{font-size:16px;line-height:1;color:var(--purple)}
 html[data-theme="dark"] .theme-toggle{border-color:#494451}
-@media(max-width:760px){.theme-toggle{margin-left:10px;padding:8px 9px;gap:5px}.theme-label{display:none}.mobile-menu{display:block}}
+@media(max-width:760px){.theme-toggle{margin-left:auto;padding:8px 9px;gap:5px}.theme-label{display:none}.mobile-menu{display:block}}
 
 /* Store-style application pages */
 .site-header{position:sticky;top:0;z-index:20;background:var(--paper)}
