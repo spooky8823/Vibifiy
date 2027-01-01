@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=VibiPass
+Comment=Local encrypted password vault
+Exec=vibipass
+Icon=vibipass
+Terminal=false
+Categories=Utility;Security;
