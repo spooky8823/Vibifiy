@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#141318">
+<meta name="description" content="Choose a Vibifiy app and browse its source code.">
+<title>Source Code — Vibifiy</title>
+<link rel="icon" href="logo.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<script>try{document.documentElement.dataset.theme=localStorage.getItem("vibifiy-theme")==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
+<style>
+:root{color-scheme:light;--bg:#f5f3ef;--panel:#fff;--ink:#20201f;--muted:#77746f;--line:#dcd9d2;--purple:#6544d8}
+html[data-theme=dark]{color-scheme:dark;--bg:#141318;--panel:#1c1922;--ink:#f0eef5;--muted:#a29daa;--line:#393541;--purple:#ad91ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"DM Sans",sans-serif;min-height:100vh}a{color:inherit;text-decoration:none}button{font:inherit;color:inherit}
+.topbar{height:76px;max-width:1500px;margin:auto;padding:0 5.5%;display:flex;align-items:center;position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(18px)}
+.brand{display:flex;align-items:center;gap:10px;font:italic 700 21px Georgia,"Times New Roman",serif;letter-spacing:-1.15px}.brand img{width:33px;height:33px;object-fit:cover;border-radius:9px}
+.main-nav{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;align-items:center;gap:3px;padding:5px;border:1px solid var(--line);border-radius:999px;background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(18px);box-shadow:0 6px 22px rgba(0,0,0,.1);isolation:isolate}
+.main-nav:before{content:"";position:absolute;z-index:0;left:0;top:5px;width:var(--nav-pill-width,0px);height:calc(100% - 10px);border-radius:999px;background:var(--ink);transform:translateX(var(--nav-pill-x,0px));transition:transform .34s cubic-bezier(.22,.8,.25,1),width .34s cubic-bezier(.22,.8,.25,1);pointer-events:none}
+.nav-link{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border-radius:999px;color:var(--muted);font-size:12px;transition:color .2s}.nav-link:hover{color:var(--ink);background:rgba(130,100,210,.1)}.nav-link.active{color:var(--bg);font-weight:700}.main-nav .nav-link.active{background:transparent}html[data-theme=dark] .main-nav:before{background:#eeeaf7}html[data-theme=dark] .nav-link.active{color:#211d29}
+.theme{margin-left:auto;border:1px solid var(--line);border-radius:999px;background:transparent;padding:9px 12px;cursor:pointer;font-size:12px}
+main{max-width:1240px;margin:0 auto;padding:58px 28px 90px}.eyebrow{font:10px "DM Mono",monospace;letter-spacing:1.5px;color:var(--muted)}h1{font:800 clamp(34px,5vw,54px)/1.05 Manrope,sans-serif;letter-spacing:-2.5px;margin:12px 0}.intro{max-width:650px;color:var(--muted);font-size:14px;line-height:1.7;margin:0 0 36px}
+.app-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.source-card{display:flex;flex-direction:column;min-height:255px;padding:24px;border:1px solid var(--line);border-radius:22px;background:var(--panel);box-shadow:0 12px 35px rgba(15,12,25,.07);transition:transform .22s,border-color .22s,box-shadow .22s}
+.source-card:hover{transform:translateY(-5px);border-color:var(--purple);box-shadow:0 18px 42px rgba(15,12,25,.13)}
+.card-top{display:flex;align-items:center;justify-content:space-between;gap:12px}.app-icon{width:58px;height:58px;object-fit:cover;border-radius:16px;box-shadow:0 5px 15px rgba(0,0,0,.12)}.app-icon-fallback{display:grid;place-items:center;background:linear-gradient(135deg,#7557d8,#32215e);font-size:28px}
+.status{font:10px "DM Mono",monospace;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:7px 10px}
+h2{font:700 24px Manrope,sans-serif;letter-spacing:-.7px;margin:22px 0 7px}.desc{font-size:12px;line-height:1.6;color:var(--muted);margin:0 0 20px}.card-bottom{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:auto;padding-top:15px;border-top:1px solid var(--line);font:10px "DM Mono",monospace;color:var(--muted)}.card-bottom strong{color:var(--ink);font-weight:600}.arrow{color:var(--purple);font-size:15px;margin-left:4px}
+@media(max-width:760px){.topbar{height:68px;padding:0 14px}.brand{font-size:17px}.brand img{width:28px;height:28px}.main-nav{gap:0;padding:3px}.nav-link{min-height:33px;padding:0 9px;font-size:10px}.theme{padding:7px 8px;font-size:10px}main{padding:42px 18px 60px}.app-grid{grid-template-columns:1fr;gap:13px}.source-card{min-height:220px;padding:20px}}
+@media(min-width:761px) and (max-width:1050px){.app-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.source-card,.main-nav:before{transition:none}}
+</style>
+</head>
+<body>
+<header class="topbar">
+<a class="brand" href="index.html"><img src="logo.jpg" alt=""><span>vibifiy</span></a>
+<nav class="main-nav" aria-label="Main navigation">
+<a class="nav-link" href="index.html">Home</a>
+<a class="nav-link" href="apps.html">Apps</a>
+<a class="nav-link active" href="viewsource.html" aria-current="page">Source Code</a>
+<a class="nav-link" href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">GitHub ↗</a>
+</nav>
+<button class="theme" id="themeToggle" type="button">◐ Theme</button>
+</header>
+<main>
+<div class="eyebrow">VIBIFIY · OPEN SOURCE</div>
+<h1>Explore the source.</h1>
+<p class="intro">Choose an application to browse its repository files, inspect the code, and see how each project is built.</p>
+<section class="app-grid" aria-label="Applications source code">
+<a class="source-card" href="sourceview.html?app=vibipass">
+<div class="card-top"><img class="app-icon" src="https://raw.githubusercontent.com/spooky8823/Vibifiy/main/VibiPass/assets/vibipass.png" alt="VibiPass icon"><span class="status">RELEASED</span></div>
+<h2>VibiPass</h2><p class="desc">A privacy-first password and secure information manager designed around local encryption and ownership of your data.</p>
+<div class="card-bottom"><span>PASSWORD MANAGER</span><strong>OPEN SOURCE <span class="arrow">↗</span></strong></div>
+</a>
+<a class="source-card" href="sourceview.html?app=vibrium">
+<div class="card-top"><img class="app-icon" src="https://raw.githubusercontent.com/spooky8823/Vibifiy/main/Vibrium/icons/appicon.png" alt="Vibrium icon"><span class="status">IN DEVELOPMENT</span></div>
+<h2>Vibrium</h2><p class="desc">A desktop web browser with customizable browsing, privacy controls, ad blocking and isolated browsing features.</p>
+<div class="card-bottom"><span>DESKTOP BROWSER</span><strong>OPEN SOURCE <span class="arrow">↗</span></strong></div>
+</a>
+<a class="source-card" href="sourceview.html?app=vibiclaw">
+<div class="card-top"><div class="app-icon app-icon-fallback" role="img" aria-label="VibiClaw icon">🦾</div><span class="status">PAUSED</span></div>
+<h2>VibiClaw</h2><p class="desc">A desktop AI coding assistant built around developer control, transparent workflows and permission-aware project access.</p>
+<div class="card-bottom"><span>AI CODING ASSISTANT</span><strong>OPEN SOURCE <span class="arrow">↗</span></strong></div>
+</a>
+</section>
+</main>
+<script>
+const nav=document.querySelector(".main-nav"),active=nav.querySelector(".nav-link.active");
+function updateNavPill(){nav.style.setProperty("--nav-pill-x",active.offsetLeft+"px");nav.style.setProperty("--nav-pill-width",active.offsetWidth+"px")}
+window.addEventListener("resize",updateNavPill);requestAnimationFrame(updateNavPill);
+document.getElementById("themeToggle").addEventListener("click",()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=next;try{localStorage.setItem("vibifiy-theme",next)}catch(e){}});
+</script>
+</body>
+</html>
