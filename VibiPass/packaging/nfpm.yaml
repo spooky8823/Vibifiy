@@ -1,0 +1,28 @@
+# Paths are relative to VibiPass/. Builds .deb, .rpm and .pkg.tar.zst.
+name: vibipass
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: 1
+maintainer: Vibifiy <noreply@users.noreply.github.com>
+description: VibiPass local encrypted password manager
+homepage: https://github.com/spooky8823/Vibifiy
+contents:
+  - src: dist/VibiPass
+    dst: /opt/vibipass
+    type: tree
+  - src: packaging/vibipass.sh
+    dst: /usr/bin/vibipass
+    file_info:
+      mode: 0755
+  - src: packaging/vibipass.desktop
+    dst: /usr/share/applications/vibipass.desktop
+  - src: assets/vibipass.png
+    dst: /usr/share/icons/hicolor/256x256/apps/vibipass.png
+overrides:
+  deb:
+    depends: [libegl1, libgl1, libfontconfig1, libdbus-1-3, libnss3, libxkbcommon-x11-0, libxcb-cursor0, libxcb-icccm4, libxcb-keysyms1]
+  rpm:
+    depends: [libglvnd-egl, libglvnd-glx, fontconfig, dbus-libs, nss, libxkbcommon-x11, xcb-util-cursor, xcb-util-wm, xcb-util-keysyms]
+  archlinux:
+    depends: [libglvnd, fontconfig, dbus, nss, libxkbcommon-x11, xcb-util-cursor, xcb-util-wm, xcb-util-keysyms]

@@ -2,7 +2,9 @@
 ; Creates a proper Windows installer: VibiPass_Setup_1.0.exe
 
 #define AppName      "VibiPass"
-#define AppVersion   "1.0"
+#ifndef AppVersion
+  #define AppVersion "1.0"
+#endif
 #define AppPublisher "VibiPass"
 #define AppURL       "https://github.com/vibipass"
 #define AppExeName   "VibiPass.exe"

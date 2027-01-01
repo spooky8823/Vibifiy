@@ -66,6 +66,7 @@ jobs:
           filters: |
             vibipass:
               - 'VibiPass/**'
+              - '.github/workflows/vibipass.yml'
 
             vibrium:
               - 'Vibrium/**'

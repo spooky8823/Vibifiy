@@ -76,7 +76,7 @@ if IS_MAC:
         bundle_identifier='com.vibipass.app',
         info_plist={
             'NSHighResolutionCapable': True,
-            'CFBundleShortVersionString': '1.0.0',
+            'CFBundleShortVersionString': os.environ.get('VERSION', '1.0.0'),
             'CFBundleName': 'VibiPass',
             'CFBundleDisplayName': 'VibiPass',
             'LSMinimumSystemVersion': '10.13.0',
