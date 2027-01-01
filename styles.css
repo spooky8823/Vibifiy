@@ -1071,3 +1071,35 @@ html[data-theme="dark"] .site-header .main-nav{
 @media(max-width:430px){
   .site-header{width:calc(100% - 14px);padding-left:10px;gap:5px}
 }
+
+
+/* Final cross-page header reset: the only capsule is the navigation itself. */
+body header.site-header,
+body .site-header{
+  border:0 !important;
+  border-radius:0 !important;
+  background:transparent !important;
+  box-shadow:none !important;
+  -webkit-backdrop-filter:none !important;
+  backdrop-filter:none !important;
+}
+body header.site-header::before,
+body header.site-header::after{
+  content:none !important;
+  display:none !important;
+}
+body header.site-header .main-nav{
+  position:absolute !important;
+  left:50% !important;
+  top:50% !important;
+  transform:translate(-50%,-50%) !important;
+  margin:0 !important;
+  border:1px solid var(--line) !important;
+  border-radius:999px !important;
+  background:color-mix(in srgb,var(--paper) 88%,transparent) !important;
+  box-shadow:0 6px 22px rgba(20,16,30,.08) !important;
+}
+html[data-theme="dark"] body header.site-header .main-nav{
+  background:color-mix(in srgb,#191720 88%,transparent) !important;
+  border-color:#403b4a !important;
+}
