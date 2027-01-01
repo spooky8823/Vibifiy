@@ -150,8 +150,7 @@ $("#backToApps").addEventListener("click",e=>{e.preventDefault();closeApp()});
 $("#mobileMenu").addEventListener("click",()=>document.querySelector(".main-nav").classList.toggle("menu-open"));
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#appOverlay").hidden)closeApp()});
 window.addEventListener("popstate",()=>{const id=new URLSearchParams(location.search).get("app");if(id)openApp(id,true);else if(location.pathname.endsWith("/apps.html"))setPage("apps",false);else setPage("home",false)});
-async function loadRepositoryReadme(){const target=$("#repositoryReadmeContent");if(!target)return;target.innerHTML='<p class="catalog-foot">Loading the repository README…</p>';try{const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),10000);const response=await fetch("./site-content/repository-readme.txt",{cache:"no-cache",signal:controller.signal});clearTimeout(timer);if(!response.ok)throw new Error("HTTP "+response.status);const markdown=await response.text();target.innerHTML=renderMarkdown(markdown)}catch(error){target.innerHTML='<p class="empty-state">The repository README could not be loaded. <a href="https://github.com/'+OWNER+'/'+REPO+'/blob/main/README.md" target="_blank" rel="noreferrer">Read it on GitHub ↗</a></p>'}}
-loadRepositoryReadme();
+
 (async()=>{client=supabase();renderCards();const id=new URLSearchParams(location.search).get("app");if(id)openApp(id,true);else if($("#appsPage"))setPage("apps",false);else if($("#homePage"))setPage("home",false);loadReleases().then(()=>{renderCards($("#searchInput")?.value||"");if(current){const menu=$("#detailContent .download-menu");if(menu)menu.outerHTML=downloads(current)}}).catch(()=>{});})();
 
 
