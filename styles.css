@@ -1128,3 +1128,11 @@ html[data-theme="dark"] .main-nav .nav-link:not(.active):hover{
 }
 html[data-theme="dark"] .main-nav::before{background:#fff !important}
 html[data-theme="dark"] .main-nav .nav-link.active{color:#111 !important}
+
+/* Ensure the active navigation label stays readable over the white slider. */
+.main-nav .nav-link.active,
+html[data-theme="dark"] .main-nav .nav-link.active{
+  color:#111 !important;
+  -webkit-text-fill-color:#111 !important;
+  background:transparent !important;
+}
