@@ -1028,11 +1028,11 @@ void SearchEngine::Paint(HDC hdc) {
             const std::wstring label = adblockCount_ > 999
                 ? std::to_wstring(adblockCount_ / 1000) + L"k"
                 : std::to_wstring(adblockCount_);
-            HFONT small = CreateFontW(-11, 0, 0, 0, FW_BOLD, FALSE, FALSE,
+            HFONT badgeFont = CreateFontW(-11, 0, 0, 0, FW_BOLD, FALSE, FALSE,
                 FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                 CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                 DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-            HGDIOBJ oldFont = SelectObject(hdc, small);
+            HGDIOBJ oldFont = SelectObject(hdc, badgeFont);
             SIZE size{};
             GetTextExtentPoint32W(hdc, label.c_str(),
                                   static_cast<int>(label.size()), &size);
@@ -1054,7 +1054,7 @@ void SearchEngine::Paint(HDC hdc) {
             SelectObject(hdc, oldFont);
             DeleteObject(fill);
             DeleteObject(ring);
-            DeleteObject(small);
+            DeleteObject(badgeFont);
         }
     }
 
