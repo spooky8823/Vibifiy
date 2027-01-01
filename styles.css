@@ -891,3 +891,26 @@ html[data-theme="dark"] .source-view-button:hover{border-color:#ad91ff;color:#c5
   font-weight: 700;
   letter-spacing: -1.15px;
 }
+
+
+/* Compact app cards: reduce vertical footprint without hiding card details */
+.app-card{
+  aspect-ratio:1 / .84;
+  padding:16px;
+  border-radius:16px;
+}
+.app-card .app-icon{width:46px;height:46px;border-radius:13px}
+.app-card .card-title{font-size:22px;margin:13px 0 5px}
+.app-card .card-desc{font-size:11px;line-height:1.5;margin-bottom:10px;-webkit-line-clamp:2}
+.app-card .card-bottom{padding-top:10px}
+@media(min-width:761px) and (max-width:1100px){
+  .app-card{aspect-ratio:1 / .82;padding:18px}
+  .app-card .app-icon{width:50px;height:50px}
+  .app-card .card-title{font-size:23px;margin-top:15px}
+}
+@media(max-width:760px){
+  .app-card{aspect-ratio:auto;min-height:190px;padding:17px}
+  .app-card .app-icon{width:48px;height:48px}
+  .app-card .card-title{font-size:22px;margin-top:13px}
+  .app-card .card-desc{font-size:12px;line-height:1.5;margin-bottom:10px;-webkit-line-clamp:2}
+}
