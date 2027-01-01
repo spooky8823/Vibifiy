@@ -1136,3 +1136,24 @@ html[data-theme="dark"] .main-nav .nav-link.active{
   -webkit-text-fill-color:#111 !important;
   background:transparent !important;
 }
+
+/* Homepage project introduction and vertical app flow. */
+.vibifiy-about{max-width:1240px;margin:18px auto 100px;padding:64px 10.8% 0;border-top:1px solid var(--line)}
+.about-heading{max-width:760px;margin-bottom:42px}
+.about-heading h2{font:650 clamp(30px,4vw,46px)/1.12 Manrope,sans-serif;letter-spacing:-2px;margin:13px 0 16px;color:var(--ink)}
+.about-heading>p{max-width:700px;margin:0;color:var(--muted);font-size:14px;line-height:1.9}
+.app-flow{position:relative;display:grid;gap:0;max-width:900px}
+.app-flow::before{content:"";position:absolute;left:39px;top:40px;bottom:40px;width:1px;background:linear-gradient(to bottom,var(--purple),var(--line) 85%);opacity:.65}
+.flow-app{position:relative;display:grid;grid-template-columns:80px minmax(0,1fr);gap:24px;align-items:center;padding:26px 0;border-bottom:1px solid var(--line)}
+.flow-icon{position:relative;z-index:1;width:80px;height:80px;display:grid;place-items:center;border:1px solid var(--line);border-radius:22px;background:var(--paper);padding:10px}
+.flow-icon img{width:100%;height:100%;object-fit:contain;border-radius:13px}
+.flow-icon-placeholder{background:linear-gradient(145deg,#7755d8,#38256f);border-color:#8f75d8;color:#fff;font:800 24px Manrope;letter-spacing:-1px}
+.flow-number{font:500 9px "DM Mono",monospace;letter-spacing:1.4px;color:var(--purple)}
+.flow-copy h3{font:650 27px Manrope,sans-serif;letter-spacing:-1px;margin:5px 0 7px;color:var(--ink)}
+.flow-copy p{max-width:650px;margin:0;color:var(--muted);font-size:13px;line-height:1.8}
+.flow-copy a{display:inline-flex;gap:9px;align-items:center;margin-top:12px;color:var(--purple);font-size:11px;font-weight:700}
+.flow-copy a span{font-size:15px;transition:transform .2s}
+.flow-copy a:hover span{transform:translate(3px,-2px)}
+html[data-theme="dark"] .flow-icon{background:#1c1922;border-color:#494451}
+html[data-theme="dark"] .flow-icon-placeholder{background:linear-gradient(145deg,#7755d8,#38256f)}
+@media(max-width:760px){.vibifiy-about{margin:10px auto 65px;padding:42px 7% 0}.about-heading{margin-bottom:24px}.flow-app{grid-template-columns:62px minmax(0,1fr);gap:17px;padding:22px 0}.app-flow::before{left:30px}.flow-icon{width:62px;height:62px;border-radius:17px;padding:8px}.flow-copy h3{font-size:23px}.flow-copy p{font-size:12px}}
