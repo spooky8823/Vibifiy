@@ -881,3 +881,13 @@ html[data-theme="dark"] .distro-choice{background:#211e28}
 .source-view-button span{font-size:15px}
 html[data-theme="dark"] .source-view-button{border-color:#494451;color:#e7e1f2}
 html[data-theme="dark"] .source-view-button:hover{border-color:#ad91ff;color:#c5b3ff}
+
+/* Official Vibifiy wordmark typography */
+.site-header .brand,
+.site-footer .brand,
+.brand span {
+  font-family: Georgia, "Times New Roman", serif !important;
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: -1.15px;
+}
