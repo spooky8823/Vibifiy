@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <script>try{const t=localStorage.getItem("vibifiy-theme");document.documentElement.dataset.theme=t==="light"?"light":"dark"}catch(e){document.documentElement.dataset.theme="dark"}</script>
-  <link rel="stylesheet" href="styles.css?v=20270101h">
+  <link rel="stylesheet" href="styles.css?v=20270101i">
 </head>
 <body>
   <header class="site-header">
@@ -39,9 +39,26 @@
           </div>
         </div>
       </section>
-      <section class="repository-readme" id="repositoryReadme" aria-label="Vibifiy repository README">
-        <div class="eyebrow muted">ABOUT THE PROJECT</div>
-        <div class="repository-readme-content" id="repositoryReadmeContent"><p class="catalog-foot">Loading the repository README…</p></div>
+      <section class="vibifiy-about" id="about" aria-labelledby="aboutTitle">
+        <div class="about-heading">
+          <div class="eyebrow muted">ABOUT VIBIFIY</div>
+          <h2 id="aboutTitle">A small ecosystem of useful tools.</h2>
+          <p>Vibifiy is an independent software project focused on building practical desktop apps with clear purpose, thoughtful design and a hands-on approach to development. Each app solves a different problem, while sharing the same goal: software that feels useful and stays understandable.</p>
+        </div>
+        <div class="app-flow" aria-label="Vibifiy applications">
+          <article class="flow-app flow-vibrium">
+            <div class="flow-icon"><img src="https://raw.githubusercontent.com/spooky8823/Vibifiy/main/Vibrium/icons/appicon.png" alt="Vibrium app icon"></div>
+            <div class="flow-copy"><span class="flow-number">01 / BROWSE</span><h3>Vibrium</h3><p>A desktop web browser built to make everyday browsing more configurable. It brings browsing tools and privacy-focused controls together in one place.</p><a href="apps.html?app=vibrium">Explore Vibrium <span>↗</span></a></div>
+          </article>
+          <article class="flow-app flow-vibipass">
+            <div class="flow-icon"><img src="https://raw.githubusercontent.com/spooky8823/Vibifiy/main/VibiPass/assets/vibipass.png" alt="VibiPass app icon"></div>
+            <div class="flow-copy"><span class="flow-number">02 / PROTECT</span><h3>VibiPass</h3><p>A password manager for keeping credentials and other sensitive information organised, with a focus on privacy and secure handling of your data.</p><a href="apps.html?app=vibipass">Explore VibiPass <span>↗</span></a></div>
+          </article>
+          <article class="flow-app flow-vibiclaw">
+            <div class="flow-icon flow-icon-placeholder" aria-hidden="true">VC</div>
+            <div class="flow-copy"><span class="flow-number">03 / BUILD</span><h3>VibiClaw</h3><p>An AI-assisted coding workspace aimed at helping developers work with projects while keeping control and visibility over the process.</p><a href="apps.html?app=vibiclaw">Explore VibiClaw <span>↗</span></a></div>
+          </article>
+        </div>
       </section>
     </section>
 
@@ -57,6 +74,6 @@
 
   <footer class="site-footer"><a class="brand footer-brand" href="./"><img src="logo.jpg" alt=""><span>vibifiy</span></a><span>Open software, built in public.</span><a href="https://github.com/spooky8823/Vibifiy" target="_blank" rel="noreferrer">GITHUB ↗</a></footer>
   <script src="store-config.js"></script>
-  <script src="app.js?v=20270101e"></script>
+  <script src="app.js?v=20270101f"></script>
 </body>
 </html>
