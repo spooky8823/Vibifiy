@@ -1260,3 +1260,26 @@ html[data-theme="dark"] .main-nav .nav-link.active{
     grid-template-columns:78px minmax(0,1fr);
   }
 }
+
+
+/* Make homepage information easier to read at a glance. */
+.intro-copy p,
+.about-heading>p,
+.flow-copy p{
+  color:var(--ink);
+  font-size:16px;
+  font-weight:550;
+  line-height:1.9;
+  opacity:.94;
+}
+@media(max-width:760px){
+  .intro-copy p,
+  .about-heading>p,
+  .flow-copy p{
+    font-size:14px;
+    line-height:1.8;
+  }
+}
+@media(max-width:420px){
+  .flow-copy p{font-size:13px}
+}
