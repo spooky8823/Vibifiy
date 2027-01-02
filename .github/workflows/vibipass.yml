@@ -150,7 +150,7 @@ jobs:
           VibiPass enables you to store passwords and other information on your computer. AES-256-GCM is used to encrypt data within VibiPass and keys for this encryption are generated using PBKDF2-HMAC-SHA-256 (with 100,000 iterations). An extra processing stage is therefore performed to generate keys from passwords prior to unlocking VibiPass. Rather than sending information to an external web-service, VibiPass allows users to manage their own information.
 
           Download:
-          Linux:
+          <img src="https://raw.githubusercontent.com/$GH_REPO/main/linux.png" height="20" alt=""> Linux:
           <img src="https://raw.githubusercontent.com/$GH_REPO/main/debian.png" height="20" alt=""> Debian: $BASE/VibiPass-linux-debian.deb
           <img src="https://raw.githubusercontent.com/$GH_REPO/main/fedora.png" height="20" alt=""> Fedora: $BASE/VibiPass-linux-fedora.rpm
           <img src="https://raw.githubusercontent.com/$GH_REPO/main/arch.png" height="20" alt=""> Arch: $BASE/VibiPass-linux-arch.pkg.tar.zst
