@@ -6,7 +6,6 @@ const projects=[
 ];
 let releases=[],current=null,feedbackTab="reviews",rating=0,client=null;
 const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const raw=path=>"https://raw.githubusercontent.com/"+OWNER+"/"+REPO+"/main/"+path;
 const voter=()=>{let id=localStorage.getItem("vibifiy-voter");if(!id){id=crypto.randomUUID();localStorage.setItem("vibifiy-voter",id)}return id};
 function supabase(){const c=window.VIBIFIY_STORE_CONFIG||{};if(!c.supabaseUrl||!c.supabaseAnonKey)return null;if(window.supabase)return window.supabase.createClient(c.supabaseUrl,c.supabaseAnonKey);if(!window.__vibifiySupabaseLoading){window.__vibifiySupabaseLoading=true;const script=document.createElement("script");script.src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";script.async=true;script.onload=()=>{window.__vibifiySupabaseLoading=false;if(window.supabase){client=window.supabase.createClient(c.supabaseUrl,c.supabaseAnonKey);if(current)renderFeedback()}};script.onerror=()=>{window.__vibifiySupabaseLoading=false};document.head.appendChild(script)}return null}
 function safeReadmeUrl(value){
@@ -93,20 +92,20 @@ function inlineReadme(source){
 const VIBIPASS_BASE="https://github.com/spooky8823/Vibifiy/releases/download/vibipass/";
 const VIBIPASS_RELEASE={assets:["linux-debian.deb","linux-fedora.rpm","linux-arch.pkg.tar.zst","windows-setup.exe","macos.dmg"].map(file=>({name:"VibiPass-"+file,browser_download_url:VIBIPASS_BASE+"VibiPass-"+file}))};
 function releaseFor(id){if(id==="vibrium")return releases.find(r=>r.tag_name==="vibrium-latest");if(id==="vibipass")return VIBIPASS_RELEASE;return null}
-function iconMarkup(p){return p.icon?'<img class="app-icon" src="'+raw(p.icon)+'" alt="'+esc(p.name)+' icon">':'<div class="app-icon app-icon-fallback" aria-label="VibiClaw icon placeholder">🦾</div>'}
+function iconMarkup(p){return p.icon?'<img class="app-icon" src="'+p.icon+'" alt="'+esc(p.name)+' icon">':'<div class="app-icon app-icon-fallback" aria-label="VibiClaw icon placeholder">🦾</div>'}
 function card(p){const r=releaseFor(p.id),available=!!(r?.assets?.some(a=>!/(sha256|BUILD_INFO)/i.test(a.name)));return '<article class="app-card" data-app="'+p.id+'" tabindex="0" role="button" aria-label="View '+p.name+'"><div class="card-top">'+iconMarkup(p)+'<span class="card-status '+(available?"available":"")+'">'+esc(p.status)+'</span></div><h3 class="card-title">'+p.name+'</h3><p class="card-desc">'+esc(p.summary)+'</p><div class="card-bottom"><span>'+esc(p.kind.toUpperCase())+'</span><strong>EXPLORE APP <span class="card-arrow">↗</span></strong></div></article>'}
 function renderCards(filter=""){if(!$("#appList"))return;const list=projects.filter(p=>(p.name+" "+p.summary+" "+p.kind).toLowerCase().includes(filter.toLowerCase()));$("#appList").innerHTML=list.map(card).join("")||'<p class="empty-state">No applications match that search.</p>';if($("#catalogStatus"))$("#catalogStatus").textContent="";document.querySelectorAll(".app-card[data-app]").forEach(el=>{el.addEventListener("click",()=>openApp(el.dataset.app));el.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openApp(el.dataset.app)}})})}
 async function loadReleases(){try{const res=await fetch(API+"/releases?per_page=30");if(!res.ok)throw Error("GitHub releases unavailable");releases=await res.json()}catch(e){const status=$("#catalogStatus");if(status)status.textContent="Release information is temporarily unavailable. Source links remain available."; }}
 function detectedPlatform(){const p=(navigator.userAgentData?.platform||navigator.platform||navigator.userAgent||"").toLowerCase();if(p.includes("win"))return "windows";if(p.includes("linux")||p.includes("x11"))return "linux";if(p.includes("mac")||p.includes("darwin"))return "macos";return null}
 function assetPlatform(name){const n=name.toLowerCase();if(/windows|win32|win64|\.msi|\.exe|\.msix|\.appx/.test(n))return "windows";if(/linux|\.deb|\.rpm|\.appimage|\.flatpak/.test(n))return "linux";if(/macos|mac-os|darwin|\.dmg|\.pkg/.test(n))return "macos";return "other"}
 function platformIcon(os){
-  const files={windows:"windows.png",linux:"linux.png",macos:"macos.png"};
+  const files={windows:"windows.png",linux:"linux.png",macos:"macos.png?v=20270102a"};
   const labels={windows:"Windows",linux:"Linux",macos:"macOS"};
-  return '<img src="'+raw(files[os])+'" alt="" aria-hidden="true">';
+  return '<img src="'+files[os]+'" alt="" aria-hidden="true">';
 }
 function distroIcon(distro){
   const files={debian:"debian.png",fedora:"fedora.png",arch:"arch.png"};
-  return '<img src="'+raw(files[distro])+'" alt="" aria-hidden="true">';
+  return '<img src="'+files[distro]+'" alt="" aria-hidden="true">';
 }
 function downloads(p,selected=detectedPlatform(),distro="debian"){
   const config={
