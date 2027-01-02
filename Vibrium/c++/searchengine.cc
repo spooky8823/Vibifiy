@@ -1028,33 +1028,41 @@ void SearchEngine::Paint(HDC hdc) {
             const std::wstring label = adblockCount_ > 999
                 ? std::to_wstring(adblockCount_ / 1000) + L"k"
                 : std::to_wstring(adblockCount_);
-            HFONT badgeFont = CreateFontW(-11, 0, 0, 0, FW_BOLD, FALSE, FALSE,
-                FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-            HGDIOBJ oldFont = SelectObject(hdc, badgeFont);
-            SIZE size{};
-            GetTextExtentPoint32W(hdc, label.c_str(),
-                                  static_cast<int>(label.size()), &size);
-            const int w = std::max<int>(14, size.cx + 7);
-            const int right = c.x + kAdblockAreaWidth / 2;
-            RECT badge{right - w, c.y + 1, right, c.y + 15};
-            HBRUSH fill = CreateSolidBrush(kAdblockRed);
-            HPEN ring = CreatePen(PS_SOLID, 1, Background());
-            HGDIOBJ oldBrush = SelectObject(hdc, fill);
-            HGDIOBJ oldPen = SelectObject(hdc, ring);
-            RoundRect(hdc, badge.left, badge.top, badge.right, badge.bottom,
-                      14, 14);
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, RGB(255, 255, 255));
-            DrawTextW(hdc, label.c_str(), -1, &badge,
-                      DT_SINGLELINE | DT_CENTER | DT_VCENTER);
-            SelectObject(hdc, oldBrush);
-            SelectObject(hdc, oldPen);
-            SelectObject(hdc, oldFont);
-            DeleteObject(fill);
-            DeleteObject(ring);
-            DeleteObject(badgeFont);
+            // All GDI+, so both the pill and the digits are anti-aliased.
+            Gdiplus::Graphics g(hdc);
+            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+            g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+            g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+            Gdiplus::Font font(L"Segoe UI", 12.0f, Gdiplus::FontStyleBold,
+                               Gdiplus::UnitPixel);
+            Gdiplus::StringFormat format(
+                Gdiplus::StringFormat::GenericTypographic());
+            format.SetAlignment(Gdiplus::StringAlignmentCenter);
+            format.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            Gdiplus::RectF measured;
+            g.MeasureString(label.c_str(), -1, &font, Gdiplus::PointF(0, 0),
+                            &format, &measured);
+            constexpr float h = 18.0f;  // a circle for one digit
+            const float w = std::max(h, std::ceil(measured.Width) + 9.0f);
+            const float x = c.x + kAdblockAreaWidth / 2.0f + 1.0f - w;
+            const float y = std::min(static_cast<float>(c.y),
+                                     client.bottom - h);
+            Gdiplus::GraphicsPath pill;
+            pill.AddArc(x, y, h, h, 90, 180);
+            pill.AddArc(x + w - h, y, h, h, 270, 180);
+            pill.CloseFigure();
+            // A thin ring in the toolbar colour separates it from the icon.
+            const COLORREF back = Background();
+            Gdiplus::Pen ring(Gdiplus::Color(255, GetRValue(back),
+                GetGValue(back), GetBValue(back)), 2.0f);
+            g.DrawPath(&ring, &pill);
+            Gdiplus::SolidBrush fill(Gdiplus::Color(255,
+                GetRValue(kAdblockRed), GetGValue(kAdblockRed),
+                GetBValue(kAdblockRed)));
+            g.FillPath(&fill, &pill);
+            Gdiplus::SolidBrush white(Gdiplus::Color(255, 255, 255, 255));
+            g.DrawString(label.c_str(), -1, &font, Gdiplus::RectF(x, y, w, h),
+                         &format, &white);
         }
     }
 
