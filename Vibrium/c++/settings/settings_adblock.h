@@ -13,6 +13,7 @@
 #ifndef VIBRIUM_SETTINGS_ADBLOCK_H_
 #define VIBRIUM_SETTINGS_ADBLOCK_H_
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -32,6 +33,7 @@ class AdblockSection final : public SettingsSection {
   void OnShow(bool page_opened) override;
   void OnHide() override;
   void OnTick() override;
+  void OnFrame() override;
   void Layout(const RECT& area) override;
   void Paint(HDC hdc) override;
 
@@ -99,6 +101,7 @@ class AdblockSection final : public SettingsSection {
   settings::ScrollView* ViewAt(int x, int y);
   std::vector<settings::ScrollView*> ActiveViews();
   void DoRowAction(int hit);
+  RECT PillRect() const;
 
   std::weak_ptr<bool> AliveToken() const { return alive_; }
 
@@ -108,13 +111,19 @@ class AdblockSection final : public SettingsSection {
   RECT title_{};
   RECT subtitle_{};
   RECT chipsBox_{};
+  // The section pill slides from where it was to the picked section.
+  LONG pillFromLeft_ = 0;
+  LONG pillFromRight_ = 0;
+  std::chrono::steady_clock::time_point pillStart_{};
+  bool pillMoving_ = false;
+  RECT heroCard_{};  // overview: the big lifetime total
   int tab_ = kOverview;
   int lastX_ = 0;
   int lastY_ = 0;
 
   // Overview
   RECT masterCard_{};
-  RECT statCards_[4]{};
+  RECT statCards_[3]{};
   RECT featuresCard_{};
   bool blockingOn_ = true;
   bool cosmeticOn_ = true;

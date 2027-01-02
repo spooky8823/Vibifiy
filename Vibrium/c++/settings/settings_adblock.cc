@@ -48,6 +48,9 @@ constexpr const wchar_t* kTabLabels[5] = {L"Overview", L"Filter lists",
                                           L"Sessions"};
 
 constexpr int kListRowHeight = 60;
+constexpr float kPillSlideMs = 180.0f;  // section pill
+constexpr int kStatHeight = 72;
+constexpr int kOptionHeight = 61;
 constexpr int kSiteRowHeight = 44;
 constexpr int kSessionRowHeight = 56;
 constexpr int kHostRowHeight = 26;
@@ -244,6 +247,10 @@ void AdblockSection::OnShow(bool /*page_opened*/) {
 }
 
 void AdblockSection::OnHide() {
+  if (pillMoving_) {
+    pillMoving_ = false;
+    host_->SetFrameTimer(false);
+  }
   if (rulesEdit_) ShowWindow(rulesEdit_, SW_HIDE);
   if (addEdit_) ShowWindow(addEdit_, SW_HIDE);
   addFocused_ = false;
@@ -343,6 +350,14 @@ std::wstring AdblockSection::EditText(HWND edit) const {
 
 void AdblockSection::SelectTab(int tab) {
   if (tab < 0 || tab >= kTabCount) return;
+  if (tab != tab_) {
+    const RECT from = PillRect();
+    pillFromLeft_ = from.left;
+    pillFromRight_ = from.right;
+    pillStart_ = std::chrono::steady_clock::now();
+    pillMoving_ = true;
+    host_->SetFrameTimer(true);
+  }
   tab_ = tab;
   hoverId_ = 0;
   hoverRow_ = hoverHostRow_ = -1;
@@ -385,22 +400,27 @@ void AdblockSection::Layout(const RECT& area) {
     textTotal += textWidth[i];
   }
   ReleaseDC(host_->window(), dc);
+  // The same centred pill bar as the Appearance page.
+  constexpr int kGap = 6;
+  const int gaps = kGap * (kTabCount - 1) + 12;
   const int padding =
-      std::clamp((frame.cw - 6 - textTotal) / kTabCount, 8, 22);  // per chip
-  int chipsTotal = 6;
+      std::clamp((frame.cw - gaps - textTotal) / kTabCount, 14, 50);
+  int chipsTotal = gaps;
   int chipWidth[kTabCount];
   for (int i = 0; i < kTabCount; ++i) {
     chipWidth[i] = textWidth[i] + padding;
     chipsTotal += chipWidth[i];
   }
-  const int chipsTop = 104;
-  const int chipsHeight = 38;
-  chipsBox_ = RECT{frame.cx, chipsTop, frame.cx + chipsTotal, chipsTop + chipsHeight};
-  int chipX = chipsBox_.left + 3;
+  const int chipsTop = subtitle_.bottom + 18;
+  const int mid = frame.cx + frame.cw / 2;
+  const int chipsLeft = std::max<int>(frame.cx, mid - chipsTotal / 2);
+  chipsBox_ = RECT{chipsLeft, chipsTop, chipsLeft + chipsTotal, chipsTop + 48};
+  int chipX = chipsBox_.left + 6;
   for (int i = 0; i < kTabCount; ++i) {
-    hits_.Add(RECT{chipX, chipsBox_.top + 3, chipX + chipWidth[i], chipsBox_.bottom - 3},
+    hits_.Add(RECT{chipX, chipsBox_.top + 6, chipX + chipWidth[i],
+                   chipsBox_.bottom - 6},
               kHitTab + i);
-    chipX += chipWidth[i];
+    chipX += chipWidth[i] + kGap;
   }
 
   const int top = chipsBox_.bottom + 16;
@@ -420,28 +440,32 @@ void AdblockSection::LayoutOverview(const PageFrame& frame, int top) {
   const int right = frame.right;
 
   masterCard_ = RECT{cx, top, right, top + 88};
-  const RECT track{right - 22 - 56, masterCard_.top + 30, right - 22,
+  const RECT track{right - 20 - 55, masterCard_.top + 30, right - 20,
                    masterCard_.top + 58};
   hits_.Add(Inflated(track, 10, 12), kHitMaster);
 
-  const int gap = 12;
-  const int columns = frame.cw >= 760 ? 4 : 2;
-  const int cardWidth = (frame.cw - gap * (columns - 1)) / columns;
-  const int cardHeight = 72;
-  const int cardsTop = masterCard_.bottom + 12;
-  for (int i = 0; i < 4; ++i) {
-    const int col = i % columns;
-    const int row = i / columns;
-    const int left = cx + col * (cardWidth + gap);
-    const int y = cardsTop + row * (cardHeight + gap);
-    statCards_[i] = RECT{left, y, left + cardWidth, y + cardHeight};
+  // The big counter takes the height left over, so short windows still fit.
+  const int heroTop = masterCard_.bottom + 12;
+  const int below = kStatHeight + 11 + 2 * kOptionHeight + 8;
+  const int heroHeight =
+      std::clamp<int>(footer_.top - heroTop - below, 110, 270);
+  heroCard_ = RECT{cx, heroTop, right, heroTop + heroHeight};
+
+  const int gap = 11;
+  const int cardWidth = (frame.cw - gap * 2) / 3;
+  for (int i = 0; i < 3; ++i) {
+    const int left = cx + i * (cardWidth + gap);
+    statCards_[i] = RECT{left, heroCard_.bottom,
+                         i == 2 ? right : left + cardWidth,
+                         heroCard_.bottom + kStatHeight};
   }
-  const int cardRows = (4 + columns - 1) / columns;
-  const int featuresTop = cardsTop + cardRows * cardHeight + (cardRows - 1) * gap + 12;
-  featuresCard_ = RECT{cx, featuresTop, right, featuresTop + 2 * 64};
+
+  const int featuresTop = statCards_[0].bottom + 11;
+  featuresCard_ =
+      RECT{cx, featuresTop, right, featuresTop + 2 * kOptionHeight};
   for (int i = 0; i < 2; ++i) {
-    const int rowTop = featuresCard_.top + i * 64;
-    const RECT t{right - 22 - 48, rowTop + 19, right - 22, rowTop + 45};
+    const int rowTop = featuresCard_.top + i * kOptionHeight;
+    const RECT t{right - 20 - 52, rowTop + 17, right - 20, rowTop + 43};
     hits_.Add(Inflated(t, 10, 10), kHitCosmetic + i);
   }
 }
@@ -518,7 +542,8 @@ void AdblockSection::LayoutSessions(const PageFrame& frame, int top) {
   HDC dc = GetDC(host_->window());
   const int clearWidth = TextWidth(dc, fonts().ui, L"Clear history") + 26;
   ReleaseDC(host_->window(), dc);
-  hits_.Add(RECT{frame.right - clearWidth, chipsBox_.top, frame.right, chipsBox_.bottom},
+  hits_.Add(RECT{frame.right - clearWidth, chipsBox_.top + 6, frame.right,
+                 chipsBox_.bottom - 6},
             kHitClearHistory);
 
   const int bottom = std::max(top + 120, height_ - 20 - 24);
@@ -582,18 +607,45 @@ void AdblockSection::Paint(HDC hdc) {
   }
 }
 
+RECT AdblockSection::PillRect() const {
+  RECT target = hits_.RectOf(kHitTab + tab_);
+  if (!pillMoving_) return target;
+  float t = std::chrono::duration<float, std::milli>(
+                std::chrono::steady_clock::now() - pillStart_)
+                .count() /
+            kPillSlideMs;
+  t = std::min(1.0f, t);
+  const float u = 1.0f - t;
+  const float e = 1.0f - u * u * u;  // ease out
+  target.left = pillFromLeft_ +
+                static_cast<LONG>((target.left - pillFromLeft_) * e);
+  target.right = pillFromRight_ +
+                 static_cast<LONG>((target.right - pillFromRight_) * e);
+  return target;
+}
+
+void AdblockSection::OnFrame() {
+  if (!pillMoving_) return;
+  if (std::chrono::duration<float, std::milli>(
+          std::chrono::steady_clock::now() - pillStart_)
+          .count() >= kPillSlideMs) {
+    pillMoving_ = false;
+    host_->SetFrameTimer(false);
+  }
+  RepaintRect(Inflated(chipsBox_, 4, 4));
+}
+
 void AdblockSection::PaintChips(HDC hdc) {
   const SettingsFonts& f = fonts();
-  FillRound(hdc, chipsBox_, 14, kPanel2, kBorderStrong);
+  const COLORREF accent = Theme::Accent();
+  FillRound(hdc, chipsBox_, chipsBox_.bottom - chipsBox_.top,
+            Theme::Mix(kBg, accent, 10), Theme::Mix(kBg, accent, 25));
+  const RECT pill = PillRect();
+  FillRound(hdc, pill, pill.bottom - pill.top, accent, accent);
   for (int i = 0; i < kTabCount; ++i) {
     const RECT r = hits_.RectOf(kHitTab + i);
     const bool selected = tab_ == i;
     const bool hover = hoverId_ == kHitTab + i;
-    if (selected) {
-      FillRound(hdc, r, 10, Theme::Accent());
-    } else if (hover) {
-      FillRound(hdc, r, 10, kSoft);
-    }
     DrawLabel(hdc, kTabLabels[i], r, f.ui,
               selected ? RGB(255, 255, 255) : hover ? kText : kMuted,
               DT_SINGLELINE | DT_VCENTER | DT_CENTER);
@@ -615,9 +667,9 @@ void AdblockSection::PaintOverview(HDC hdc) {
   const SettingsFonts& f = fonts();
 
   // ---- master switch
-  FillRound(hdc, masterCard_, 14, kPanel, kBorder);
-  const int toggleRight = masterCard_.right - 22;
-  const RECT track{toggleRight - 56, masterCard_.top + 30, toggleRight,
+  FillRound(hdc, masterCard_, 18, kPanel, kBorder);
+  const int toggleRight = masterCard_.right - 20;
+  const RECT track{toggleRight - 55, masterCard_.top + 30, toggleRight,
                    masterCard_.top + 58};
   std::wstring description;
   COLORREF descriptionColor = kMuted;
@@ -641,24 +693,55 @@ void AdblockSection::PaintOverview(HDC hdc) {
             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
   DrawToggle(hdc, track, blockingOn_, hoverId_ == kHitMaster);
 
+  // ---- the big total
+  {
+    const int height = heroCard_.bottom - heroCard_.top;
+    const int width = heroCard_.right - heroCard_.left;
+    const int size =
+        std::clamp(std::min(height * 2 / 5, width * 9 / 100), 44, 112);
+    const int captionSize = std::clamp(size / 5, 17, 23);
+    auto make = [](int px, int weight) {
+      return CreateFontW(-px, 0, 0, 0, weight, FALSE, FALSE, FALSE,
+                         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                         CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                         DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    };
+    HFONT big = make(size, FW_BOLD);
+    HFONT caption = make(captionSize, FW_MEDIUM);
+    const int numberHeight = size * 6 / 5;
+    const int captionHeight = captionSize * 3 / 2;
+    const int y =
+        heroCard_.top + (height - numberHeight - 8 - captionHeight) / 2;
+    const int spacing = SetTextCharacterExtra(hdc, -size / 30);
+    DrawLabel(hdc, FormatCount(lifetimeBlocked_),
+              RECT{heroCard_.left, y, heroCard_.right, y + numberHeight}, big,
+              kText, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    SetTextCharacterExtra(hdc, spacing);
+    DrawLabel(hdc, L"Ads and trackers blocked",
+              RECT{heroCard_.left, y + numberHeight + 8, heroCard_.right,
+                   y + numberHeight + 8 + captionHeight},
+              caption, kMuted, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    DeleteObject(big);
+    DeleteObject(caption);
+  }
+
   // ---- counters
-  const wchar_t* labels[4] = {L"LIFETIME BLOCKED", L"SESSION BLOCKED",
-                              L"SESSIONS", L"LISTS UPDATED"};
-  const std::wstring values[4] = {FormatCount(lifetimeBlocked_),
-                                  FormatCount(sessionBlocked_),
+  const wchar_t* labels[3] = {L"SESSION BLOCKED", L"SESSIONS",
+                              L"LISTS UPDATED"};
+  const std::wstring values[3] = {FormatCount(sessionBlocked_),
                                   FormatCount(sessionCount_), updatedText_};
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 3; ++i) {
     const RECT& r = statCards_[i];
-    FillRound(hdc, r, 14, kPanel, kBorder);
-    DrawLabel(hdc, labels[i], RECT{r.left + 16, r.top + 12, r.right - 10, r.top + 30},
+    FillRound(hdc, r, 16, kPanel, kBorder);
+    DrawLabel(hdc, labels[i], RECT{r.left + 15, r.top + 10, r.right - 10, r.top + 28},
               f.font_small_12px, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-    DrawLabel(hdc, values[i], RECT{r.left + 16, r.top + 32, r.right - 10, r.bottom - 8},
-              i == 3 ? f.brand : f.stat, kText,
+    DrawLabel(hdc, values[i], RECT{r.left + 15, r.top + 32, r.right - 10, r.bottom - 8},
+              i == 2 ? f.brand : f.stat, kText,
               DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
   }
 
   // ---- cosmetic filtering / scriptlets
-  FillRound(hdc, featuresCard_, 14, kPanel, kBorder);
+  FillRound(hdc, featuresCard_, 18, kPanel, kBorder);
   struct Feature {
     const wchar_t* title;
     const wchar_t* description;
@@ -673,22 +756,22 @@ void AdblockSection::PaintOverview(HDC hdc) {
        L"Run small protection scripts that stop video ads and anti-adblock walls.",
        scriptletsOn_, kHitScriptlets}};
   for (int i = 0; i < 2; ++i) {
-    const int rowTop = featuresCard_.top + i * 64;
+    const int rowTop = featuresCard_.top + i * kOptionHeight;
     if (i == 1) {
       HPEN pen = CreatePen(PS_SOLID, 1, kBorder);
       HGDIOBJ old = SelectObject(hdc, pen);
-      MoveToEx(hdc, featuresCard_.left + 16, rowTop, nullptr);
-      vibrium::SmoothLineTo(hdc, featuresCard_.right - 16, rowTop);
+      MoveToEx(hdc, featuresCard_.left + 13, rowTop, nullptr);
+      vibrium::SmoothLineTo(hdc, featuresCard_.right - 13, rowTop);
       SelectObject(hdc, old);
       DeleteObject(pen);
     }
-    const RECT t{featuresCard_.right - 22 - 48, rowTop + 19, featuresCard_.right - 22,
-                 rowTop + 45};
+    const RECT t{featuresCard_.right - 20 - 52, rowTop + 17,
+                 featuresCard_.right - 20, rowTop + 43};
     DrawLabel(hdc, features[i].title,
-              RECT{featuresCard_.left + 22, rowTop + 10, t.left - 16, rowTop + 34},
+              RECT{featuresCard_.left + 22, rowTop + 9, t.left - 16, rowTop + 31},
               f.ui, kText, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
     DrawLabel(hdc, features[i].description,
-              RECT{featuresCard_.left + 22, rowTop + 34, t.left - 16, rowTop + 56},
+              RECT{featuresCard_.left + 22, rowTop + 31, t.left - 16, rowTop + 51},
               f.label, kMuted, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
     DrawToggle(hdc, t, features[i].on, hoverId_ == features[i].hit);
   }
