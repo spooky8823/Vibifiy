@@ -754,7 +754,10 @@ void DownloadsPage::Paint(HDC hdc, const RECT& client) {
     FillRound(hdc, track, 26, manager.askWhere() ? accent : pageui::kPanel3,
               manager.askWhere() ? accent : pageui::kBorder);
     const int knob = 20;
-    const int knobLeft = manager.askWhere() ? track.right - 3 - knob : track.left + 3;
+    const float slide =
+        vibrium::ToggleSlide(track.left, track.top, manager.askWhere());
+    const int knobLeft = track.left + 3 +
+        static_cast<int>((track.right - track.left - 6 - knob) * slide + 0.5f);
     HBRUSH white = CreateSolidBrush(RGB(255, 255, 255));
     HPEN noPen = CreatePen(PS_NULL, 0, 0);
     HGDIOBJ oldBrush = SelectObject(hdc, white);
@@ -814,9 +817,9 @@ void DownloadsPage::Paint(HDC hdc, const RECT& client) {
                              hoverId() == removeId ? accent : pageui::kMuted);
         HGDIOBJ oldPen = SelectObject(hdc, pen);
         MoveToEx(hdc, cx - 5, cy - 5, nullptr);
-        LineTo(hdc, cx + 6, cy + 6);
+        vibrium::SmoothLineTo(hdc, cx + 6, cy + 6);
         MoveToEx(hdc, cx + 5, cy - 5, nullptr);
-        LineTo(hdc, cx - 6, cy + 6);
+        vibrium::SmoothLineTo(hdc, cx - 6, cy + 6);
         SelectObject(hdc, oldPen);
         DeleteObject(pen);
 
@@ -1026,9 +1029,9 @@ void PopupCross(HDC hdc, const RECT& box, COLORREF color) {
   HPEN pen = CreatePen(PS_SOLID, 2, color);
   HGDIOBJ old = SelectObject(hdc, pen);
   MoveToEx(hdc, cx - 5, cy - 5, nullptr);
-  LineTo(hdc, cx + 6, cy + 6);
+  vibrium::SmoothLineTo(hdc, cx + 6, cy + 6);
   MoveToEx(hdc, cx + 5, cy - 5, nullptr);
-  LineTo(hdc, cx - 6, cy + 6);
+  vibrium::SmoothLineTo(hdc, cx - 6, cy + 6);
   SelectObject(hdc, old);
   DeleteObject(pen);
 }

@@ -7,6 +7,8 @@
 #include <dwmapi.h>
 
 #include <algorithm>
+#include <chrono>
+#include <map>
 using std::max;
 using std::min;
 #include <objidl.h>
@@ -93,6 +95,84 @@ inline void SmoothLineTo(HDC hdc, int x, int y) {
     g.DrawLine(&line, static_cast<INT>(from.x), static_cast<INT>(from.y), x, y);
   }
   MoveToEx(hdc, x, y, nullptr);
+}
+
+// Anti-aliased Polyline / Polygon with the selected pen and brush.
+inline void SmoothPoly(HDC hdc, const POINT* points, int count, bool closed) {
+  EnsureGdiplus();
+  LOGPEN pen{};
+  LOGBRUSH brush{};
+  GetObjectW(GetCurrentObject(hdc, OBJ_PEN), sizeof(pen), &pen);
+  GetObjectW(GetCurrentObject(hdc, OBJ_BRUSH), sizeof(brush), &brush);
+  static_assert(sizeof(Gdiplus::Point) == sizeof(POINT), "same layout");
+  const auto* p = reinterpret_cast<const Gdiplus::Point*>(points);
+  Gdiplus::Graphics g(hdc);
+  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  auto argb = [](COLORREF c) {
+    return Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c));
+  };
+  if (closed && brush.lbStyle != BS_NULL) {
+    Gdiplus::SolidBrush fill(argb(brush.lbColor));
+    g.FillPolygon(&fill, p, count);
+  }
+  if (pen.lopnStyle != PS_NULL) {
+    Gdiplus::Pen line(argb(pen.lopnColor),
+                      static_cast<float>(max(1L, pen.lopnWidth.x)));
+    if (closed) {
+      g.DrawPolygon(&line, p, count);
+    } else {
+      g.DrawLines(&line, p, count);
+    }
+  }
+}
+
+inline void SmoothPolygon(HDC hdc, const POINT* points, int count) {
+  SmoothPoly(hdc, points, count, true);
+}
+
+inline void SmoothPolyline(HDC hdc, const POINT* points, int count) {
+  SmoothPoly(hdc, points, count, false);
+}
+
+// Slide position of a switch, 0 = off to 1 = on. Switches are told apart by
+// where they are drawn; when one changes state it repaints until it arrives.
+inline float ToggleSlide(int x, int y, bool on) {
+  using Clock = std::chrono::steady_clock;
+  struct State {
+    bool on;
+    Clock::time_point since;
+  };
+  static std::map<long long, State> states;
+  static UINT_PTR timer = 0;
+  static Clock::time_point until;
+  constexpr float kMs = 220.0f;
+
+  const long long key = (static_cast<long long>(x) << 32) ^ static_cast<unsigned>(y);
+  const auto now = Clock::now();
+  auto found = states.find(key);
+  if (found == states.end()) {
+    states[key] = State{on, Clock::time_point{}};
+    return on ? 1.0f : 0.0f;
+  }
+  State& state = found->second;
+  if (state.on != on) {
+    state = State{on, now};
+    until = now + std::chrono::milliseconds(300);
+    if (!timer) {
+      timer = SetTimer(nullptr, 0, 15, [](HWND, UINT, UINT_PTR id, DWORD) {
+        RedrawWindow(GetActiveWindow(), nullptr, nullptr,
+                     RDW_INVALIDATE | RDW_ALLCHILDREN);
+        if (Clock::now() > until) {
+          KillTimer(nullptr, id);
+          timer = 0;
+        }
+      });
+    }
+  }
+  float t = std::chrono::duration<float, std::milli>(now - state.since).count() / kMs;
+  t = min(1.0f, t);
+  t = t * t * (3.0f - 2.0f * t);
+  return on ? t : 1.0f - t;
 }
 
 // Windows 11 rounds a popup with anti-aliasing. Returns false on Windows 10,

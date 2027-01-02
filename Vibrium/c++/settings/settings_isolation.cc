@@ -1,4 +1,5 @@
 #include "settings/settings_isolation.h"
+#include "../smooth_gdi.h"
 
 #include <algorithm>
 #include <commdlg.h>
@@ -452,29 +453,29 @@ void DrawGlyph(HDC hdc, int icon, int cx, int cy, int size, COLORREF color) {
   switch (icon) {
     case 5: {  // trash can
       MoveToEx(hdc, cx - h, cy - h + 3, nullptr);
-      LineTo(hdc, cx + h + 1, cy - h + 3);          // lid
+      vibrium::SmoothLineTo(hdc, cx + h + 1, cy - h + 3);          // lid
       MoveToEx(hdc, cx - 2, cy - h + 3, nullptr);
-      LineTo(hdc, cx - 2, cy - h);
-      LineTo(hdc, cx + 3, cy - h);
-      LineTo(hdc, cx + 3, cy - h + 3);              // handle
+      vibrium::SmoothLineTo(hdc, cx - 2, cy - h);
+      vibrium::SmoothLineTo(hdc, cx + 3, cy - h);
+      vibrium::SmoothLineTo(hdc, cx + 3, cy - h + 3);              // handle
       MoveToEx(hdc, cx - h + 2, cy - h + 5, nullptr);
-      LineTo(hdc, cx - h + 3, cy + h);
-      LineTo(hdc, cx + h - 2, cy + h);
-      LineTo(hdc, cx + h - 1, cy - h + 5);          // body
+      vibrium::SmoothLineTo(hdc, cx - h + 3, cy + h);
+      vibrium::SmoothLineTo(hdc, cx + h - 2, cy + h);
+      vibrium::SmoothLineTo(hdc, cx + h - 1, cy - h + 5);          // body
       break;
     }
     case 6: {  // cross
       MoveToEx(hdc, cx - h + 2, cy - h + 2, nullptr);
-      LineTo(hdc, cx + h - 1, cy + h - 1);
+      vibrium::SmoothLineTo(hdc, cx + h - 1, cy + h - 1);
       MoveToEx(hdc, cx + h - 2, cy - h + 2, nullptr);
-      LineTo(hdc, cx - h + 1, cy + h - 1);
+      vibrium::SmoothLineTo(hdc, cx - h + 1, cy + h - 1);
       break;
     }
     default: {  // plus
       MoveToEx(hdc, cx - h, cy, nullptr);
-      LineTo(hdc, cx + h + 1, cy);
+      vibrium::SmoothLineTo(hdc, cx + h + 1, cy);
       MoveToEx(hdc, cx, cy - h, nullptr);
-      LineTo(hdc, cx, cy + h + 1);
+      vibrium::SmoothLineTo(hdc, cx, cy + h + 1);
       break;
     }
   }

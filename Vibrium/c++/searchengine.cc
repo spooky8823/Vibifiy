@@ -379,10 +379,10 @@ void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
         HBRUSH fill = CreateSolidBrush(kSecureColor);
         HGDIOBJ oldPen = SelectObject(hdc, pen);
         MoveToEx(hdc, cx - 4, cy - 1, nullptr);
-        LineTo(hdc, cx - 4, cy - 4);
+        vibrium::SmoothLineTo(hdc, cx - 4, cy - 4);
         Arc(hdc, cx - 4, cy - 8, cx + 4, cy, cx + 4, cy - 4, cx - 4, cy - 4);
         MoveToEx(hdc, cx + 4, cy - 4, nullptr);
-        LineTo(hdc, cx + 4, cy - 1);
+        vibrium::SmoothLineTo(hdc, cx + 4, cy - 1);
         SelectObject(hdc, fill);
         vibrium::SmoothRoundRect(hdc, cx - 6, cy - 1, cx + 7, cy + 8, 3, 3);
         SelectObject(hdc, oldPen);
@@ -395,13 +395,13 @@ void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
         HGDIOBJ oldPen = SelectObject(hdc, pen);
         SelectObject(hdc, fill);
         const POINT tri[3] = {{cx, cy - 8}, {cx + 8, cy + 7}, {cx - 8, cy + 7}};
-        Polygon(hdc, tri, 3);
+        vibrium::SmoothPolygon(hdc, tri, 3);
         HPEN mark = CreatePen(PS_SOLID, 2, PillColor());
         SelectObject(hdc, mark);
         MoveToEx(hdc, cx, cy - 3, nullptr);
-        LineTo(hdc, cx, cy + 2);
+        vibrium::SmoothLineTo(hdc, cx, cy + 2);
         MoveToEx(hdc, cx, cy + 4, nullptr);
-        LineTo(hdc, cx, cy + 5);
+        vibrium::SmoothLineTo(hdc, cx, cy + 5);
         SelectObject(hdc, oldPen);
         DeleteObject(mark);
         DeleteObject(pen);
@@ -412,9 +412,9 @@ void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
         HGDIOBJ oldPen = SelectObject(hdc, pen);
         vibrium::SmoothEllipse(hdc, cx - 7, cy - 7, cx + 8, cy + 8);
         MoveToEx(hdc, cx, cy - 4, nullptr);
-        LineTo(hdc, cx, cy - 3);
+        vibrium::SmoothLineTo(hdc, cx, cy - 3);
         MoveToEx(hdc, cx, cy, nullptr);
-        LineTo(hdc, cx, cy + 4);
+        vibrium::SmoothLineTo(hdc, cx, cy + 4);
         SelectObject(hdc, oldPen);
         DeleteObject(pen);
     }
@@ -912,21 +912,21 @@ void SearchEngine::Paint(HDC hdc) {
     const int centers[] = {kNavCenters[0], kNavCenters[1], kNavCenters[2], kNavCenters[3]};
     // Back (backward.png).
     if (!DrawPngIcon(hdc, L"backward.png", navColor, centers[0], cy, kNavIconSize)) {
-        MoveToEx(hdc, centers[0] + 5, cy - 6, nullptr); LineTo(hdc, centers[0] - 2, cy); LineTo(hdc, centers[0] + 5, cy + 6);
+        MoveToEx(hdc, centers[0] + 5, cy - 6, nullptr); vibrium::SmoothLineTo(hdc, centers[0] - 2, cy); vibrium::SmoothLineTo(hdc, centers[0] + 5, cy + 6);
     }
     // Home (home.png).
     if (!DrawPngIcon(hdc, L"home.png", navColor, centers[1], cy, kNavIconSize)) {
-        MoveToEx(hdc, centers[1] - 8, cy - 1, nullptr); LineTo(hdc, centers[1], cy - 9); LineTo(hdc, centers[1] + 8, cy - 1);
-        LineTo(hdc, centers[1] + 6, cy - 1); LineTo(hdc, centers[1] + 6, cy + 8); LineTo(hdc, centers[1] - 6, cy + 8); LineTo(hdc, centers[1] - 6, cy - 1);
+        MoveToEx(hdc, centers[1] - 8, cy - 1, nullptr); vibrium::SmoothLineTo(hdc, centers[1], cy - 9); vibrium::SmoothLineTo(hdc, centers[1] + 8, cy - 1);
+        vibrium::SmoothLineTo(hdc, centers[1] + 6, cy - 1); vibrium::SmoothLineTo(hdc, centers[1] + 6, cy + 8); vibrium::SmoothLineTo(hdc, centers[1] - 6, cy + 8); vibrium::SmoothLineTo(hdc, centers[1] - 6, cy - 1);
     }
     // Reload (refresh.png). It is a 16x16 image, so it is drawn 1:1 to stay crisp.
     if (!DrawPngIcon(hdc, L"refresh.png", navColor, centers[2], cy, kReloadIconSize)) {
         Arc(hdc, centers[2] - 7, cy - 7, centers[2] + 7, cy + 7, centers[2] + 7, cy, centers[2], cy - 7);
-        MoveToEx(hdc, centers[2] + 1, cy - 8, nullptr); LineTo(hdc, centers[2] + 7, cy - 8); LineTo(hdc, centers[2] + 7, cy - 2);
+        MoveToEx(hdc, centers[2] + 1, cy - 8, nullptr); vibrium::SmoothLineTo(hdc, centers[2] + 7, cy - 8); vibrium::SmoothLineTo(hdc, centers[2] + 7, cy - 2);
     }
     // Forward (forward.png).
     if (!DrawPngIcon(hdc, L"forward.png", navColor, centers[3], cy, kNavIconSize)) {
-        MoveToEx(hdc, centers[3] - 5, cy - 6, nullptr); LineTo(hdc, centers[3] + 2, cy); LineTo(hdc, centers[3] - 5, cy + 6);
+        MoveToEx(hdc, centers[3] - 5, cy - 6, nullptr); vibrium::SmoothLineTo(hdc, centers[3] + 2, cy); vibrium::SmoothLineTo(hdc, centers[3] - 5, cy + 6);
     }
     SelectObject(hdc, oldNavPen);
     DeleteObject(navPen);
@@ -1004,8 +1004,8 @@ void SearchEngine::Paint(HDC hdc) {
         oldPen = SelectObject(hdc, arrowPen);
         const int arrowX = chip.right - kChipPad - 5;
         MoveToEx(hdc, arrowX - 4, midY - 2, nullptr);
-        LineTo(hdc, arrowX, midY + 2);
-        LineTo(hdc, arrowX + 5, midY - 3);
+        vibrium::SmoothLineTo(hdc, arrowX, midY + 2);
+        vibrium::SmoothLineTo(hdc, arrowX + 5, midY - 3);
         SelectObject(hdc, oldPen);
         DeleteObject(arrowPen);
     }
@@ -1020,7 +1020,7 @@ void SearchEngine::Paint(HDC hdc) {
             HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
             vibrium::SmoothEllipse(hdc, c.x - 9, c.y - 9, c.x + 10, c.y + 10);
             MoveToEx(hdc, c.x - 6, c.y - 6, nullptr);
-            LineTo(hdc, c.x + 6, c.y + 6);
+            vibrium::SmoothLineTo(hdc, c.x + 6, c.y + 6);
             SelectObject(hdc, oldBrush);
             SelectObject(hdc, oldPen);
             DeleteObject(pen);
@@ -1079,9 +1079,9 @@ void SearchEngine::Paint(HDC hdc) {
             HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
             Rectangle(hdc, c.x - 8, c.y - 7, c.x + 9, c.y + 8);
             MoveToEx(hdc, c.x, c.y - 7, nullptr);
-            LineTo(hdc, c.x, c.y + 8);
+            vibrium::SmoothLineTo(hdc, c.x, c.y + 8);
             MoveToEx(hdc, c.x - 8, c.y, nullptr);
-            LineTo(hdc, c.x + 9, c.y);
+            vibrium::SmoothLineTo(hdc, c.x + 9, c.y);
             SelectObject(hdc, oldBrush);
             SelectObject(hdc, oldPen);
             DeleteObject(pen);
@@ -1431,13 +1431,13 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                 HGDIOBJ oldPen = SelectObject(item->hDC, pen);
                 if (entry->kind == Kind::kNew) {  // plus
                     MoveToEx(item->hDC, glyphX - 5, midY, nullptr);
-                    LineTo(item->hDC, glyphX + 6, midY);
+                    vibrium::SmoothLineTo(item->hDC, glyphX + 6, midY);
                     MoveToEx(item->hDC, glyphX, midY - 5, nullptr);
-                    LineTo(item->hDC, glyphX, midY + 6);
+                    vibrium::SmoothLineTo(item->hDC, glyphX, midY + 6);
                 } else {  // three lines: a list to manage
                     for (int dy = -4; dy <= 4; dy += 4) {
                         MoveToEx(item->hDC, glyphX - 5, midY + dy, nullptr);
-                        LineTo(item->hDC, glyphX + 6, midY + dy);
+                        vibrium::SmoothLineTo(item->hDC, glyphX + 6, midY + dy);
                     }
                 }
                 SelectObject(item->hDC, oldPen);
@@ -1461,8 +1461,8 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                 HGDIOBJ oldTick = SelectObject(item->hDC, tick);
                 const int tickX = item->rcItem.right - 20;
                 MoveToEx(item->hDC, tickX - 5, midY, nullptr);
-                LineTo(item->hDC, tickX - 1, midY + 4);
-                LineTo(item->hDC, tickX + 6, midY - 4);
+                vibrium::SmoothLineTo(item->hDC, tickX - 1, midY + 4);
+                vibrium::SmoothLineTo(item->hDC, tickX + 6, midY - 4);
                 SelectObject(item->hDC, oldTick);
                 DeleteObject(tick);
             }
@@ -1501,8 +1501,8 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                 HGDIOBJ oldPen = SelectObject(item->hDC, pen);
                 const int cx = item->rcItem.right - 18;
                 MoveToEx(item->hDC, cx - 3, midY - 5, nullptr);
-                LineTo(item->hDC, cx + 2, midY);
-                LineTo(item->hDC, cx - 3, midY + 5);
+                vibrium::SmoothLineTo(item->hDC, cx + 2, midY);
+                vibrium::SmoothLineTo(item->hDC, cx - 3, midY + 5);
                 SelectObject(item->hDC, oldPen);
                 DeleteObject(pen);
             }

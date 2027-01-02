@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "include/cef_app.h"
+#include "smooth_gdi.h"
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_context_menu_handler.h"
@@ -3770,7 +3771,7 @@ public:
         HPEN pen = CreatePen(PS_SOLID, 2, Theme::Accent());
         HGDIOBJ oldPen = SelectObject(hdc, pen);
         HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-        RoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, 18, 18);
+        vibrium::SmoothRoundRect(hdc, ring.left, ring.top, ring.right, ring.bottom, 18, 18);
         SelectObject(hdc, oldBrush);
         SelectObject(hdc, oldPen);
         DeleteObject(pen);

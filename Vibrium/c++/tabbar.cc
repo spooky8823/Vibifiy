@@ -1,4 +1,5 @@
 #include "tabbar.h"
+#include "smooth_gdi.h"
 #include "icon_util.h"
 #include "theme.h"
 
@@ -1401,9 +1402,9 @@ void TabBar::Paint(HDC hdc) {
             HPEN closePen = CreatePen(PS_SOLID, 1, glyph);
             HPEN oldClosePen = static_cast<HPEN>(SelectObject(hdc, closePen));
             MoveToEx(hdc, closeX - 4, midY - 4, nullptr);
-            LineTo(hdc, closeX + 5, midY + 5);
+            vibrium::SmoothLineTo(hdc, closeX + 5, midY + 5);
             MoveToEx(hdc, closeX + 4, midY - 4, nullptr);
-            LineTo(hdc, closeX - 5, midY + 5);
+            vibrium::SmoothLineTo(hdc, closeX - 5, midY + 5);
             SelectObject(hdc, oldClosePen);
             DeleteObject(closePen);
         }
@@ -1417,9 +1418,9 @@ void TabBar::Paint(HDC hdc) {
         HPEN plusPen = CreatePen(PS_SOLID, 2, glyph);
         HPEN oldPen = static_cast<HPEN>(SelectObject(hdc, plusPen));
         MoveToEx(hdc, cx - 6, cy, nullptr);
-        LineTo(hdc, cx + 7, cy);
+        vibrium::SmoothLineTo(hdc, cx + 7, cy);
         MoveToEx(hdc, cx, cy - 6, nullptr);
-        LineTo(hdc, cx, cy + 7);
+        vibrium::SmoothLineTo(hdc, cx, cy + 7);
         SelectObject(hdc, oldPen);
         DeleteObject(plusPen);
     }
@@ -1451,21 +1452,21 @@ void TabBar::Paint(HDC hdc) {
 
         if (button == 0) {
             MoveToEx(hdc, centerX - 5, centerY + 1, nullptr);
-            LineTo(hdc, centerX + 6, centerY + 1);
+            vibrium::SmoothLineTo(hdc, centerX + 6, centerY + 1);
         } else if (button == 1) {
             if (IsZoomed(parent_)) {
                 Rectangle(hdc, centerX - 3, centerY - 5, centerX + 6, centerY + 4);
                 MoveToEx(hdc, centerX - 6, centerY - 2, nullptr);
-                LineTo(hdc, centerX - 6, centerY + 7);
-                LineTo(hdc, centerX + 3, centerY + 7);
+                vibrium::SmoothLineTo(hdc, centerX - 6, centerY + 7);
+                vibrium::SmoothLineTo(hdc, centerX + 3, centerY + 7);
             } else {
                 Rectangle(hdc, centerX - 5, centerY - 5, centerX + 5, centerY + 5);
             }
         } else {
             MoveToEx(hdc, centerX - 5, centerY - 5, nullptr);
-            LineTo(hdc, centerX + 6, centerY + 6);
+            vibrium::SmoothLineTo(hdc, centerX + 6, centerY + 6);
             MoveToEx(hdc, centerX + 5, centerY - 5, nullptr);
-            LineTo(hdc, centerX - 6, centerY + 6);
+            vibrium::SmoothLineTo(hdc, centerX - 6, centerY + 6);
         }
 
         SelectObject(hdc, oldBrush);
@@ -1509,7 +1510,7 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
             HPEN pen = CreatePen(PS_SOLID, 1, pill);
             HGDIOBJ oldBrush = SelectObject(hdc, brush);
             HGDIOBJ oldPen = SelectObject(hdc, pen);
-            RoundRect(hdc, seg.left + 2, 6, seg.right - 2, H - 10, 10, 10);
+            vibrium::SmoothRoundRect(hdc, seg.left + 2, 6, seg.right - 2, H - 10, 10, 10);
             SelectObject(hdc, oldBrush);
             SelectObject(hdc, oldPen);
             DeleteObject(brush);
@@ -1521,7 +1522,7 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
             HPEN bar = CreatePen(PS_SOLID, 1, BlendColor(fill, glyph, 45));
             HGDIOBJ oldPen = SelectObject(hdc, bar);
             MoveToEx(hdc, seg.left, H / 2 - 10, nullptr);
-            LineTo(hdc, seg.left, H / 2 + 11);
+            vibrium::SmoothLineTo(hdc, seg.left, H / 2 + 11);
             SelectObject(hdc, oldPen);
             DeleteObject(bar);
         }
@@ -1534,7 +1535,7 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
             HPEN ring = CreatePen(PS_SOLID, 1, muted);
             HGDIOBJ oldPen = SelectObject(hdc, ring);
             HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-            Ellipse(hdc, iconX + 1, iconY + 1, iconX + iconSize - 1,
+            vibrium::SmoothEllipse(hdc, iconX + 1, iconY + 1, iconX + iconSize - 1,
                     iconY + iconSize - 1);
             SelectObject(hdc, oldBrush);
             SelectObject(hdc, oldPen);
@@ -1546,7 +1547,7 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
             HPEN pen = CreatePen(PS_SOLID, 1, glow);
             HGDIOBJ oldBrush = SelectObject(hdc, dot);
             HGDIOBJ oldPen = SelectObject(hdc, pen);
-            Ellipse(hdc, iconX + 2, iconY + 2, iconX + iconSize - 2,
+            vibrium::SmoothEllipse(hdc, iconX + 2, iconY + 2, iconX + iconSize - 2,
                     iconY + iconSize - 2);
             SelectObject(hdc, oldBrush);
             SelectObject(hdc, oldPen);
@@ -1581,9 +1582,9 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
             HPEN pen = CreatePen(PS_SOLID, 1, glyph);
             HGDIOBJ oldPen = SelectObject(hdc, pen);
             MoveToEx(hdc, cx - 4, cy - 4, nullptr);
-            LineTo(hdc, cx + 5, cy + 5);
+            vibrium::SmoothLineTo(hdc, cx + 5, cy + 5);
             MoveToEx(hdc, cx + 4, cy - 4, nullptr);
-            LineTo(hdc, cx - 5, cy + 5);
+            vibrium::SmoothLineTo(hdc, cx - 5, cy + 5);
             SelectObject(hdc, oldPen);
             DeleteObject(pen);
 
@@ -1598,7 +1599,7 @@ void TabBar::PaintSegments(HDC hdc, int tab, COLORREF fill, COLORREF foreground,
                 HGDIOBJ oldBrush = SelectObject(hdc, brush);
                 HGDIOBJ oldDotPen = SelectObject(hdc, dotPen);
                 for (int dy = -4; dy <= 4; dy += 4) {
-                    Ellipse(hdc, mx - 1, my + dy - 1, mx + 2, my + dy + 2);
+                    vibrium::SmoothEllipse(hdc, mx - 1, my + dy - 1, mx + 2, my + dy + 2);
                 }
                 SelectObject(hdc, oldDotPen);
                 SelectObject(hdc, oldBrush);

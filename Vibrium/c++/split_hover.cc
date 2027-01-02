@@ -421,9 +421,9 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
       HPEN pen = CreatePen(PS_SOLID, 2, hot ? pageui::kText : pageui::kMuted);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
       MoveToEx(hdc, cx - 4, cy - 4, nullptr);
-      LineTo(hdc, cx + 5, cy + 5);
+      vibrium::SmoothLineTo(hdc, cx + 5, cy + 5);
       MoveToEx(hdc, cx + 4, cy - 4, nullptr);
-      LineTo(hdc, cx - 5, cy + 5);
+      vibrium::SmoothLineTo(hdc, cx - 5, cy + 5);
       SelectObject(hdc, oldPen);
       DeleteObject(pen);
     } else {

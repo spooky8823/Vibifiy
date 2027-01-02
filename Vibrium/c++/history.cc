@@ -432,7 +432,7 @@ void HistoryPage::Paint(HDC hdc, const RECT& client) {
     HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
     vibrium::SmoothEllipse(hdc, cx - 6, cy - 6, cx + 5, cy + 5);
     MoveToEx(hdc, cx + 4, cy + 4, nullptr);
-    LineTo(hdc, cx + 8, cy + 8);
+    vibrium::SmoothLineTo(hdc, cx + 8, cy + 8);
     SelectObject(hdc, oldBrush);
     SelectObject(hdc, oldPen);
     DeleteObject(pen);
@@ -514,9 +514,9 @@ void HistoryPage::Paint(HDC hdc, const RECT& client) {
                                hoverId() == deleteId ? accent : pageui::kMuted);
           HGDIOBJ oldPen = SelectObject(hdc, pen);
           MoveToEx(hdc, cx - 5, cy - 5, nullptr);
-          LineTo(hdc, cx + 6, cy + 6);
+          vibrium::SmoothLineTo(hdc, cx + 6, cy + 6);
           MoveToEx(hdc, cx + 5, cy - 5, nullptr);
-          LineTo(hdc, cx - 6, cy + 6);
+          vibrium::SmoothLineTo(hdc, cx - 6, cy + 6);
           SelectObject(hdc, oldPen);
           DeleteObject(pen);
         }

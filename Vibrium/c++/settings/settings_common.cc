@@ -114,9 +114,9 @@ void DrawTerminalIcon(HDC hdc, int x, int y, COLORREF color) {
                           2, &brush, 0, nullptr);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
   const POINT chevron[] = {{x + 3, y + 4}, {x + 9, y + 9}, {x + 3, y + 14}};
-  Polyline(hdc, chevron, 3);
+  vibrium::SmoothPolyline(hdc, chevron, 3);
   MoveToEx(hdc, x + 11, y + 15, nullptr);
-  LineTo(hdc, x + 16, y + 15);
+  vibrium::SmoothLineTo(hdc, x + 16, y + 15);
   SelectObject(hdc, oldPen);
   DeleteObject(pen);
 }
@@ -127,7 +127,9 @@ void DrawToggle(HDC hdc, const RECT& track, bool on, bool hover) {
   if (on && hover) fill = Theme::Mix(Theme::Accent(), RGB(255, 255, 255), 14);
   FillRound(hdc, track, h, fill, on ? fill : (hover ? Theme::Accent() : kBorderStrong));
   const int d = h - 8;
-  const int left = on ? track.right - 4 - d : track.left + 4;
+  const float t = ToggleSlide(track.left, track.top, on);
+  const int off = track.left + 4;
+  const int left = off + static_cast<int>((track.right - 4 - d - off) * t + 0.5f);
   FillRound(hdc, RECT{left, track.top + 4, left + d, track.top + 4 + d}, d,
             on ? RGB(255, 255, 255) : kMuted);
 }

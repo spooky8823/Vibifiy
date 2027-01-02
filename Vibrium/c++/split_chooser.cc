@@ -337,10 +337,10 @@ void SplitChooser::Paint(HDC hdc, const RECT& client) {
       HPEN pen = CreatePen(PS_SOLID, 2, pageui::kText);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
       MoveToEx(hdc, cx + 5, cy, nullptr);
-      LineTo(hdc, cx - 5, cy);
+      vibrium::SmoothLineTo(hdc, cx - 5, cy);
       MoveToEx(hdc, cx - 1, cy - 4, nullptr);
-      LineTo(hdc, cx - 5, cy);
-      LineTo(hdc, cx - 1, cy + 5);
+      vibrium::SmoothLineTo(hdc, cx - 5, cy);
+      vibrium::SmoothLineTo(hdc, cx - 1, cy + 5);
       SelectObject(hdc, oldPen);
       DeleteObject(pen);
     }
@@ -360,10 +360,10 @@ void SplitChooser::Paint(HDC hdc, const RECT& client) {
     HPEN pen = CreatePen(PS_SOLID, 2, goHot ? RGB(255, 255, 255) : accent);
     HGDIOBJ oldPen = SelectObject(hdc, pen);
     MoveToEx(hdc, cx - 5, cy, nullptr);
-    LineTo(hdc, cx + 5, cy);
+    vibrium::SmoothLineTo(hdc, cx + 5, cy);
     MoveToEx(hdc, cx + 1, cy - 4, nullptr);
-    LineTo(hdc, cx + 5, cy);
-    LineTo(hdc, cx + 1, cy + 5);
+    vibrium::SmoothLineTo(hdc, cx + 5, cy);
+    vibrium::SmoothLineTo(hdc, cx + 1, cy + 5);
     SelectObject(hdc, oldPen);
     DeleteObject(pen);
   }

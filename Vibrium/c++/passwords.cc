@@ -1632,7 +1632,9 @@ void PasswordsPage::Paint(HDC hdc, const RECT& client) {
     FillRound(hdc, sw, 24, on ? accent : pageui::kPanel3,
               on ? accent : pageui::kBorder);
     const int knob = 18;
-    const int kx = on ? sw.right - knob - 3 : sw.left + 3;
+    const float slide = vibrium::ToggleSlide(sw.left, sw.top, on);
+        const int kx = sw.left + 3 +
+            static_cast<int>((sw.right - sw.left - 6 - knob) * slide + 0.5f);
     FillRound(hdc, RECT{kx, sw.top + 3, kx + knob, sw.top + 3 + knob}, knob,
               RGB(255, 255, 255), RGB(255, 255, 255));
     DrawLabel(hdc, L"Offer to save passwords",

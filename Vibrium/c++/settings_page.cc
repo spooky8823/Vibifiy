@@ -1,4 +1,5 @@
 #include "settings_page.h"
+#include "smooth_gdi.h"
 
 #include <algorithm>
 
@@ -262,7 +263,7 @@ void SettingsPage::PaintSidebar(HDC hdc) {
   HPEN border = CreatePen(PS_SOLID, 1, kBorder);
   HGDIOBJ oldPen = SelectObject(hdc, border);
   MoveToEx(hdc, kSidebarWidth - 1, 0, nullptr);
-  LineTo(hdc, kSidebarWidth - 1, height_);
+  vibrium::SmoothLineTo(hdc, kSidebarWidth - 1, height_);
   SelectObject(hdc, oldPen);
   DeleteObject(border);
 

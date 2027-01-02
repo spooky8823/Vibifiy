@@ -1,4 +1,5 @@
 #include "settings/settings_adblock.h"
+#include "../smooth_gdi.h"
 
 #include "adblock/adblock_sitestats.h"
 
@@ -677,7 +678,7 @@ void AdblockSection::PaintOverview(HDC hdc) {
       HPEN pen = CreatePen(PS_SOLID, 1, kBorder);
       HGDIOBJ old = SelectObject(hdc, pen);
       MoveToEx(hdc, featuresCard_.left + 16, rowTop, nullptr);
-      LineTo(hdc, featuresCard_.right - 16, rowTop);
+      vibrium::SmoothLineTo(hdc, featuresCard_.right - 16, rowTop);
       SelectObject(hdc, old);
       DeleteObject(pen);
     }

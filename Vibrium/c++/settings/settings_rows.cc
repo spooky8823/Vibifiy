@@ -1,4 +1,5 @@
 #include "settings/settings_rows.h"
+#include "../smooth_gdi.h"
 
 #include <algorithm>
 
@@ -106,7 +107,7 @@ void RowsSection::Paint(HDC hdc) {
       HPEN pen = CreatePen(PS_SOLID, 1, kBorder);
       HGDIOBJ old = SelectObject(hdc, pen);
       MoveToEx(hdc, card_.left + 16, rowTop, nullptr);
-      LineTo(hdc, card_.right - 16, rowTop);
+      vibrium::SmoothLineTo(hdc, card_.right - 16, rowTop);
       SelectObject(hdc, old);
       DeleteObject(pen);
     }

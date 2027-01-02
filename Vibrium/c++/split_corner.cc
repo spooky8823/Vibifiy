@@ -287,9 +287,9 @@ void SplitCorner::Paint(HDC hdc, const RECT& client) {
       HPEN pen = CreatePen(PS_SOLID, 2, color);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
       MoveToEx(hdc, cx - 4, cy - 4, nullptr);
-      LineTo(hdc, cx + 5, cy + 5);
+      vibrium::SmoothLineTo(hdc, cx + 5, cy + 5);
       MoveToEx(hdc, cx + 4, cy - 4, nullptr);
-      LineTo(hdc, cx - 5, cy + 5);
+      vibrium::SmoothLineTo(hdc, cx - 5, cy + 5);
       SelectObject(hdc, oldPen);
       DeleteObject(pen);
     } else if (!DrawTintedIcon(hdc, L"3dots.png", color, cx, cy, 14)) {

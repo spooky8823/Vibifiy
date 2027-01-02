@@ -1,4 +1,5 @@
 #include "themed_dialog.h"
+#include "smooth_gdi.h"
 
 #include <dwmapi.h>
 
@@ -162,7 +163,7 @@ void DrawCheckBox(HDC dc, int left, int midY, bool checked, bool enabled,
     HGDIOBJ old = SelectObject(dc, pen);
     const POINT tick[] = {{left + 4, midY}, {left + 8, midY + 4},
                           {left + 14, midY - 4}};
-    Polyline(dc, tick, 3);
+    vibrium::SmoothPolyline(dc, tick, 3);
     SelectObject(dc, old);
     DeleteObject(pen);
   } else {
