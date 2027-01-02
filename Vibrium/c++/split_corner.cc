@@ -1,4 +1,5 @@
 #include "split_corner.h"
+#include "smooth_gdi.h"
 
 #include <algorithm>
 
@@ -43,7 +44,7 @@ void RoundBox(HDC hdc, const RECT& rect, int radius, COLORREF fill,
   HPEN pen = CreatePen(PS_SOLID, penWidth, border);
   HGDIOBJ oldBrush = SelectObject(hdc, brush);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
-  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(brush);
@@ -159,7 +160,11 @@ void SplitCorner::Relayout() {
     CombineRgn(region, region, menuRegion, RGN_OR);
     DeleteObject(menuRegion);
   }
-  if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+  if (vibrium::DwmRound(hwnd_, vibrium::Theme::Accent())) {
+    if (region) DeleteObject(region);
+  } else if (region && !SetWindowRgn(hwnd_, region, TRUE)) {
+    DeleteObject(region);
+  }
 }
 
 void SplitCorner::ShowFor(int pane, bool emptyPane, const RECT& stackScreenRect) {
@@ -180,7 +185,7 @@ void SplitCorner::ShowFor(int pane, bool emptyPane, const RECT& stackScreenRect)
   const bool wasShown = shown_;
   if (!shown_) {
     shown_ = true;
-    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    vibrium::FadeIn(hwnd_);
   }
   // MainWindow calls this every few milliseconds while the mouse rests on the
   // controls: only repaint or restart the fade when something changed.
@@ -293,7 +298,7 @@ void SplitCorner::Paint(HDC hdc, const RECT& client) {
       HPEN pen = CreatePen(PS_SOLID, 1, color);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
       for (int dy = -5; dy <= 5; dy += 5) {
-        Ellipse(hdc, cx - 1, cy + dy - 1, cx + 2, cy + dy + 2);
+        vibrium::SmoothEllipse(hdc, cx - 1, cy + dy - 1, cx + 2, cy + dy + 2);
       }
       SelectObject(hdc, oldPen);
       SelectObject(hdc, oldBrush);

@@ -1,4 +1,5 @@
 #include "native_page.h"
+#include "smooth_gdi.h"
 
 #include <algorithm>
 
@@ -168,7 +169,7 @@ void NativePage::FillRound(HDC hdc, const RECT& rect, int radius,
   HPEN pen = CreatePen(PS_SOLID, 1, border);
   HGDIOBJ oldBrush = SelectObject(hdc, brush);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
-  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(brush);

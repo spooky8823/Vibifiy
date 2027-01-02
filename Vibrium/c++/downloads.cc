@@ -1,4 +1,5 @@
 #include "downloads.h"
+#include "smooth_gdi.h"
 
 #include <commdlg.h>
 #include <shellapi.h>
@@ -758,7 +759,7 @@ void DownloadsPage::Paint(HDC hdc, const RECT& client) {
     HPEN noPen = CreatePen(PS_NULL, 0, 0);
     HGDIOBJ oldBrush = SelectObject(hdc, white);
     HGDIOBJ oldPen = SelectObject(hdc, noPen);
-    Ellipse(hdc, knobLeft, track.top + 3, knobLeft + knob, track.top + 3 + knob);
+    vibrium::SmoothEllipse(hdc, knobLeft, track.top + 3, knobLeft + knob, track.top + 3 + knob);
     SelectObject(hdc, oldBrush);
     SelectObject(hdc, oldPen);
     DeleteObject(white);
@@ -1002,7 +1003,7 @@ void PopupRound(HDC hdc, const RECT& rect, int radius, COLORREF fill,
   HPEN pen = CreatePen(PS_SOLID, penWidth, border);
   HGDIOBJ oldBrush = SelectObject(hdc, brush);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
-  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(brush);
@@ -1159,7 +1160,11 @@ void DownloadPopup::Layout() {
   // Rounded outline for the window itself; the border is drawn in Paint.
   HRGN region = CreateRoundRectRgn(0, 0, kPopupWidth + 1, height + 1,
                                    kPopupRadius, kPopupRadius);
-  if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+  if (vibrium::DwmRound(hwnd_, vibrium::Theme::Accent())) {
+    if (region) DeleteObject(region);
+  } else if (region && !SetWindowRgn(hwnd_, region, TRUE)) {
+    DeleteObject(region);
+  }
 }
 
 void DownloadPopup::OnTimer() {

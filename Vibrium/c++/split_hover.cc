@@ -1,4 +1,5 @@
 #include "split_hover.h"
+#include "smooth_gdi.h"
 
 #include <windowsx.h>
 
@@ -28,7 +29,6 @@ constexpr int kMenuPad = 6;
 constexpr int kPageWidth = 320;
 constexpr int kPageThumbHeight = 170;
 constexpr int kPageLine = 18;
-constexpr COLORREF kCardBg = RGB(0, 0, 0);
 constexpr COLORREF kMenuBg = RGB(28, 28, 32);
 constexpr COLORREF kButtonHot = RGB(66, 66, 72);
 
@@ -49,7 +49,7 @@ void RoundBox(HDC hdc, const RECT& rect, int radius, COLORREF fill,
   HPEN pen = CreatePen(PS_SOLID, penWidth, border);
   HGDIOBJ oldBrush = SelectObject(hdc, brush);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
-  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(brush);
@@ -103,7 +103,7 @@ void Outline(HDC hdc, const RECT& rect, int radius, COLORREF color, int width) {
   HPEN pen = CreatePen(PS_SOLID, width, color);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
   HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(pen);
@@ -209,10 +209,14 @@ void SplitHoverCard::Place(POINT topLeftScreen, int width, int height) {
   SetWindowPos(hwnd_, HWND_TOP, x, y, width, height, SWP_NOACTIVATE);
   HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1,
                                    kCardRadius, kCardRadius);
-  if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+  if (vibrium::DwmRound(hwnd_, vibrium::Theme::Accent())) {
+    if (region) DeleteObject(region);
+  } else if (region && !SetWindowRgn(hwnd_, region, TRUE)) {
+    DeleteObject(region);
+  }
 
   visible_ = true;
-  ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  vibrium::FadeIn(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -291,11 +295,11 @@ void SplitHoverCard::Fire(int pane, PaneAction action) {
 void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
   const COLORREF accent = Theme::Accent();
 
-  HBRUSH background = CreateSolidBrush(kCardBg);
+  HBRUSH background = CreateSolidBrush(pageui::kPanel);
   FillRect(hdc, &client, background);
   DeleteObject(background);
   RoundBox(hdc, RECT{1, 1, client.right - 1, client.bottom - 1}, kCardRadius,
-           kCardBg, accent, 2);
+           pageui::kPanel, accent, 2);
   if (pageMode_) {
     PaintPage(hdc, client);
     return;
@@ -351,7 +355,7 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
         HPEN pen = CreatePen(PS_SOLID, 1, accent);
         HGDIOBJ oldBrush = SelectObject(hdc, dot);
         HGDIOBJ oldPen = SelectObject(hdc, pen);
-        Ellipse(hdc, pane.left + 9, pane.top + 8, pane.left + 21, pane.top + 20);
+        vibrium::SmoothEllipse(hdc, pane.left + 9, pane.top + 8, pane.left + 21, pane.top + 20);
         SelectObject(hdc, oldBrush);
         SelectObject(hdc, oldPen);
         DeleteObject(dot);
@@ -375,7 +379,7 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
       HPEN pen = CreatePen(PS_SOLID, 1, accent);
       HGDIOBJ oldBrush = SelectObject(hdc, dot);
       HGDIOBJ oldPen = SelectObject(hdc, pen);
-      Ellipse(hdc, pane.left + 8, pane.top + 9, pane.left + 20, pane.top + 21);
+      vibrium::SmoothEllipse(hdc, pane.left + 8, pane.top + 9, pane.left + 20, pane.top + 21);
       SelectObject(hdc, oldBrush);
       SelectObject(hdc, oldPen);
       DeleteObject(dot);
@@ -429,7 +433,7 @@ void SplitHoverCard::Paint(HDC hdc, const RECT& client) {
         HGDIOBJ oldBrush = SelectObject(hdc, brush);
         HPEN pen = CreatePen(PS_SOLID, 1, color);
         HGDIOBJ oldPen = SelectObject(hdc, pen);
-        for (int dy = -5; dy <= 5; dy += 5) Ellipse(hdc, cx - 1, cy + dy - 1, cx + 2, cy + dy + 2);
+        for (int dy = -5; dy <= 5; dy += 5) vibrium::SmoothEllipse(hdc, cx - 1, cy + dy - 1, cx + 2, cy + dy + 2);
         SelectObject(hdc, oldPen);
         SelectObject(hdc, oldBrush);
         DeleteObject(pen);

@@ -1,4 +1,5 @@
 #include "settings/settings_common.h"
+#include "../smooth_gdi.h"
 
 #include <cwchar>
 #include <ctime>
@@ -72,7 +73,7 @@ void FillRound(HDC hdc, const RECT& rect, int radius, COLORREF fill,
                  : CreatePen(PS_SOLID, borderWidth, border);
   HGDIOBJ oldBrush = SelectObject(hdc, brush);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
-  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(brush);

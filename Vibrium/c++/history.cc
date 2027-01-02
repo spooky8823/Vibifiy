@@ -1,4 +1,5 @@
 #include "history.h"
+#include "smooth_gdi.h"
 
 #include <algorithm>
 #include <chrono>
@@ -429,7 +430,7 @@ void HistoryPage::Paint(HDC hdc, const RECT& client) {
     HPEN pen = CreatePen(PS_SOLID, 2, pageui::kMuted);
     HGDIOBJ oldPen = SelectObject(hdc, pen);
     HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    Ellipse(hdc, cx - 6, cy - 6, cx + 5, cy + 5);
+    vibrium::SmoothEllipse(hdc, cx - 6, cy - 6, cx + 5, cy + 5);
     MoveToEx(hdc, cx + 4, cy + 4, nullptr);
     LineTo(hdc, cx + 8, cy + 8);
     SelectObject(hdc, oldBrush);

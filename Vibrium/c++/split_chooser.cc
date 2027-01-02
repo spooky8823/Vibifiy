@@ -1,4 +1,5 @@
 #include "split_chooser.h"
+#include "smooth_gdi.h"
 
 #include <windowsx.h>
 
@@ -45,7 +46,7 @@ void RoundBox(HDC hdc, const RECT& rect, int radius, COLORREF fill,
   HPEN pen = CreatePen(PS_SOLID, penWidth, border);
   HGDIOBJ oldBrush = SelectObject(hdc, brush);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
-  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(brush);
@@ -57,7 +58,7 @@ void Disc(HDC hdc, int cx, int cy, int radius, COLORREF color) {
   HPEN pen = CreatePen(PS_SOLID, 1, color);
   HGDIOBJ oldBrush = SelectObject(hdc, brush);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
-  Ellipse(hdc, cx - radius, cy - radius, cx + radius, cy + radius);
+  vibrium::SmoothEllipse(hdc, cx - radius, cy - radius, cx + radius, cy + radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(brush);

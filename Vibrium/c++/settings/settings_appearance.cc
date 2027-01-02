@@ -1,4 +1,5 @@
 #include "settings/settings_appearance.h"
+#include "../smooth_gdi.h"
 
 #include <algorithm>
 using std::min;

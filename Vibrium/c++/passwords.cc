@@ -1,4 +1,5 @@
 #include "passwords.h"
+#include "smooth_gdi.h"
 
 #include <commdlg.h>
 #include <wincrypt.h>
@@ -962,7 +963,7 @@ void RoundBox(HDC hdc, const RECT& r, int radius, COLORREF fill,
   HPEN pen = CreatePen(PS_SOLID, penWidth, border);
   HGDIOBJ ob = SelectObject(hdc, brush);
   HGDIOBJ op = SelectObject(hdc, pen);
-  RoundRect(hdc, r.left, r.top, r.right, r.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, r.left, r.top, r.right, r.bottom, radius, radius);
   SelectObject(hdc, ob);
   SelectObject(hdc, op);
   DeleteObject(brush);
@@ -984,13 +985,13 @@ void DrawKey(HDC hdc, int cx, int cy, COLORREF color) {
   HPEN pen = CreatePen(PS_SOLID, 2, color);
   HGDIOBJ op = SelectObject(hdc, pen);
   HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  Ellipse(hdc, cx - 8, cy - 4, cx, cy + 4);
+  vibrium::SmoothEllipse(hdc, cx - 8, cy - 4, cx, cy + 4);
   MoveToEx(hdc, cx, cy, nullptr);
-  LineTo(hdc, cx + 9, cy);
+  vibrium::SmoothLineTo(hdc, cx + 9, cy);
   MoveToEx(hdc, cx + 6, cy, nullptr);
-  LineTo(hdc, cx + 6, cy + 4);
+  vibrium::SmoothLineTo(hdc, cx + 6, cy + 4);
   MoveToEx(hdc, cx + 9, cy, nullptr);
-  LineTo(hdc, cx + 9, cy + 3);
+  vibrium::SmoothLineTo(hdc, cx + 9, cy + 3);
   SelectObject(hdc, ob);
   SelectObject(hdc, op);
   DeleteObject(pen);
@@ -1000,11 +1001,11 @@ void DrawEye(HDC hdc, int cx, int cy, COLORREF color, bool slashed) {
   HPEN pen = CreatePen(PS_SOLID, 2, color);
   HGDIOBJ op = SelectObject(hdc, pen);
   HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  Ellipse(hdc, cx - 9, cy - 5, cx + 10, cy + 6);
-  Ellipse(hdc, cx - 2, cy - 2, cx + 3, cy + 3);
+  vibrium::SmoothEllipse(hdc, cx - 9, cy - 5, cx + 10, cy + 6);
+  vibrium::SmoothEllipse(hdc, cx - 2, cy - 2, cx + 3, cy + 3);
   if (slashed) {
     MoveToEx(hdc, cx - 8, cy + 7, nullptr);
-    LineTo(hdc, cx + 9, cy - 8);
+    vibrium::SmoothLineTo(hdc, cx + 9, cy - 8);
   }
   SelectObject(hdc, ob);
   SelectObject(hdc, op);
@@ -1017,9 +1018,9 @@ void DrawCross(HDC hdc, const RECT& r, COLORREF color) {
   HPEN pen = CreatePen(PS_SOLID, 2, color);
   HGDIOBJ op = SelectObject(hdc, pen);
   MoveToEx(hdc, cx - 5, cy - 5, nullptr);
-  LineTo(hdc, cx + 6, cy + 6);
+  vibrium::SmoothLineTo(hdc, cx + 6, cy + 6);
   MoveToEx(hdc, cx + 5, cy - 5, nullptr);
-  LineTo(hdc, cx - 6, cy + 6);
+  vibrium::SmoothLineTo(hdc, cx - 6, cy + 6);
   SelectObject(hdc, op);
   DeleteObject(pen);
 }
@@ -1076,7 +1077,11 @@ void SavePasswordBubble::Place() {
                kBubbleWidth, kBubbleHeight, SWP_NOACTIVATE | SWP_NOZORDER);
   HRGN region = CreateRoundRectRgn(0, 0, kBubbleWidth + 1, kBubbleHeight + 1,
                                    kBubbleRadius, kBubbleRadius);
-  if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+  if (vibrium::DwmRound(hwnd_, vibrium::Theme::Accent())) {
+    if (region) DeleteObject(region);
+  } else if (region && !SetWindowRgn(hwnd_, region, TRUE)) {
+    DeleteObject(region);
+  }
 }
 
 void SavePasswordBubble::Prompt(const std::wstring& origin,
@@ -1608,9 +1613,9 @@ void PasswordsPage::Paint(HDC hdc, const RECT& client) {
     HPEN pen = CreatePen(PS_SOLID, 2, pageui::kMuted);
     HGDIOBJ op = SelectObject(hdc, pen);
     HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    Ellipse(hdc, cx - 6, cy - 6, cx + 5, cy + 5);
+    vibrium::SmoothEllipse(hdc, cx - 6, cy - 6, cx + 5, cy + 5);
     MoveToEx(hdc, cx + 4, cy + 4, nullptr);
-    LineTo(hdc, cx + 8, cy + 8);
+    vibrium::SmoothLineTo(hdc, cx + 8, cy + 8);
     SelectObject(hdc, ob);
     SelectObject(hdc, op);
     DeleteObject(pen);
@@ -1740,16 +1745,16 @@ void PasswordsPage::Paint(HDC hdc, const RECT& client) {
         HPEN pen = CreatePen(PS_SOLID, 2, pageui::kGood);
         HGDIOBJ op = SelectObject(hdc, pen);
         MoveToEx(hdc, cx - 6, cy, nullptr);
-        LineTo(hdc, cx - 2, cy + 5);
-        LineTo(hdc, cx + 7, cy - 5);
+        vibrium::SmoothLineTo(hdc, cx - 2, cy + 5);
+        vibrium::SmoothLineTo(hdc, cx + 7, cy - 5);
         SelectObject(hdc, op);
         DeleteObject(pen);
       } else {
         HPEN pen = CreatePen(PS_SOLID, 2, c);
         HGDIOBJ op = SelectObject(hdc, pen);
         HGDIOBJ ob = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-        RoundRect(hdc, cx - 7, cy - 4, cx + 3, cy + 8, 3, 3);
-        RoundRect(hdc, cx - 3, cy - 8, cx + 7, cy + 4, 3, 3);
+        vibrium::SmoothRoundRect(hdc, cx - 7, cy - 4, cx + 3, cy + 8, 3, 3);
+        vibrium::SmoothRoundRect(hdc, cx - 3, cy - 8, cx + 7, cy + 4, 3, 3);
         SelectObject(hdc, ob);
         SelectObject(hdc, op);
         DeleteObject(pen);
@@ -1762,9 +1767,9 @@ void PasswordsPage::Paint(HDC hdc, const RECT& client) {
       HPEN pen = CreatePen(PS_SOLID, 2, hover == delId ? accent : pageui::kMuted);
       HGDIOBJ op = SelectObject(hdc, pen);
       MoveToEx(hdc, cx - 5, cy - 5, nullptr);
-      LineTo(hdc, cx + 6, cy + 6);
+      vibrium::SmoothLineTo(hdc, cx + 6, cy + 6);
       MoveToEx(hdc, cx + 5, cy - 5, nullptr);
-      LineTo(hdc, cx - 6, cy + 6);
+      vibrium::SmoothLineTo(hdc, cx - 6, cy + 6);
       SelectObject(hdc, op);
       DeleteObject(pen);
     }
@@ -1792,9 +1797,9 @@ void PasswordsPage::Paint(HDC hdc, const RECT& client) {
       HPEN pen = CreatePen(PS_SOLID, 2, hoverId() == id ? accent : pageui::kMuted);
       HGDIOBJ op = SelectObject(hdc, pen);
       MoveToEx(hdc, cx - 5, cy - 5, nullptr);
-      LineTo(hdc, cx + 6, cy + 6);
+      vibrium::SmoothLineTo(hdc, cx + 6, cy + 6);
       MoveToEx(hdc, cx + 5, cy - 5, nullptr);
-      LineTo(hdc, cx - 6, cy + 6);
+      vibrium::SmoothLineTo(hdc, cx - 6, cy + 6);
       SelectObject(hdc, op);
       DeleteObject(pen);
     }

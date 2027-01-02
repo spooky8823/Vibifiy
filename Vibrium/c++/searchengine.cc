@@ -1,4 +1,5 @@
 #include "searchengine.h"
+#include "smooth_gdi.h"
 #include "theme.h"
 #include "icon_util.h"
 
@@ -383,7 +384,7 @@ void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
         MoveToEx(hdc, cx + 4, cy - 4, nullptr);
         LineTo(hdc, cx + 4, cy - 1);
         SelectObject(hdc, fill);
-        RoundRect(hdc, cx - 6, cy - 1, cx + 7, cy + 8, 3, 3);
+        vibrium::SmoothRoundRect(hdc, cx - 6, cy - 1, cx + 7, cy + 8, 3, 3);
         SelectObject(hdc, oldPen);
         DeleteObject(pen);
         DeleteObject(fill);
@@ -409,7 +410,7 @@ void SearchEngine::DrawSecurityIcon(HDC hdc, int cx, int cy) const {
         // Neutral info circle (local files and browser pages).
         HPEN pen = CreatePen(PS_SOLID, 2, kNeutralIconColor);
         HGDIOBJ oldPen = SelectObject(hdc, pen);
-        Ellipse(hdc, cx - 7, cy - 7, cx + 8, cy + 8);
+        vibrium::SmoothEllipse(hdc, cx - 7, cy - 7, cx + 8, cy + 8);
         MoveToEx(hdc, cx, cy - 4, nullptr);
         LineTo(hdc, cx, cy - 3);
         MoveToEx(hdc, cx, cy, nullptr);
@@ -855,7 +856,7 @@ void SearchEngine::Paint(HDC hdc) {
     HGDIOBJ oldBrush = SelectObject(hdc, pillBrush);
     HGDIOBJ oldPen = SelectObject(hdc, pillPen);
 
-    RoundRect(
+    vibrium::SmoothRoundRect(
         hdc,
         pill.left,
         pill.top,
@@ -970,7 +971,7 @@ void SearchEngine::Paint(HDC hdc) {
         HPEN chipPen = CreatePen(PS_SOLID, 1, PillBorder());
         HGDIOBJ oldBrush = SelectObject(hdc, chipBrush);
         HGDIOBJ oldPen = SelectObject(hdc, chipPen);
-        RoundRect(hdc, chip.left, chip.top, chip.right, chip.bottom,
+        vibrium::SmoothRoundRect(hdc, chip.left, chip.top, chip.right, chip.bottom,
                   kChipHeight, kChipHeight);
         SelectObject(hdc, oldBrush);
         SelectObject(hdc, oldPen);
@@ -983,7 +984,7 @@ void SearchEngine::Paint(HDC hdc) {
         HPEN noPen = static_cast<HPEN>(GetStockObject(NULL_PEN));
         oldBrush = SelectObject(hdc, dotBrush);
         oldPen = SelectObject(hdc, noPen);
-        Ellipse(hdc, dotX - kChipDot / 2, midY - kChipDot / 2,
+        vibrium::SmoothEllipse(hdc, dotX - kChipDot / 2, midY - kChipDot / 2,
                 dotX + kChipDot / 2 + 1, midY + kChipDot / 2 + 1);
         SelectObject(hdc, oldBrush);
         SelectObject(hdc, oldPen);
@@ -1017,7 +1018,7 @@ void SearchEngine::Paint(HDC hdc) {
             HPEN pen = CreatePen(PS_SOLID, 2, kAdblockRed);
             HGDIOBJ oldPen = SelectObject(hdc, pen);
             HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-            Ellipse(hdc, c.x - 9, c.y - 9, c.x + 10, c.y + 10);
+            vibrium::SmoothEllipse(hdc, c.x - 9, c.y - 9, c.x + 10, c.y + 10);
             MoveToEx(hdc, c.x - 6, c.y - 6, nullptr);
             LineTo(hdc, c.x + 6, c.y + 6);
             SelectObject(hdc, oldBrush);
@@ -1099,7 +1100,7 @@ void SearchEngine::Paint(HDC hdc) {
         HGDIOBJ ob = SelectObject(hdc, dotBrush);
         HGDIOBJ op = SelectObject(hdc, dotPen);
         for (int i = -1; i <= 1; ++i) {
-            Ellipse(hdc, dotsX - 2, dotsY + i * 7 - 2, dotsX + 3, dotsY + i * 7 + 3);
+            vibrium::SmoothEllipse(hdc, dotsX - 2, dotsY + i * 7 - 2, dotsX + 3, dotsY + i * 7 + 3);
         }
         SelectObject(hdc, ob);
         SelectObject(hdc, op);
@@ -1420,7 +1421,7 @@ LRESULT CALLBACK SearchEngine::WindowProc(
                 HPEN noPen = static_cast<HPEN>(GetStockObject(NULL_PEN));
                 HGDIOBJ oldBrush = SelectObject(item->hDC, dot);
                 HGDIOBJ oldPen = SelectObject(item->hDC, noPen);
-                Ellipse(item->hDC, glyphX - 5, midY - 5, glyphX + 6, midY + 6);
+                vibrium::SmoothEllipse(item->hDC, glyphX - 5, midY - 5, glyphX + 6, midY + 6);
                 SelectObject(item->hDC, oldBrush);
                 SelectObject(item->hDC, oldPen);
                 DeleteObject(dot);

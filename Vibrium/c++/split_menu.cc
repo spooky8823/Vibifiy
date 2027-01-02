@@ -1,4 +1,5 @@
 #include "split_menu.h"
+#include "smooth_gdi.h"
 
 #include <windowsx.h>
 
@@ -16,7 +17,6 @@ constexpr int kWidth = 262;
 constexpr int kRow = 34;
 constexpr int kPad = 6;
 constexpr int kRadius = 16;
-constexpr COLORREF kBg = RGB(28, 28, 32);
 
 }  // namespace
 
@@ -70,11 +70,15 @@ void SplitPaneMenu::Show(POINT topRightScreen, std::vector<Item> items) {
   }
   SetWindowPos(hwnd_, HWND_TOP, x, y, kWidth, height, SWP_NOACTIVATE);
   HRGN region = CreateRoundRectRgn(0, 0, kWidth + 1, height + 1, kRadius, kRadius);
-  if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+  if (vibrium::DwmRound(hwnd_, vibrium::Theme::Accent())) {
+    if (region) DeleteObject(region);
+  } else if (region && !SetWindowRgn(hwnd_, region, TRUE)) {
+    DeleteObject(region);
+  }
 
   hot_ = -1;
   visible_ = true;
-  ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  vibrium::FadeIn(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
   // Capture the mouse so a click anywhere outside closes the menu.
   SetCapture(hwnd_);
@@ -99,14 +103,14 @@ int SplitPaneMenu::RowAt(int x, int y) const {
 
 void SplitPaneMenu::Paint(HDC hdc, const RECT& client) {
   const COLORREF accent = Theme::Accent();
-  HBRUSH background = CreateSolidBrush(kBg);
+  HBRUSH background = CreateSolidBrush(pageui::kPanel);
   FillRect(hdc, &client, background);
   DeleteObject(background);
 
   HPEN border = CreatePen(PS_SOLID, 1, accent);
   HGDIOBJ oldPen = SelectObject(hdc, border);
   HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  RoundRect(hdc, 0, 0, client.right, client.bottom, kRadius, kRadius);
+  vibrium::SmoothRoundRect(hdc, 0, 0, client.right, client.bottom, kRadius, kRadius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(border);
@@ -121,7 +125,7 @@ void SplitPaneMenu::Paint(HDC hdc, const RECT& client) {
       HPEN pen = CreatePen(PS_SOLID, 1, pageui::kPanel2);
       HGDIOBJ b = SelectObject(hdc, fill);
       HGDIOBJ p = SelectObject(hdc, pen);
-      RoundRect(hdc, row.left, row.top, row.right, row.bottom, 10, 10);
+      vibrium::SmoothRoundRect(hdc, row.left, row.top, row.right, row.bottom, 10, 10);
       SelectObject(hdc, b);
       SelectObject(hdc, p);
       DeleteObject(fill);

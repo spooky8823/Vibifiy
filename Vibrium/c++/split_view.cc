@@ -1,4 +1,5 @@
 #include "split_view.h"
+#include "smooth_gdi.h"
 
 #include <algorithm>
 #include <string>
@@ -25,7 +26,6 @@ constexpr int kThumbGap = 10;
 constexpr int kColumns = 6;
 constexpr int kRadius = 16;
 constexpr int kThumbRadius = 10;
-constexpr COLORREF kPanelBg = RGB(0, 0, 0);
 
 inline int MouseX(LPARAM lp) { return static_cast<int>(static_cast<short>(LOWORD(lp))); }
 inline int MouseY(LPARAM lp) { return static_cast<int>(static_cast<short>(HIWORD(lp))); }
@@ -42,7 +42,7 @@ void RoundBox(HDC hdc, const RECT& rect, int radius, COLORREF fill,
   HPEN pen = CreatePen(PS_SOLID, penWidth, border);
   HGDIOBJ oldBrush = SelectObject(hdc, brush);
   HGDIOBJ oldPen = SelectObject(hdc, pen);
-  RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
+  vibrium::SmoothRoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, radius, radius);
   SelectObject(hdc, oldBrush);
   SelectObject(hdc, oldPen);
   DeleteObject(brush);
@@ -62,8 +62,8 @@ void PaintText(HDC hdc, const std::wstring& text, RECT rect, HFONT font,
 // One layout thumbnail: the panes drawn as small rounded blocks.
 void DrawThumb(HDC hdc, const RECT& rect, const split::Preset& preset,
                bool hot, bool current, COLORREF accent) {
-  const COLORREF fill = hot ? RGB(52, 52, 58) : pageui::kPanel2;
-  const COLORREF border = current ? accent : (hot ? RGB(90, 90, 98) : pageui::kPanel2);
+  const COLORREF fill = hot ? RGB(52, 52, 58) : pageui::kPanel3;
+  const COLORREF border = current ? accent : (hot ? RGB(90, 90, 98) : pageui::kPanel3);
   RoundBox(hdc, rect, kThumbRadius, fill, border, current ? 2 : 1);
 
   const COLORREF block = (current || hot) ? accent : pageui::kMuted;
@@ -169,8 +169,8 @@ void SplitPicker::PaintSaved(HDC hdc) {
   const wchar_t* text = full ? L"Full: delete one to save another"
                         : canSave_ ? L"+ Save this split view"
                                    : L"Open a split view to save it";
-  RoundBox(hdc, saveRect_, 10, pageui::kPanel2,
-           hoverId_ == 99 && canSave_ && !full ? Theme::Accent() : pageui::kPanel2, 1);
+  RoundBox(hdc, saveRect_, 10, pageui::kPanel3,
+           hoverId_ == 99 && canSave_ && !full ? Theme::Accent() : pageui::kPanel3, 1);
   PaintText(hdc, text, saveRect_, fontSmall_, pageui::kText,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
@@ -181,8 +181,8 @@ void SplitPicker::PaintSaved(HDC hdc) {
     const RECT& r = saved_[n];
     const bool hot = hoverId_ == 100 + static_cast<int>(n) ||
                      hoverId_ == 200 + static_cast<int>(n);
-    RoundBox(hdc, r, kThumbRadius, pageui::kPanel2,
-             hot ? Theme::Accent() : pageui::kPanel2, 1);
+    RoundBox(hdc, r, kThumbRadius, pageui::kPanel3,
+             hot ? Theme::Accent() : pageui::kPanel3, 1);
     const split::PixelRect inner{r.left + 6, r.top + 6, r.right - 6, r.bottom - 6};
     for (int i = 0; i < preset->panes; ++i) {
       const split::PixelRect p = split::PaneRect(*preset, i, inner, 3);
@@ -233,7 +233,11 @@ void SplitPicker::Place(POINT topRightScreen) {
 
   SetWindowPos(hwnd_, HWND_TOP, x, y, width_, height_, SWP_NOACTIVATE);
   HRGN region = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, kRadius, kRadius);
-  if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+  if (vibrium::DwmRound(hwnd_, vibrium::Theme::Accent())) {
+    if (region) DeleteObject(region);
+  } else if (region && !SetWindowRgn(hwnd_, region, TRUE)) {
+    DeleteObject(region);
+  }
 }
 
 void SplitPicker::Toggle(POINT topRightScreen) {
@@ -254,7 +258,7 @@ void SplitPicker::Toggle(POINT topRightScreen) {
   Place(topRightScreen);
   visible_ = true;
   hoverId_ = -1;
-  ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+  vibrium::FadeIn(hwnd_);
   InvalidateRect(hwnd_, nullptr, FALSE);
 
   // Capture the mouse so a click anywhere outside the panel closes it. The
@@ -291,12 +295,12 @@ int SplitPicker::HitTest(int x, int y) const {
 void SplitPicker::Paint(HDC hdc, const RECT& client) {
   const COLORREF accent = Theme::Accent();
 
-  HBRUSH background = CreateSolidBrush(kPanelBg);
+  HBRUSH background = CreateSolidBrush(pageui::kPanel);
   FillRect(hdc, &client, background);
   DeleteObject(background);
 
   const RECT outline{1, 1, client.right - 1, client.bottom - 1};
-  RoundBox(hdc, outline, kRadius, kPanelBg, accent, 2);
+  RoundBox(hdc, outline, 16, pageui::kPanel, accent, 2);
 
   PaintText(hdc, L"Split screen",
            RECT{kPad + 2, 6, client.right - kPad, kTitleHeight}, fontTitle_,
